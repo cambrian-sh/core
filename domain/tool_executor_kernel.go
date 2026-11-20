@@ -104,7 +104,8 @@ func (e *ToolExecutor) callerReadScope(ctx context.Context, req ToolCallRequest)
 // nothing was recorded.
 // derivedFrom names the ledger entries the call's result was computed from (a
 // staged call's inputs), so the entry is never easier to read than they are.
-func (e *ToolExecutor) recordToLedger(ctx context.Context, req ToolCallRequest, tool SystemTool, result []byte, derivedFrom []string) string {
+// citations are the object reads the handler made (ADR-0161 D10).
+func (e *ToolExecutor) recordToLedger(ctx context.Context, req ToolCallRequest, tool SystemTool, result []byte, derivedFrom []string, citations []LedgerReadCitation) string {
 	if e.Ledger == nil || req.System {
 		// An operator ScopeSystem execution is not part of any turn; it is audited
 		// by the operator command handler instead.
@@ -122,6 +123,7 @@ func (e *ToolExecutor) recordToLedger(ctx context.Context, req ToolCallRequest, 
 		Writer:             AgentPrincipal(req.AgentID),
 		ClassificationHint: tool.AuthzTags(),
 		DerivedFrom:        derivedFrom,
+		Citations:          citations,
 		ContentType:        ct,
 		Body:               result,
 	})

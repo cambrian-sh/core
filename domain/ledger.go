@@ -162,10 +162,16 @@ type LedgerEntry struct {
 	Truncated bool   `json:"truncated,omitempty"`
 	Preview   string `json:"preview"`
 	// ContentHash is the sha256 of the original content (not of the stored body).
-	ContentHash string    `json:"content_hash,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	ExpiresAt   time.Time `json:"expires_at"`
-	Body        []byte    `json:"-"`
+	ContentHash string `json:"content_hash,omitempty"`
+	// Citations are the object reads the entry was built from, each with its
+	// as-of time, view and mapping revisions (ADR-0161 D10, ledger_citations.go).
+	Citations []LedgerReadCitation `json:"citations,omitempty"`
+	// InputsRepaired is set once a mapping repair replaced a revision the
+	// entry's citations read (ADR-0161 D10); nil while its inputs stand.
+	InputsRepaired *LedgerInputsRepaired `json:"inputs_repaired,omitempty"`
+	CreatedAt      time.Time             `json:"created_at"`
+	ExpiresAt      time.Time             `json:"expires_at"`
+	Body           []byte                `json:"-"`
 }
 
 // LedgerRecord is what a choke point hands the ledger writer. The writer derives
@@ -202,7 +208,11 @@ type LedgerRecord struct {
 	SourceRefs []string
 	// InstanceID is the writing agent instance, from the verified context or the
 	// instance the kernel collected out/ from; never from a payload.
-	InstanceID  string
+	InstanceID string
+	// Citations are the object reads the content was built from (ADR-0161
+	// D10): the ReadCitations the producer collected around its reads, never
+	// anything an agent wrote. Not part of the entry id.
+	Citations   []LedgerReadCitation
 	ContentType string
 	Body        []byte
 }

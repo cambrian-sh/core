@@ -74,7 +74,7 @@ func NewLedgerStack(ctx context.Context, cfg config.LedgerConfig, content config
 	}
 	raw := postgres.NewPgLedgerStore(deps.Pool, deps.Bodies)
 	if !raw.Ready(ctx) {
-		slog.Error("ADR-0145: execution.ledger.enabled is set but the ledger_entries table or its 0035/0053 columns are missing (run `orchestrator migrate up`); the ledger is OFF")
+		slog.Error("ADR-0145: execution.ledger.enabled is set but the ledger_entries table or its 0035/0053/0075 columns are missing (run `orchestrator migrate up`); the ledger is OFF")
 		return nil
 	}
 	retireLegacyArtifacts(ctx, raw, deps.Legacy)

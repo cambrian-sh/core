@@ -549,6 +549,15 @@ func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace st
 	if err != nil {
 		return 0, fmt.Errorf("retire rows: %w", err)
 	}
+	// ADR-0161 D10: a superseded retirement is a mapping repair replacing
+	// these rows; the run-ledger entries that cited their revisions are marked
+	// "inputs repaired" in this transaction, so no repair path can retire
+	// without marking. A source-side deletion is not a repair.
+	if n > 0 && reason == domain.RetireSuperseded {
+		if _, err := markInputsRepairedTx(ctx, tx, namespace, refs, retiredBy); err != nil {
+			return 0, err
+		}
+	}
 	return n, nil
 }
 

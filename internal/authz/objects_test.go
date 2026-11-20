@@ -84,3 +84,46 @@ func TestScopedObjects_ResolvesScopeAndFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+// ADR-0161 D10: every answer the seam gives is cited into the caller's
+// collector — the read, its namespace and objects; a refused read cites
+// nothing; without a collector the seam reads as before.
+func TestScopedObjects_CitesEveryAnswer(t *testing.T) {
+	f := &fakeObjects{}
+	s := ScopedObjects(nil, f, nil)
+	ctx, rc := domain.WithReadCitations(context.Background())
+	p := domain.SystemPrincipal
+	if _, err := s.GetObject(ctx, p, "ns", "x/1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetObjectAsOf(ctx, p, "ns", "x/1", domain.ObjectAsOf{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ListObjects(ctx, p, domain.ObjectsQuery{Namespace: "ns"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReadSeries(ctx, p, domain.ObjectSeriesRequest{Namespace: "ns", EntityID: "x/1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BatchAsOf(ctx, p, domain.ObjectsBatchRequest{Namespace: "ns", View: domain.ObjectViewObserved}); err != nil {
+		t.Fatal(err)
+	}
+	got := rc.Citations()
+	want := []string{domain.CitedReadGetObject, domain.CitedReadGetObject, domain.CitedReadListObjects, domain.CitedReadSeries, domain.CitedReadBatch}
+	if len(got) != len(want) {
+		t.Fatalf("citations = %+v, want %v", got, want)
+	}
+	for i, c := range got {
+		if c.Read != want[i] || c.Namespace != "ns" || c.View != domain.ObjectViewObserved || c.At.IsZero() {
+			t.Errorf("citation %d = %+v, want %s in ns, observed, timed", i, c, want[i])
+		}
+	}
+	denied := ScopedObjects(denyAll{}, f, nil)
+	dctx, drc := domain.WithReadCitations(context.Background())
+	if _, err := denied.GetObject(dctx, domain.AgentPrincipal("a"), "ns", "x/1"); err == nil {
+		t.Fatal("denied get answered")
+	}
+	if drc.Citations() != nil {
+		t.Fatalf("a refused read was cited: %+v", drc.Citations())
+	}
+}

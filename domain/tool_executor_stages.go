@@ -54,6 +54,10 @@ type toolCall struct {
 
 	isMCP       bool
 	resultClass SourceClass
+
+	// citations collects the object reads the handler made in-process
+	// (ADR-0161 D10): the seam cites into it, recordToLedger stores them.
+	citations *ReadCitations
 }
 
 // callFinish is a deferred hook a stage hands back to Execute; it receives
@@ -563,7 +567,11 @@ func (e *ToolExecutor) dispatchStage(ctx context.Context, c *toolCall) ([]byte, 
 		}
 		callMeta[ActionKeyMetaKey] = c.actionKey
 	}
-	result, err := handler.Execute(ctx, ToolCall{ToolName: req.ToolName, ArgsJSON: req.ArgsJSON, Policy: c.grant.Policy, Meta: callMeta})
+	// ADR-0161 D10: every object read the handler makes under this context is
+	// cited into the call's collector, and recorded with its ledger entry.
+	callCtx, cites := WithReadCitations(ctx)
+	c.citations = cites
+	result, err := handler.Execute(callCtx, ToolCall{ToolName: req.ToolName, ArgsJSON: req.ArgsJSON, Policy: c.grant.Policy, Meta: callMeta})
 	// ENG-531: the session consumes what the tool answered — its result, or its
 	// error text (a remote server writes that too). An operator System call is
 	// not a model's input. Observed before the post_tool hooks: a hook may
@@ -624,7 +632,7 @@ func (e *ToolExecutor) failedCall(ctx context.Context, c *toolCall, err error, p
 	// ADR-0145 D1: a call that ran and failed is a result too (D5 needs the
 	// error to judge a "not found" honestly).
 	if errJSON, merr := json.Marshal(map[string]string{"error": err.Error()}); merr == nil {
-		id := e.recordToLedger(ctx, req, tool, errJSON, c.stagedSources)
+		id := e.recordToLedger(ctx, req, tool, errJSON, c.stagedSources, c.citations.Citations())
 		if c.subtaskLease {
 			e.subtasks.AddEvidence(req.SessionTokenID, id)
 		}
@@ -734,7 +742,7 @@ func (e *ToolExecutor) resultStage(ctx context.Context, c *toolCall, result []by
 	// pathway: the content store holds no tool results then). A result the ledger
 	// could not record stays inline — never lost to the agent.
 	if e.Ledger != nil {
-		id := e.recordToLedger(ctx, req, tool, result, c.stagedSources)
+		id := e.recordToLedger(ctx, req, tool, result, c.stagedSources, c.citations.Citations())
 		if c.subtaskLease {
 			e.subtasks.AddEvidence(req.SessionTokenID, id)
 		}

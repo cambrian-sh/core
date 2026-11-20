@@ -3,6 +3,7 @@ package authz
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/cambrian-sh/core/domain"
 )
@@ -39,7 +40,11 @@ func (s scopedObjects) ListObjects(ctx context.Context, principal domain.Princip
 	if err != nil {
 		return domain.ObjectsResult{}, err
 	}
-	return s.store.List(ctx, pred, q)
+	res, err := s.store.List(ctx, pred, q)
+	if err == nil {
+		domain.CiteRead(ctx, domain.ObjectsResultCitation(q, res, time.Now()))
+	}
+	return res, err
 }
 
 func (s scopedObjects) GetObject(ctx context.Context, principal domain.PrincipalRef, namespace, entityID string) (domain.ObjectView, error) {
@@ -47,17 +52,30 @@ func (s scopedObjects) GetObject(ctx context.Context, principal domain.Principal
 	if err != nil {
 		return domain.ObjectView{}, err
 	}
-	return s.store.Get(ctx, pred, namespace, entityID)
+	v, err := s.store.Get(ctx, pred, namespace, entityID)
+	if err == nil {
+		domain.CiteRead(ctx, domain.ObjectViewCitation(namespace, v, time.Now()))
+	}
+	return v, err
 }
 
 // GetObjectAsOf, ReadSeries and BatchAsOf are the as-of reads (ADR-0161 D6),
 // resolved exactly as GetObject: the principal's predicate, never the caller's.
+//
+// Every answer this seam gives is cited into the caller's ReadCitations
+// collector when the context carries one (ADR-0161 D10): the ToolExecutor's
+// around a tool call, a producer's around the reads its ledger entry rests on.
+// The seam is the one place, so no read path can skip its citation.
 func (s scopedObjects) GetObjectAsOf(ctx context.Context, principal domain.PrincipalRef, namespace, entityID string, asOf domain.ObjectAsOf) (domain.ObjectView, error) {
 	pred, err := readScope(ctx, s.authorizer, principal, s.log, "get object as of")
 	if err != nil {
 		return domain.ObjectView{}, err
 	}
-	return s.store.GetAsOf(ctx, pred, namespace, entityID, asOf)
+	v, err := s.store.GetAsOf(ctx, pred, namespace, entityID, asOf)
+	if err == nil {
+		domain.CiteRead(ctx, domain.ObjectViewCitation(namespace, v, time.Now()))
+	}
+	return v, err
 }
 
 func (s scopedObjects) ReadSeries(ctx context.Context, principal domain.PrincipalRef, req domain.ObjectSeriesRequest) (domain.ObjectSeriesResult, error) {
@@ -65,7 +83,11 @@ func (s scopedObjects) ReadSeries(ctx context.Context, principal domain.Principa
 	if err != nil {
 		return domain.ObjectSeriesResult{}, err
 	}
-	return s.store.Series(ctx, pred, req)
+	res, err := s.store.Series(ctx, pred, req)
+	if err == nil {
+		domain.CiteRead(ctx, domain.SeriesCitation(req, res, time.Now()))
+	}
+	return res, err
 }
 
 func (s scopedObjects) BatchAsOf(ctx context.Context, principal domain.PrincipalRef, req domain.ObjectsBatchRequest) (domain.ObjectsBatchResult, error) {
@@ -73,5 +95,9 @@ func (s scopedObjects) BatchAsOf(ctx context.Context, principal domain.Principal
 	if err != nil {
 		return domain.ObjectsBatchResult{}, err
 	}
-	return s.store.Batch(ctx, pred, req)
+	res, err := s.store.Batch(ctx, pred, req)
+	if err == nil {
+		domain.CiteRead(ctx, domain.BatchCitation(req, res, time.Now()))
+	}
+	return res, err
 }

@@ -102,6 +102,14 @@ func (t getTool) Call(ctx context.Context, call domain.KernelToolCall) ([]byte, 
 		out["truncated"] = true
 		out["note"] = fmt.Sprintf("only the first %d of %d bytes were kept", len(e.Body), e.SizeBytes)
 	}
+	// ADR-0161 D10: the object reads the entry rests on (as-of time, view,
+	// mapping revisions) and whether a mapping repair has since replaced them.
+	if len(e.Citations) > 0 {
+		out["citations"] = e.Citations
+	}
+	if e.InputsRepaired != nil {
+		out["inputs_repaired"] = e.InputsRepaired
+	}
 	var text string
 	var value any
 	isJSON := json.Unmarshal(e.Body, &value) == nil
@@ -353,6 +361,9 @@ func (t findTool) Call(ctx context.Context, call domain.KernelToolCall) ([]byte,
 		SizeBytes int64  `json:"size_bytes"`
 		Truncated bool   `json:"truncated,omitempty"`
 		CreatedAt string `json:"created_at"`
+		// ADR-0161 D10: set once a mapping repair replaced a revision the
+		// entry's cited reads were written by.
+		InputsRepaired *domain.LedgerInputsRepaired `json:"inputs_repaired,omitempty"`
 		// ENG-2213: an MCP tool's preview is fenced as data; the rescan's
 		// verdict travels beside it, outside the fence.
 		InjectionScan *domain.ContentScan `json:"injection_scan,omitempty"`
@@ -362,7 +373,7 @@ func (t findTool) Call(ctx context.Context, call domain.KernelToolCall) ([]byte,
 	for _, e := range rows {
 		it := item{ID: e.ID, Kind: string(e.Kind), Tool: e.ToolName, Step: e.StepIndex,
 			RunID: e.RunID, Preview: e.Preview, SizeBytes: e.SizeBytes, Truncated: e.Truncated,
-			CreatedAt: e.CreatedAt.UTC().Format(time.RFC3339)}
+			CreatedAt: e.CreatedAt.UTC().Format(time.RFC3339), InputsRepaired: e.InputsRepaired}
 		if domain.UntrustedToolSource(e.ToolName) && e.Preview != "" {
 			fenced, scan, withheld := t.guard.ResurfaceText(e.ToolName, e.Preview)
 			it.Preview, it.InjectionScan, it.Withheld = fenced, &scan, withheld

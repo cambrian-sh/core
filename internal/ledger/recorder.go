@@ -139,6 +139,7 @@ func (r *Recorder) Record(ctx context.Context, rec domain.LedgerRecord) (domain.
 		InstanceID:     rec.InstanceID,
 		DerivedFrom:    src.derived,
 		SourceRefs:     src.refs,
+		Citations:      rec.Citations,
 		Tags:           tags,
 		SourceTags:     src.tags,
 		ContentType:    rec.ContentType,

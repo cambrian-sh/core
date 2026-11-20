@@ -51,13 +51,13 @@ func NewPgLedgerStore(pool *pgxpool.Pool, bodies LedgerBodyStore) *PgLedgerStore
 // be decoded (scanLedgerEntry); no reader predicate is expected to hold it.
 const ledgerUnreadableSourceTag = "ledger:unreadable-source-classification"
 
-// Ready reports whether the 0034 table, the 0035 source_tags column and the 0053
-// artifact provenance columns exist.
+// Ready reports whether the 0034 table, the 0035 source_tags column, the 0053
+// artifact provenance columns and the 0075 citation columns exist.
 func (s *PgLedgerStore) Ready(ctx context.Context) bool {
 	var n int
 	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
-WHERE table_name = 'ledger_entries' AND column_name IN ('source_tags', 'source_refs')`).Scan(&n)
-	return err == nil && n == 2
+WHERE table_name = 'ledger_entries' AND column_name IN ('source_tags', 'source_refs', 'citations')`).Scan(&n)
+	return err == nil && n == 3
 }
 
 // ledgerSearchHead bounds the body text kept in search_text, the column the SQL
@@ -104,16 +104,29 @@ func (s *PgLedgerStore) Put(ctx context.Context, e domain.LedgerEntry) error {
 		}
 		search += " " + string(head)
 	}
-	_, err := s.pool.Exec(ctx, `
+	var citations []byte // NULL: the entry cites no read (ADR-0161 D10)
+	if len(e.Citations) > 0 {
+		citations, _ = json.Marshal(e.Citations)
+	}
+	// The row and its cited revisions commit together, so an entry never
+	// exists without the revisions a repair looks it up by.
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
 INSERT INTO ledger_entries (id, kind, conversation_id, turn_id, run_id, step_index, tool_name, args,
     writer, owner, tags, content_type, body_hash, size_bytes, truncated, preview, content_hash,
-    search_text, created_at, expires_at, source_tags, session_id, instance_id, derived_from, source_refs)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+    search_text, created_at, expires_at, source_tags, session_id, instance_id, derived_from, source_refs,
+    citations)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 ON CONFLICT (id) DO NOTHING`,
-		e.ID, string(e.Kind), e.ConversationID, e.TurnID, e.RunID, e.StepIndex, e.ToolName, args,
-		e.Writer, e.Owner, tagsJSON, e.ContentType, hash, e.SizeBytes, e.Truncated, e.Preview, e.ContentHash,
-		sanitizeText(search), e.CreatedAt.UTC(), e.ExpiresAt.UTC(), sourcesJSON,
-		e.SessionID, e.InstanceID, derivedJSON, refsJSON)
+			e.ID, string(e.Kind), e.ConversationID, e.TurnID, e.RunID, e.StepIndex, e.ToolName, args,
+			e.Writer, e.Owner, tagsJSON, e.ContentType, hash, e.SizeBytes, e.Truncated, e.Preview, e.ContentHash,
+			sanitizeText(search), e.CreatedAt.UTC(), e.ExpiresAt.UTC(), sourcesJSON,
+			e.SessionID, e.InstanceID, derivedJSON, refsJSON, citations)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err // an existing id is the same entry: its revisions are stored
+		}
+		return putCitedRevisions(ctx, tx, e)
+	})
 	if err != nil {
 		return fmt.Errorf("ledger put: %w", err)
 	}
@@ -122,17 +135,28 @@ ON CONFLICT (id) DO NOTHING`,
 
 const runLedgerCols = `id, kind, conversation_id, turn_id, run_id, step_index, tool_name, args, writer, owner,
     tags, content_type, body_hash, size_bytes, truncated, preview, content_hash, created_at, expires_at, source_tags,
-    session_id, instance_id, derived_from, source_refs`
+    session_id, instance_id, derived_from, source_refs, citations, inputs_repaired_at, COALESCE(inputs_repaired_by, '')`
 
 func scanLedgerEntry(row pgx.Row) (domain.LedgerEntry, error) {
 	var e domain.LedgerEntry
 	var kind string
-	var args, tags, sources, derived, refs []byte
+	var args, tags, sources, derived, refs, citations []byte
+	var repairedAt *time.Time
+	var repairedBy string
 	if err := row.Scan(&e.ID, &kind, &e.ConversationID, &e.TurnID, &e.RunID, &e.StepIndex, &e.ToolName, &args,
 		&e.Writer, &e.Owner, &tags, &e.ContentType, &e.BodyHash, &e.SizeBytes, &e.Truncated, &e.Preview,
 		&e.ContentHash, &e.CreatedAt, &e.ExpiresAt, &sources,
-		&e.SessionID, &e.InstanceID, &derived, &refs); err != nil {
+		&e.SessionID, &e.InstanceID, &derived, &refs, &citations, &repairedAt, &repairedBy); err != nil {
 		return e, err
+	}
+	if len(citations) > 0 {
+		// Provenance shown to a reader; never a read gate.
+		if err := json.Unmarshal(citations, &e.Citations); err != nil {
+			slog.Warn("ledger: citations not decoded", "entry", e.ID, "err", err)
+		}
+	}
+	if repairedAt != nil {
+		e.InputsRepaired = &domain.LedgerInputsRepaired{At: repairedAt.UTC(), By: repairedBy}
 	}
 	_ = json.Unmarshal(derived, &e.DerivedFrom) // provenance only; never a read gate
 	_ = json.Unmarshal(refs, &e.SourceRefs)     // erase reach; never a read gate
@@ -161,6 +185,11 @@ func (s *PgLedgerStore) Get(ctx context.Context, id string) (*domain.LedgerEntry
 	if err != nil {
 		return nil, fmt.Errorf("ledger get: %w", err)
 	}
+	one := []domain.LedgerEntry{e}
+	if err := s.fillCitedRevisions(ctx, one); err != nil {
+		return nil, fmt.Errorf("ledger get: %w", err)
+	}
+	e = one[0]
 	if e.BodyHash != "" {
 		body, lerr := s.bodies.Load(e.BodyHash)
 		if lerr != nil {
@@ -244,6 +273,9 @@ func (s *PgLedgerStore) Find(ctx context.Context, q domain.LedgerQuery) ([]domai
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if err := s.fillCitedRevisions(ctx, out); err != nil {
+		return nil, fmt.Errorf("ledger find: %w", err)
 	}
 	if q.Text == "" {
 		return out, nil
