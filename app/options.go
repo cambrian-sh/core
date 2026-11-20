@@ -591,6 +591,13 @@ type KernelServices struct {
 	// when no Postgres is configured.
 	IdentityScans domain.IdentityScanSource
 
+	// SourceCoverage is the source history coverage store (ADR-0161 D7, D13:
+	// core store, premium producer): per (source, kind, property) how much of
+	// the property's past the source keeps, drafted by the plugin from its
+	// connector and confirmed by a person before the mapping activates. nil
+	// when no Postgres is configured.
+	SourceCoverage domain.SourceCoverageStore
+
 	// Relations is the deployment's link-verb vocabulary (five-planes step 2,
 	// D-W5-1): the built-in seeds plus whatever plugins and the config's
 	// `relations` section declared, validated once at boot.

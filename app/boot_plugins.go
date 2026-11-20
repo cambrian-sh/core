@@ -348,6 +348,8 @@ func (b *kernelBuild) buildKernelServices() {
 		// ADR-0149 D6/D7: the object tables' reads, as a principal (scope
 		// resolved here, per property in the reader).
 		Objects: substrate.ObjectsSeam(authorizer),
+		// ADR-0161 D7: the coverage store premium drafts into and Arm reads.
+		SourceCoverage: substrate.Coverage,
 		// ADR-0111/ADR-0118: the closed query AST over all of the above, scoped.
 		// The seam takes a principal, never a predicate; the RESOLVED authorizer
 		// decides scope (same reasoning as the Documents seam above).

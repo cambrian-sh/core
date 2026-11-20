@@ -47,6 +47,9 @@ type Substrate struct {
 	// migration 0068 (ADR-0161 D11). The kernel runs it once in the
 	// background at boot (bootServer); a finished database costs two reads.
 	ClockBackfill *postgres.PgTypedRowClockBackfill
+	// Coverage is the source history coverage store (ADR-0161 D7); plugins
+	// reach it as KernelServices.SourceCoverage.
+	Coverage *postgres.PgSourceCoverageStore
 }
 
 // ObjectsSeam is the plugin seam over s.Objects (KernelServices.Objects): it
@@ -70,6 +73,7 @@ func NewSubstrate(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.
 
 		IdentityScans: postgres.NewPgIdentityScanSource(pool),
 		ClockBackfill: postgres.NewPgTypedRowClockBackfill(pool, slog.Default()),
+		Coverage:      postgres.NewPgSourceCoverageStore(pool),
 	}
 	s.Query = postgres.NewPgQueryPlane(pool, s.Events, s.Knowledge, s.Evidence, s.Links, s.Entities, relations)
 	s.Objects = objects.NewReader(pool, kinds, relations)

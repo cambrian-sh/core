@@ -59,3 +59,5 @@ History of golden updates:
 - ENG-2350: `+ MayReadClassified: func(context.Context, domain.PrincipalRef, []string) bool`
   (KernelServices, both goldens): the row fence for plugin-owned classified records
   (`authz.MayReadClassifiedFunc`), first used by the premium rule store (ADR-0163 D9).
+- ENG-2326: `+ SourceCoverage *postgres.PgSourceCoverageStore` (KernelServices, both goldens) —
+  the ADR-0161 D7 source history coverage store the ingress studio drafts into and Arm reads.
