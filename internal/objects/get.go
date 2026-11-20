@@ -91,6 +91,7 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 		return domain.ObjectView{}, err
 	}
 	view.Lifecycle = lifecycleOf(spec, view.Properties)
+	fillDeclaredUnits(spec, &view)
 	view.Evidence = citedEvidence(view)
 	return view, nil
 }
@@ -146,6 +147,7 @@ func readObjectRow(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, s
 		if raw, ok := vals[4+2*i].(map[string]any); ok {
 			pv := decodeProv(raw)
 			op.Source, op.At, op.EvidenceID, op.Measurement = pv.Source, pv.at(), pv.Evidence, pv.Measurement
+			op.Unit = pv.Unit
 			if pv.Conflict {
 				conflicted[p.Name] = len(view.Properties)
 			}
@@ -199,7 +201,7 @@ func readExtras(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, spec
 		}
 		view.Extras = append(view.Extras, domain.ObjectProperty{
 			Property: key, Value: v, Source: pv.Source, At: pv.at(), EvidenceID: pv.Evidence, Conflict: pv.Conflict,
-			Measurement: pv.Measurement,
+			Measurement: pv.Measurement, Unit: pv.Unit,
 		})
 	}
 	return rows.Err()
@@ -346,7 +348,8 @@ func readAlternatives(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate
 		i := conflicted[c.Predicate]
 		p := &view.Properties[i]
 		p.Alternatives = append(p.Alternatives, domain.ObjectAlternative{
-			Value: c.Value, At: c.At, Source: c.Source, EvidenceID: c.EvidenceID})
+			Value: c.Value, At: c.At, Source: c.Source, EvidenceID: c.EvidenceID,
+			Unit: unitOr(c.Unit, spec, c.Predicate)})
 		p.Conflict = true
 	}
 	return nil

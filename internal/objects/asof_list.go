@@ -83,7 +83,8 @@ func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q dom
 			row := domain.ObjectRow{EntityID: v.EntityID}
 			for _, f := range c.Fields {
 				if val, ok := propValue(v, f.Name); ok {
-					row.Values = append(row.Values, domain.ObjectValue{Property: f.Name, Value: val})
+					row.Values = append(row.Values, domain.ObjectValue{Property: f.Name, Value: val,
+						Unit: unitOr("", c.Spec, f.Name)})
 				}
 			}
 			out.Rows = append(out.Rows, row)

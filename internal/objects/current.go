@@ -58,6 +58,9 @@ type Candidate struct {
 	// shown with the current value; nil when not stated and for items. It
 	// never ranks.
 	Measurement *domain.MeasurementContext
+	// Unit is the observation's stored unit (observations.unit, ADR-0161 D2):
+	// "" when the row states none and for items. Shown, never ranked.
+	Unit string
 	// The row's clocks (ADR-0161 D5), read by the as-of candidate sets (D6):
 	// LearnedAt is when Cambrian received the value (an observation's
 	// learned_at, nil = unknown; an item value's resolution system_from),

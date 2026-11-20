@@ -352,7 +352,7 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type)
 			o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
 			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE(o.evidence_id, ''), o.classification,
-			o.measurement
+			o.measurement, COALESCE(o.unit, '')
 		FROM observations o
 		LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE o.namespace_id = $1 AND o.entity_id = $2`+NotRetired("o")+`
@@ -366,7 +366,7 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 		var tags, parties, rowTags []string
 		var measurement []byte
 		if err := scanValue(rows, &c, func(v ...any) []any {
-			return append([]any{&id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags, &measurement)...)
+			return append([]any{&id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags, &measurement, &c.Unit)...)
 		}); err != nil {
 			rows.Close()
 			return nil, err
@@ -488,11 +488,16 @@ type provenance struct {
 	// Measurement is the current value's measurement context (ADR-0161 D4).
 	// omitempty: a value without one is byte-identical to before.
 	Measurement *domain.MeasurementContext `json:"m,omitempty"`
+	// Unit is the current value's stored unit (ADR-0161 D2). omitempty: a
+	// value without one is byte-identical to before, so no row-format bump;
+	// rows written earlier gain it on their next write or rebuild, and the
+	// reader falls back to the declared unit meanwhile.
+	Unit string `json:"u,omitempty"`
 }
 
 func provOf(p Property) provenance {
 	return provenance{Source: p.Source, At: p.At.UTC().Format(time.RFC3339Nano), ID: p.ID,
-		Evidence: p.EvidenceID, Conflict: p.Conflict, Measurement: p.Measurement}
+		Evidence: p.EvidenceID, Conflict: p.Conflict, Measurement: p.Measurement, Unit: p.Unit}
 }
 
 // columnValue is a typed value as its column's parameter.

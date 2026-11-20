@@ -201,13 +201,15 @@ func assemble(spec domain.KindSpec, reg *domain.KindRegistry, rels *domain.Relat
 	}
 	visible := (raw.HasHandle && raw.MintVisible) || len(v.Properties) > 0 || len(v.Links) > 0 || len(v.Aliases) > 0 || seriesValue
 	v.Lifecycle = lifecycleOf(spec, v.Properties)
+	fillDeclaredUnits(spec, &v)
 	return asOfState{Exists: minted && visible, View: v}
 }
 
 func objectProperty(name string, w Property) domain.ObjectProperty {
 	applied := w.AppliedAt
 	op := domain.ObjectProperty{Property: name, Value: w.Value, At: w.At, Source: w.Source, EvidenceID: w.EvidenceID,
-		Conflict: w.Conflict, LearnedAt: w.LearnedAt, MappingRevision: w.MappingRevision, Measurement: w.Measurement}
+		Conflict: w.Conflict, LearnedAt: w.LearnedAt, MappingRevision: w.MappingRevision, Measurement: w.Measurement,
+		Unit: w.Unit}
 	if !applied.IsZero() {
 		op.AppliedAt = &applied
 	}

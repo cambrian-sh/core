@@ -118,7 +118,8 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 			row := domain.ObjectRow{EntityID: id}
 			for i, f := range c.Fields {
 				if v, ok := typedValue(f, vals[1+len(c.OrderBy)+i]); ok {
-					row.Values = append(row.Values, domain.ObjectValue{Property: f.Name, Value: v})
+					row.Values = append(row.Values, domain.ObjectValue{Property: f.Name, Value: v,
+						Unit: unitOr("", c.Spec, f.Name)})
 				}
 			}
 			out.Rows = append(out.Rows, row)

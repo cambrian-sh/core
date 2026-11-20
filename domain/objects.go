@@ -140,6 +140,11 @@ type ObjectMetric struct {
 type ObjectValue struct {
 	Property string
 	Value    StatementValue
+	// Unit is the property's declared storage unit (ADR-0161 D2), "" when it
+	// declares none. A list never reads per-row units: a count-like property
+	// (no storage unit, values kept in their source unit) shows its unit on
+	// GetObject only.
+	Unit string
 }
 
 // ObjectRow is one listed object: its visible values among the requested fields.
@@ -192,6 +197,11 @@ type ObjectProperty struct {
 	// value's observation (ADR-0161 D3): in or out of spec, naming the
 	// characteristic version; nil when nothing judged it.
 	Conformance *ConformanceEvaluation
+	// Unit is the unit of the shown value (ADR-0161 D2): the winning row's
+	// stored unit, else the property's declared storage unit; "" when neither
+	// says one. A count-like property keeps each source's unit, so "3 box"
+	// and "12 pcs" are told apart.
+	Unit string
 	// LearnedAt / AppliedAt / MappingRevision are the winning row's clocks
 	// (ADR-0161 D5), set on as-of answers. LearnedAt nil = unknown.
 	LearnedAt       *time.Time
@@ -211,6 +221,8 @@ type ObjectAlternative struct {
 	At         time.Time
 	Source     string
 	EvidenceID string
+	// Unit is the alternative row's stored unit (else the declared one).
+	Unit string
 }
 
 // ObjectLifecycle is the object's lifecycle state (KindLifecycle) and the
