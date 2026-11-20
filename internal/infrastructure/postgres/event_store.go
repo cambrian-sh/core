@@ -53,27 +53,11 @@ func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (id dom
 
 // recordEventTx is RecordEvent inside tx (its own, or a TypedRowTx savepoint).
 func (s *PgEventStore) recordEventTx(ctx context.Context, tx pgx.Tx, ev domain.Event) (domain.EventID, bool, error) {
-	if ev.Type == "" || ev.OccurredAt.IsZero() {
-		return "", false, fmt.Errorf("event record: type and occurred_at are required")
-	}
-	if err := checkTimeBasis(ev.TimeBasis); err != nil {
-		return "", false, fmt.Errorf("event record: %w", err)
-	}
-	rowTags, err := domain.NormalizeRowClassification(ev.Classification)
+	pe, err := s.checkEvent(ev)
 	if err != nil {
-		return "", false, fmt.Errorf("event record: %w", err)
-	}
-	if err := domain.CheckTypedRowIdentity(ev.SourceRef, ev.TypedRowClocks); err != nil {
-		return "", false, fmt.Errorf("event record: %w", err)
-	}
-	// A DECLARED event type (KindSpec.EventTypes) must carry its declared roles;
-	// an undeclared type passes (ADR-0110 D2 monotonic adoption). The refusal
-	// names the constraint and wraps domain.ErrKindRefused.
-	ns := orDefaultNamespace(ev.NamespaceID)
-	reg := s.kinds.KindsFor(ns)
-	if err := reg.ValidateEvent(ev); err != nil {
 		return "", false, err
 	}
+	ns, rowTags, declVersion := pe.ns, pe.rowTags, pe.declVersion
 	id := ev.ID
 	if id == "" {
 		id = domain.EventID("evt_" + uuid.NewString())
@@ -92,7 +76,7 @@ func (s *PgEventStore) recordEventTx(ctx context.Context, tx pgx.Tx, ev domain.E
 		ON CONFLICT (namespace_id, source_ref) WHERE source_ref <> '' DO NOTHING
 		RETURNING id`,
 		string(id), ns, ev.Type, ev.OccurredAt.UTC(), evidenceID, ev.SourceRef, ev.TimeBasis,
-		declVersionOrNil(reg.Version()), rowClassificationArg(rowTags),
+		declVersionOrNil(declVersion), rowClassificationArg(rowTags),
 		mappingRevisionArg(ev.MappingRevision), ev.SourceRevision, timeOrNil(ev.SourceRecordedAt),
 	).Scan(&gotID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -106,10 +90,7 @@ func (s *PgEventStore) recordEventTx(ctx context.Context, tx pgx.Tx, ev domain.E
 	if err != nil {
 		return "", false, err
 	}
-	for _, r := range ev.Roles {
-		if r.Role == "" || r.EntityID == "" {
-			return "", false, fmt.Errorf("event record: a role needs both role and entity_id")
-		}
+	for _, r := range ev.Roles { // checkEvent refused an incomplete role
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO event_roles (event_id, role, entity_id) VALUES ($1,$2,$3)`,
 			gotID, r.Role, r.EntityID); err != nil {
@@ -134,61 +115,12 @@ func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observat
 // recordObservationTx is RecordObservation inside tx (its own, or a TypedRowTx
 // savepoint).
 func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob domain.Observation) (bool, error) {
-	if ob.EntityID == "" || ob.Predicate == "" || ob.OccurredAt.IsZero() {
-		return false, fmt.Errorf("observation record: entity_id, predicate and occurred_at are required")
-	}
-	if err := checkTimeBasis(ob.TimeBasis); err != nil {
-		return false, fmt.Errorf("observation record: %w", err)
-	}
-	rowTags, err := domain.NormalizeRowClassification(ob.Classification)
+	po, err := s.checkObservation(ctx, tx, ob)
 	if err != nil {
-		return false, fmt.Errorf("observation record: %w", err)
+		return false, err
 	}
-	if err := domain.CheckTypedRowIdentity(ob.SourceRef, ob.TypedRowClocks); err != nil {
-		return false, fmt.Errorf("observation record: %w", err)
-	}
-	measurement, err := measurementArg(ob.Measurement)
-	if err != nil {
-		return false, fmt.Errorf("observation record: %w", err)
-	}
-	// An observation about an object of a declared kind (its entity's id stem
-	// is the kind's prefix) validates against that kind (ADR-0149 D3): strict
-	// refuses an undeclared predicate, open keeps it. Any other observation
-	// validates under the reserved "observation" kind (ADR-0110 D2) —
-	// per-PREDICATE opt-in: a declared predicate is constrained, an undeclared
-	// one passes, so declaring temperature_c cannot break an unrelated stream
-	// (monotonic adoption at observation granularity).
-	ns := orDefaultNamespace(ob.NamespaceID)
-	reg := s.kinds.KindsFor(ns)
-	if obj, ok := reg.ObjectKind(ob.EntityID); ok {
-		v := ob.Value
-		v.Predicate = ob.Predicate
-		if err := reg.ValidateValues(obj.Kind, []domain.StatementValue{v}); err != nil {
-			return false, fmt.Errorf("observation about a %q object: %w", obj.Kind, err)
-		}
-		if err := s.refuseSourceValueOfDerived(ctx, obj, ob); err != nil {
-			return false, err
-		}
-	} else if spec, ok := reg.Spec(ObservationKind); ok {
-		if _, declared := spec.Predicates[ob.Predicate]; declared {
-			v := ob.Value
-			v.Predicate = ob.Predicate
-			if err := reg.ValidateValues(ObservationKind, []domain.StatementValue{v}); err != nil {
-				return false, err
-			}
-		}
-	}
-	// The row's unit against the property's storage unit (ADR-0161 D2): the
-	// mapping converts, this refuses a row that was not converted.
-	if spec, declared := reg.PropertySpec(ob.EntityID, ob.Predicate); declared {
-		if err := domain.CheckObservationUnit(spec, ob.Unit); err != nil {
-			return false, fmt.Errorf("observation record %s/%s: %w", ob.EntityID, ob.Predicate, err)
-		}
-	}
-	date, num, text, ent, dec, ok := typedValueColumns(ob.Value)
-	if !ok {
-		return false, fmt.Errorf("observation record: unknown value type %q or malformed value", ob.Value.Type)
-	}
+	ns, rowTags, declVersion := po.ns, po.rowTags, po.declVersion
+	date, num, text, ent, dec, measurement := po.date, po.num, po.text, po.ent, po.dec, po.measurement
 	conf := ob.Confidence
 	if conf == 0 {
 		conf = 1.0
@@ -219,7 +151,7 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 		ns, ob.EntityID, ob.Predicate, ob.Value.Type,
 		date, num, text, ent,
 		ob.Location, ob.OccurredAt.UTC(), conf, evidenceID, ob.SourceRef, ob.TimeBasis,
-		declVersionOrNil(reg.Version()), rowClassificationArg(rowTags),
+		declVersionOrNil(declVersion), rowClassificationArg(rowTags),
 		objects.EntityLockKey(ns, ob.EntityID),
 		mappingRevisionArg(ob.MappingRevision), ob.SourceRevision, ob.Unit, timeOrNil(ob.SourceRecordedAt), measurement, dec)
 	if err != nil {
@@ -686,13 +618,127 @@ func (s *PgEventStore) reinstateRowsTx(ctx context.Context, tx pgx.Tx, namespace
 	return n, nil
 }
 
+// preparedEvent is an event that passed checkEvent, with what its insert
+// needs. preparedObservation likewise. Both paths — one row at a time
+// (recordEventTx, recordObservationTx) and a chunk merge (MergeTypedRows) —
+// validate through these, so the two cannot accept different rows.
+type preparedEvent struct {
+	ns          string
+	rowTags     []string
+	declVersion int64
+}
+
+type preparedObservation struct {
+	ns          string
+	rowTags     []string
+	declVersion int64
+	date        *time.Time
+	num         *float64
+	text, ent   *string
+	dec         *string // canonical decimal text, bound to NUMERIC
+	measurement []byte  // JSONB, nil = not stated (ADR-0161 D4)
+}
+
+// checkEvent validates one event row exactly as its insert requires.
+func (s *PgEventStore) checkEvent(ev domain.Event) (preparedEvent, error) {
+	if ev.Type == "" || ev.OccurredAt.IsZero() {
+		return preparedEvent{}, fmt.Errorf("event record: type and occurred_at are required")
+	}
+	if err := checkTimeBasis(ev.TimeBasis); err != nil {
+		return preparedEvent{}, fmt.Errorf("event record: %w", err)
+	}
+	rowTags, err := domain.NormalizeRowClassification(ev.Classification)
+	if err != nil {
+		return preparedEvent{}, fmt.Errorf("event record: %w", err)
+	}
+	if err := domain.CheckTypedRowIdentity(ev.SourceRef, ev.TypedRowClocks); err != nil {
+		return preparedEvent{}, fmt.Errorf("event record: %w", err)
+	}
+	for _, r := range ev.Roles {
+		if r.Role == "" || r.EntityID == "" {
+			return preparedEvent{}, fmt.Errorf("event record: a role needs both role and entity_id")
+		}
+	}
+	// A DECLARED event type (KindSpec.EventTypes) must carry its declared roles;
+	// an undeclared type passes (ADR-0110 D2 monotonic adoption). The refusal
+	// names the constraint and wraps domain.ErrKindRefused.
+	ns := orDefaultNamespace(ev.NamespaceID)
+	reg := s.kinds.KindsFor(ns)
+	if err := reg.ValidateEvent(ev); err != nil {
+		return preparedEvent{}, err
+	}
+	return preparedEvent{ns: ns, rowTags: rowTags, declVersion: reg.Version()}, nil
+}
+
+// checkObservation validates one observation row exactly as its insert
+// requires; q reads the evidence source of a derived property.
+func (s *PgEventStore) checkObservation(ctx context.Context, q rowQuerier, ob domain.Observation) (preparedObservation, error) {
+	if ob.EntityID == "" || ob.Predicate == "" || ob.OccurredAt.IsZero() {
+		return preparedObservation{}, fmt.Errorf("observation record: entity_id, predicate and occurred_at are required")
+	}
+	if err := checkTimeBasis(ob.TimeBasis); err != nil {
+		return preparedObservation{}, fmt.Errorf("observation record: %w", err)
+	}
+	rowTags, err := domain.NormalizeRowClassification(ob.Classification)
+	if err != nil {
+		return preparedObservation{}, fmt.Errorf("observation record: %w", err)
+	}
+	if err := domain.CheckTypedRowIdentity(ob.SourceRef, ob.TypedRowClocks); err != nil {
+		return preparedObservation{}, fmt.Errorf("observation record: %w", err)
+	}
+	measurement, err := measurementArg(ob.Measurement)
+	if err != nil {
+		return preparedObservation{}, fmt.Errorf("observation record: %w", err)
+	}
+	// An observation about an object of a declared kind (its entity's id stem
+	// is the kind's prefix) validates against that kind (ADR-0149 D3): strict
+	// refuses an undeclared predicate, open keeps it. Any other observation
+	// validates under the reserved "observation" kind (ADR-0110 D2) —
+	// per-PREDICATE opt-in: a declared predicate is constrained, an undeclared
+	// one passes, so declaring temperature_c cannot break an unrelated stream
+	// (monotonic adoption at observation granularity).
+	ns := orDefaultNamespace(ob.NamespaceID)
+	reg := s.kinds.KindsFor(ns)
+	if obj, ok := reg.ObjectKind(ob.EntityID); ok {
+		v := ob.Value
+		v.Predicate = ob.Predicate
+		if err := reg.ValidateValues(obj.Kind, []domain.StatementValue{v}); err != nil {
+			return preparedObservation{}, fmt.Errorf("observation about a %q object: %w", obj.Kind, err)
+		}
+		if err := s.refuseSourceValueOfDerived(ctx, q, obj, ob); err != nil {
+			return preparedObservation{}, err
+		}
+	} else if spec, ok := reg.Spec(ObservationKind); ok {
+		if _, declared := spec.Predicates[ob.Predicate]; declared {
+			v := ob.Value
+			v.Predicate = ob.Predicate
+			if err := reg.ValidateValues(ObservationKind, []domain.StatementValue{v}); err != nil {
+				return preparedObservation{}, err
+			}
+		}
+	}
+	// The row's unit against the property's storage unit (ADR-0161 D2): the
+	// mapping converts, this refuses a row that was not converted.
+	if spec, declared := reg.PropertySpec(ob.EntityID, ob.Predicate); declared {
+		if err := domain.CheckObservationUnit(spec, ob.Unit); err != nil {
+			return preparedObservation{}, fmt.Errorf("observation record %s/%s: %w", ob.EntityID, ob.Predicate, err)
+		}
+	}
+	date, num, text, ent, dec, ok := typedValueColumns(ob.Value)
+	if !ok {
+		return preparedObservation{}, fmt.Errorf("observation record: unknown value type %q or malformed value", ob.Value.Type)
+	}
+	return preparedObservation{ns: ns, rowTags: rowTags, declVersion: reg.Version(),
+		date: date, num: num, text: text, ent: ent, dec: dec, measurement: measurement}, nil
+}
+
 // refuseSourceValueOfDerived refuses an observation of a derived property
 // (ADR-0161 D1) unless it comes from the property's own function: its
 // evidence's source is domain.DerivedSource(function). A mapping can never
 // target a derived property — the refusal is ErrKindRefused, which the ingress
 // projection reports per row like any declaration refusal — so a source value
 // never sits beside the derived one (internal/objects.Current ignores it too).
-func (s *PgEventStore) refuseSourceValueOfDerived(ctx context.Context, obj domain.KindSpec, ob domain.Observation) error {
+func (s *PgEventStore) refuseSourceValueOfDerived(ctx context.Context, q rowQuerier, obj domain.KindSpec, ob domain.Observation) error {
 	vs := obj.Predicates[ob.Predicate]
 	if !vs.Origin.IsDerived() {
 		return nil
@@ -700,7 +746,7 @@ func (s *PgEventStore) refuseSourceValueOfDerived(ctx context.Context, obj domai
 	want := domain.DerivedSource(vs.Origin.Derived.Function)
 	var source string
 	if ob.EvidenceID != "" {
-		err := s.pool.QueryRow(ctx, `SELECT source_id FROM evidence WHERE id = $1`, string(ob.EvidenceID)).Scan(&source)
+		err := q.QueryRow(ctx, `SELECT source_id FROM evidence WHERE id = $1`, string(ob.EvidenceID)).Scan(&source)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("observation record: reading the evidence source of a derived property: %w", err)
 		}

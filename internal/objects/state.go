@@ -120,6 +120,41 @@ func ApplyLockedStateTx(ctx context.Context, tx pgx.Tx, kinds domain.KindSource,
 	return applyEntity(ctx, tx, kinds, namespace, entityID, nil, true)
 }
 
+// LockEntitiesTx takes, in tx, the locks ApplyLockedStateTx expects for many
+// entities at once: the declarations key shared, then every entity's key
+// exclusively, in sorted entity order — the order ApplyStateTx locks a set in,
+// so two multi-entity writers cannot deadlock each other (ADR-0162 D2, the
+// chunk merge). The caller then writes the history rows and calls
+// ApplyLockedStateTx per touched entity in the same transaction.
+//
+// Every key is held until commit, and Postgres keeps advisory locks in its
+// shared lock table (max_locks_per_transaction x max_connections slots), so
+// the caller bounds how many entities one transaction locks.
+func LockEntitiesTx(ctx context.Context, tx pgx.Tx, namespace string, entityIDs []string) error {
+	ids := dedupe(entityIDs)
+	if len(ids) == 0 {
+		return nil
+	}
+	keys := make([]int64, len(ids))
+	for i, e := range ids {
+		keys[i] = entityLockKey(namespace, e)
+	}
+	// Two statements, declarations first: in one select list the entity locks
+	// could run as an InitPlan before the shared key, and a rebuild holding
+	// the declarations key exclusively while waiting on one of our entities
+	// would then deadlock with us.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(`+fmt.Sprint(declarationsLockKey)+`)`); err != nil {
+		return fmt.Errorf("objects: declarations lock: %w", err)
+	}
+	// The aggregate consumes the ordered subquery row by row, so the entity
+	// locks are taken in the sorted order.
+	if _, err := tx.Exec(ctx, `SELECT count(pg_advisory_xact_lock(k))
+		FROM (SELECT k FROM unnest($1::bigint[]) WITH ORDINALITY AS u(k, o) ORDER BY o) s`, keys); err != nil {
+		return fmt.Errorf("objects: lock %d entities: %w", len(keys), err)
+	}
+	return nil
+}
+
 func dedupe(ids []string) []string {
 	out := make([]string, 0, len(ids))
 	seen := map[string]bool{}

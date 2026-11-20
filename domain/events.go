@@ -272,6 +272,30 @@ type TypedRowTx interface {
 	// Query runs one statement and calls row once per result row with a scan
 	// function over that row's columns.
 	Query(ctx context.Context, sql string, args []any, row func(scan func(dest ...any) error) error) error
+
+	// CheckTypedRows validates rows exactly as RecordEvent / RecordObservation
+	// would, writing nothing: one verdict per row, nil when the row is
+	// writable, an error wrapping ErrKindRefused when the declarations refuse
+	// it, any other error when the row is malformed. The bulk history path
+	// (ADR-0162 D1) asks first, so a refusal is counted per row exactly as the
+	// per-record path counts it.
+	CheckTypedRows(ctx context.Context, rows []TypedRow) []error
+
+	// MergeTypedRows writes a chunk of rows in this transaction (ADR-0162 D2):
+	// the entities' object locks taken up front in sorted order, the rows
+	// staged in temporary tables and inserted with their existing
+	// value-identity keys (a repeated chunk inserts nothing), and each touched
+	// entity's object row recomputed once. Every row must have passed
+	// CheckTypedRows — an invalid row fails the whole merge. inserted[i]
+	// reports whether rows[i] was new, as RecordEvent / RecordObservation do.
+	MergeTypedRows(ctx context.Context, rows []TypedRow) (inserted []bool, err error)
+}
+
+// TypedRow is one row of a bulk merge: exactly one of Event and Observation is
+// set.
+type TypedRow struct {
+	Event       *Event
+	Observation *Observation
 }
 
 // EvidenceTransformer is the transformation stage's add-many seam (ADR-0108
