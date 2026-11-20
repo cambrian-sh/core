@@ -448,6 +448,13 @@ func (s *PgErasureStore) eraseTx(ctx context.Context, run *erasureRun, sel domai
 			return false, err
 		}
 		matched = matched || m
+		// ENG-2404: and their name on the history coverage they confirmed
+		// (erasure_coverage.go; the confirmation stays).
+		m, err = s.eraseCoverageConfirmerOf(ctx, run, sel.MemoryNoteOwners)
+		if err != nil {
+			return false, err
+		}
+		matched = matched || m
 	}
 	return matched, nil
 }

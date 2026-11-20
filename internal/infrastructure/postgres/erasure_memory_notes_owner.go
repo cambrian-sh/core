@@ -78,8 +78,9 @@ func notesOwnerHasText(ctx context.Context, q pgxQuerier, key memorynotes.Key, h
 }
 
 // resolveMemoryNoteOwners lists one content-free memory_notes_owner candidate per named
-// person whose personal notes still hold text (notesOwnerHasText) or who still has
-// tool-call arguments to erase (toolArgsHeld, ENG-2254), carrying the
+// person whose personal notes still hold text (notesOwnerHasText), who still has
+// tool-call arguments to erase (toolArgsHeld, ENG-2254) or who still confirms
+// source history coverage (coverageConfirmerHeld, ENG-2404), carrying the
 // document's classification (owner fence included). Only an operator or the kernel may
 // erase one (authz.EnforcingEraser).
 func resolveMemoryNoteOwners(ctx context.Context, q pgxQuerier, owners []string) ([]domain.ErasureCandidate, error) {
@@ -111,6 +112,13 @@ func resolveMemoryNoteOwners(ctx context.Context, q pgxQuerier, owners []string)
 			// notes or no notes (erasure_tool_args.go).
 			if ok, err = toolArgsHeld(ctx, q, owner); err != nil {
 				return nil, fmt.Errorf("erasure resolve: memory notes owner: tool arguments: %w", err)
+			}
+		}
+		if !ok {
+			// ENG-2404: so is their name on the coverage they confirmed
+			// (erasure_coverage.go).
+			if ok, err = coverageConfirmerHeld(ctx, q, owner); err != nil {
+				return nil, fmt.Errorf("erasure resolve: memory notes owner: coverage confirmations: %w", err)
 			}
 		}
 		if !ok {

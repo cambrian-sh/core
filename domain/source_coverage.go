@@ -97,6 +97,11 @@ type SourceCoverage struct {
 // Confirmed reports whether a person confirmed this value.
 func (c SourceCoverage) Confirmed() bool { return !c.ConfirmedBy.IsZero() }
 
+// CoverageConfirmerErased replaces the id of a confirming person who was erased
+// (ADR-0137 subject-wide erase, ADR-0161 D12): the row stays confirmed, by a
+// user principal whose identity is gone (rendered "user:[erased]").
+const CoverageConfirmerErased = "[erased]"
+
 // Key renders "<kind>.<property>" (or the property alone when the kind is
 // unknown) — how a refusal names the row to a person.
 func (c SourceCoverage) Key() string {
