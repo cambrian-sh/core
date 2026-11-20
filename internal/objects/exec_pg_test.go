@@ -2,14 +2,13 @@ package objects
 
 import (
 	"context"
-	"os"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
 )
 
 // The read transaction's settings are part of the existence rule's contract
@@ -18,10 +17,9 @@ import (
 // the bound class array stays a hashed constant. The statement_timeout
 // bounds it (ADR-0149 D6).
 func TestPg_ReadTransactionSettings(t *testing.T) {
-	dsn := os.Getenv("PG_TEST_DSN")
-	if dsn == "" || !strings.Contains(strings.ToLower(dsn), "test") {
-		t.Skip("PG_TEST_DSN not set to a disposable (…test…) database")
-	}
+	// Migrated: skips without PG_TEST_DSN, fails on a non-test database and
+	// migrates it to HEAD — a fresh gate database has no tables (ENG-2431).
+	dsn, _ := pgscratch.Migrated(t)
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -52,10 +50,9 @@ func TestPg_ReadTransactionSettings(t *testing.T) {
 // row-tags fence. Runs in a transaction that is rolled back, so the shared
 // dictionary is left as it was found.
 func TestPg_RowTaggedProbeFollowsTheSnapshot(t *testing.T) {
-	dsn := os.Getenv("PG_TEST_DSN")
-	if dsn == "" || !strings.Contains(strings.ToLower(dsn), "test") {
-		t.Skip("PG_TEST_DSN not set to a disposable (…test…) database")
-	}
+	// Migrated: skips without PG_TEST_DSN, fails on a non-test database and
+	// migrates it to HEAD — a fresh gate database has no tables (ENG-2431).
+	dsn, _ := pgscratch.Migrated(t)
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
