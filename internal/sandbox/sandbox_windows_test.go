@@ -44,6 +44,47 @@ func TestWindowsJobKillsMemoryHog(t *testing.T) {
 	}
 }
 
+// The job's memory-limit message is handled by the watcher goroutine, after the
+// process may already have died of the limit and been reaped: the reason read
+// right after must still be the limit (ENG-2398, "kill reason: \"\"" under
+// per-pr load). Posting the message by hand and reading at once makes the race
+// as tight as it gets, every iteration.
+func TestWindowsJobLimitReasonSeesAMessageQueuedBeforeTheRead(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		job, err := windows.CreateJobObject(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := newJobHandle(job, TierPolicy{MemoryMB: 128}, false)
+		if err != nil {
+			_ = windows.CloseHandle(job)
+			t.Fatal(err)
+		}
+		if err := windows.PostQueuedCompletionStatus(h.port, jobMsgJobMemoryLimit, 1, nil); err != nil {
+			h.release()
+			t.Fatal(err)
+		}
+		r := h.limitReason()
+		h.release()
+		if !strings.HasPrefix(r, "memory:") {
+			t.Fatalf("iteration %d: limit reason %q right after the job queued its memory-limit message", i, r)
+		}
+	}
+	// After release the read neither hangs nor invents a reason.
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newJobHandle(job, TierPolicy{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.release()
+	if r := h.limitReason(); r != "" {
+		t.Fatalf("released handle: reason %q", r)
+	}
+}
+
 func TestWindowsJobCapsForkBombAndKillsTree(t *testing.T) {
 	p := limitedPolicy(t, func(tp *TierPolicy) { tp.MaxProcesses = 4 })
 	proc, _, err := Start(context.Background(), p.Resolve("bomb", "first-party", "", false, ServerSpec{}), fixture(t, "forkbomb"))

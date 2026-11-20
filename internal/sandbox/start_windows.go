@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -380,12 +381,24 @@ func lowWritable(workdir string, spec Spec) []string {
 // a runtime that retries or hangs in its out-of-memory path (the Go runtime
 // does) sits at the ceiling forever. The job's completion port reports
 // JOB_OBJECT_MSG_JOB_MEMORY_LIMIT, and the watcher terminates the job on it.
+//
+// The reason is recorded by the watcher goroutine, asynchronously: a process
+// can die of the limit on its own (the Go runtime aborts with "out of memory"
+// when the job refuses an allocation) and be reaped before the watcher has
+// dequeued the limit message — under load KillReason then read ""
+// (T-20261120-core-internal-sandbox, ENG-2398). limitReason therefore settles
+// the port first: every message the job queued before the call is handled
+// before the reason is read.
 type jobHandle struct {
 	mu     sync.Mutex
 	job    windows.Handle
 	port   windows.Handle
 	done   chan struct{}
 	reason string
+	// settleSeq numbers settle markers; settles holds the waiters, closed by
+	// the watcher when it dequeues a marker with a number >= theirs.
+	settleSeq uint64
+	settles   map[uint64]chan struct{}
 }
 
 // Job completion-port messages (winnt.h).
@@ -394,7 +407,12 @@ const (
 	jobMsgActiveProcessLimit = 3
 	jobMsgJobMemoryLimit     = 10
 	jobMsgStop               = 0xC0DE // our own: stop the watcher
+	jobMsgSettle             = 0xC0DF // our own: everything queued before me is handled
 )
+
+// settleWait bounds a settle round trip; the watcher answers in microseconds
+// unless the host is starved, and a reason must never hang its reader.
+const settleWait = 5 * time.Second
 
 type jobAssocPort struct {
 	CompletionKey  uintptr
@@ -434,6 +452,15 @@ func (h *jobHandle) watch(tp TierPolicy, killOnProcessLimit bool) {
 		switch msg {
 		case jobMsgStop:
 			return
+		case jobMsgSettle:
+			h.mu.Lock()
+			for seq, ack := range h.settles {
+				if seq <= uint64(key) {
+					close(ack)
+					delete(h.settles, seq)
+				}
+			}
+			h.mu.Unlock()
 		case jobMsgJobMemoryLimit:
 			h.setReason(fmt.Sprintf("memory: the process tree reached its %d MiB limit", tp.MemoryMB))
 			_ = h.kill()
@@ -458,8 +485,54 @@ func (h *jobHandle) setReason(r string) {
 
 func (h *jobHandle) limitReason() string {
 	h.mu.Lock()
+	r := h.reason
+	h.mu.Unlock()
+	if r != "" {
+		return r
+	}
+	h.settle()
+	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.reason
+}
+
+// settle returns once the watcher has handled every message the job queued
+// before the call (the completion port is FIFO, so a marker posted now is
+// dequeued after them), or the watcher has stopped, or settleWait passed.
+func (h *jobHandle) settle() {
+	h.mu.Lock()
+	if h.port == 0 {
+		h.mu.Unlock()
+		return
+	}
+	select {
+	case <-h.done:
+		h.mu.Unlock()
+		return
+	default:
+	}
+	h.settleSeq++
+	seq := h.settleSeq
+	ack := make(chan struct{})
+	if h.settles == nil {
+		h.settles = map[uint64]chan struct{}{}
+	}
+	h.settles[seq] = ack
+	// Posted under mu: release closes the port under mu, so it is still open.
+	err := windows.PostQueuedCompletionStatus(h.port, jobMsgSettle, uintptr(seq), nil)
+	h.mu.Unlock()
+	if err == nil {
+		timer := time.NewTimer(settleWait)
+		defer timer.Stop()
+		select {
+		case <-ack:
+		case <-h.done:
+		case <-timer.C:
+		}
+	}
+	h.mu.Lock()
+	delete(h.settles, seq)
+	h.mu.Unlock()
 }
 
 func (h *jobHandle) kill() error {
