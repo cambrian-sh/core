@@ -56,3 +56,6 @@ History of golden updates:
 - ENG-2012: `+ PythonPackages` (Kernel, the `pypackages.Admin` operator seam of the sandbox Python
   lifecycle, contract 0119) and the `python-env-gc` lifecycle (ADR-0157 D7.12: the env root's GC,
   run once the env is ready and after each generation switch or instance release).
+- ENG-2350: `+ MayReadClassified: func(context.Context, domain.PrincipalRef, []string) bool`
+  (KernelServices, both goldens): the row fence for plugin-owned classified records
+  (`authz.MayReadClassifiedFunc`), first used by the premium rule store (ADR-0163 D9).

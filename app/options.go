@@ -670,6 +670,17 @@ type KernelServices struct {
 	// Denied principal ⇒ domain.ErrQueryDenied. nil when no Postgres is configured.
 	KnowledgeCatalog func(ctx context.Context, principal domain.PrincipalRef) (domain.SubstrateCatalog, error)
 
+	// MayReadClassified is the row fence for records a plugin keeps in its OWN
+	// tables and classifies with tags (first: ADR-0163 D9 rule records, ENG-2350).
+	// It takes a PRINCIPAL and the record's classification, never a predicate:
+	// the kernel resolves the principal's read predicate from the effective
+	// Authorizer and applies the one in-memory row test (internal/authz/rowfence),
+	// so a plugin neither chooses its scope nor re-implements predicate
+	// application (AGENTS.md §2.5). No read predicate ⇒ false (fail closed).
+	// Always set by the composition root; a plugin finding it nil must refuse
+	// its classified reads rather than return rows unfenced.
+	MayReadClassified func(ctx context.Context, principal domain.PrincipalRef, classification []string) bool
+
 	// StageEvidenceContent makes one delivery's ORIGINAL bytes durable in the
 	// content-addressed store before anything else touches them (ADR-0112 §6).
 	// The raw-delivery lane sends the returned CID — never the body — through

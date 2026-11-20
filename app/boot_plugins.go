@@ -356,9 +356,12 @@ func (b *kernelBuild) buildKernelServices() {
 		// ask grounding), through the same plane and the same scope resolution
 		// (T-20261107-ask-knowledge-catalog-reads-entity-ids-and).
 		KnowledgeCatalog: authz.KnowledgeCatalogFunc(authorizer, queryPlane, slog.Default()),
-		Manager:          meta.Manager,
-		Dispatcher:       meta.Selector, // plugins that select get the selector
-		Planner:          aw.Planner,
+		// Plugin-owned classified records (ADR-0163 D9 rule records): the same
+		// principal-in, scope-resolved-here discipline, row test in rowfence.
+		MayReadClassified: authz.MayReadClassifiedFunc(authorizer, slog.Default()),
+		Manager:           meta.Manager,
+		Dispatcher:        meta.Selector, // plugins that select get the selector
+		Planner:           aw.Planner,
 		// The real DAG executor for plugin-generated plans (PREM-0032 start_plan),
 		// reached through the Orchestrator.Execute path — see kernelPlanExecutor.
 		PlanExecutor: planExec,
