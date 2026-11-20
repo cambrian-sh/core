@@ -565,6 +565,11 @@ type KernelServices struct {
 	PipelineDrainerSliceTasks int
 	PipelineDrainerWorkers    int
 
+	// RuleBudgets mirrors execution.rules (ADR-0163 D7, ENG-2355), defaults
+	// filled in: the bounds the premium rule store checks at save and every
+	// rule evaluation runs under.
+	RuleBudgets RuleBudgets
+
 	// Events is the substrate's typed event/observation boundary (ADR-0108 D2):
 	// point lookups and history over stored rows, exact, nothing embedded.
 	// nil when no Postgres is configured.
@@ -964,3 +969,17 @@ func DefaultOptions() Options {
 // and the OSS default one (ADR-0142 D1). Returning an error fails the boot: an
 // identity backend that cannot be built must not silently fall back to another.
 type NewAuthenticatorFunc func(reg domain.PrincipalRegistry, oss domain.Authenticator) (domain.Authenticator, error)
+
+// RuleBudgets are the operations brain's rule budgets (ADR-0163 D7), from the
+// kernel's execution.rules block with its defaults applied.
+type RuleBudgets struct {
+	MaxEstimatedCost        uint64
+	MaxCost                 uint64
+	InterruptCheckFrequency uint
+	EvaluationTimeout       time.Duration
+	MaxInputs               int
+	MaxWindowPoints         int
+	MaxFanOut               int
+	MaxTextLength           int
+	MaxEvaluationsPerMinute int
+}

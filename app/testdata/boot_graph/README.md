@@ -32,6 +32,8 @@ History of golden updates:
 - ENG-2232: `+ freeQueryOpen: false` (ToolExecutor, both goldens), the free-query
   guard's constructor control (ToolExecutorControls.FreeQueryOpen), false because
   execution.tools.free_query.require_explicit_grant defaults to true.
+- ENG-2355: `+ RuleBudgets: app.RuleBudgets` (KernelServices, both goldens), mirroring
+  execution.rules (ADR-0163 D7) with its defaults for the premium rule store and runner.
 - ENG-2169: `+ PipelineDrainerSliceTasks: int=64` and `+ PipelineDrainerWorkers: int=4`
   (KernelServices, both goldens), mirroring execution.pipelines.drainer_slice_tasks /
   drainer_workers for the premium drainers (round-robin per pipeline, bounded workers).

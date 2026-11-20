@@ -9,6 +9,7 @@ import (
 
 	"github.com/cambrian-sh/core/domain"
 	"github.com/cambrian-sh/core/internal/authz"
+	"github.com/cambrian-sh/core/internal/config"
 	"github.com/cambrian-sh/core/internal/evidence"
 	"github.com/cambrian-sh/core/internal/infrastructure/mcpserve"
 	"github.com/cambrian-sh/core/internal/knowledgecommit"
@@ -327,6 +328,7 @@ func (b *kernelBuild) buildKernelServices() {
 		PipelineDrainerEnabled:    cfg.Execution.Pipelines.DrainerEnabled,
 		PipelineDrainerSliceTasks: cfg.Execution.Pipelines.DrainerSliceTasks,
 		PipelineDrainerWorkers:    cfg.Execution.Pipelines.DrainerWorkers,
+		RuleBudgets:               ruleBudgets(cfg.Execution.Rules),
 		Events:                    eventStore,
 		Entities:                  entityStore,
 		Links:                     linkStore,
@@ -482,4 +484,20 @@ func acquireKernelLLMToken(ctx context.Context, gw *subnetwork.SubstrateLLMGatew
 	}
 	// chat.TokenAcquirer speaks the wire type; the lease is cast at this seam.
 	return string(tok), release, nil
+}
+
+// ruleBudgets is execution.rules with its defaults, for KernelServices.
+func ruleBudgets(r config.RulesConfig) RuleBudgets {
+	r = r.WithDefaults()
+	return RuleBudgets{
+		MaxEstimatedCost:        r.MaxEstimatedCost,
+		MaxCost:                 r.MaxCost,
+		InterruptCheckFrequency: r.InterruptCheckFrequency,
+		EvaluationTimeout:       time.Duration(r.EvaluationTimeoutMs) * time.Millisecond,
+		MaxInputs:               r.MaxInputs,
+		MaxWindowPoints:         r.MaxWindowPoints,
+		MaxFanOut:               r.MaxFanOut,
+		MaxTextLength:           r.MaxTextLength,
+		MaxEvaluationsPerMinute: r.MaxEvaluationsPerMinute,
+	}
 }

@@ -319,6 +319,7 @@ TracePipelinePayloads: false
 PipelineDrainerEnabled: true
 PipelineDrainerSliceTasks: int=64
 PipelineDrainerWorkers: int=4
+RuleBudgets: app.RuleBudgets
 Events: *postgres.PgEventStore
 Entities: *postgres.PgEntityStore
 Links: *postgres.PgLinkStore

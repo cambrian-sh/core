@@ -2397,6 +2397,9 @@ type ExecutionConfig struct {
 	// Pipelines holds reactive-pipeline execution settings (ADR-0114).
 	Pipelines PipelinesConfig `json:"pipelines"`
 
+	// Rules are the operations brain's rule budgets (ADR-0163 D7, ENG-2355).
+	Rules RulesConfig `json:"rules"`
+
 	// Retention is how long rows nothing else prunes are kept (ENG-128): operator
 	// audit 365 days by default, derived/cache tables opt-in (retention.go).
 	Retention RetentionConfig `json:"retention"`
@@ -2860,6 +2863,75 @@ type PipelinesConfig struct {
 	// changes no outcome (ADR-0114 §4.2). Default 4; 0 or 1 is serial. Each
 	// worker holds at most one pool connection at a time, per drainer.
 	DrainerWorkers int `json:"drainer_workers"`
+}
+
+// RulesConfig bounds the operations brain's rule workload (ADR-0163 D7,
+// ENG-2355): the save-time static cost budget and the run-time limits every
+// rule evaluation runs under. Read by the premium rule store (save check) and
+// rule runner through KernelServices.RuleBudgets. A breach answers
+// unknown(error) and alerts the rule's owner; nothing is ever answered false
+// for a breach. 0 in any field uses its default (DefaultConfig).
+type RulesConfig struct {
+	// MaxEstimatedCost is the save-time bound on a rule's worst-case CEL cost
+	// (EstimateCost over the declared size bounds). Default 1,000,000.
+	MaxEstimatedCost uint64 `json:"max_estimated_cost"`
+	// MaxCost is the run-time CEL cost limit of every rule program. Default
+	// 1,000,000.
+	MaxCost uint64 `json:"max_cost"`
+	// InterruptCheckFrequency is how many comprehension iterations run between
+	// deadline checks. Default 100.
+	InterruptCheckFrequency uint `json:"interrupt_check_frequency"`
+	// EvaluationTimeoutMs is the wall-clock deadline of one evaluation, input
+	// resolution and evaluation together. Default 2000.
+	EvaluationTimeoutMs int `json:"evaluation_timeout_ms"`
+	// MaxInputs bounds a rule's declared inputs. Default 32.
+	MaxInputs int `json:"max_inputs"`
+	// MaxWindowPoints bounds a window input's points (last_n at save, the
+	// resolved values at run time). Default 10,000.
+	MaxWindowPoints int `json:"max_window_points"`
+	// MaxFanOut bounds the values an input that crosses links resolves to.
+	// Default 1,000.
+	MaxFanOut int `json:"max_fan_out"`
+	// MaxTextLength is the declared size of a text input in the static cost
+	// estimate (characters). Default 4,096.
+	MaxTextLength int `json:"max_text_length"`
+	// MaxEvaluationsPerMinute bounds one rule's evaluations per minute.
+	// Default 600.
+	MaxEvaluationsPerMinute int `json:"max_evaluations_per_minute"`
+}
+
+// WithDefaults returns r with every 0 replaced by its default — the values the
+// rule store and runner run under.
+func (r RulesConfig) WithDefaults() RulesConfig {
+	d := DefaultConfig().Execution.Rules
+	if r.MaxEstimatedCost == 0 {
+		r.MaxEstimatedCost = d.MaxEstimatedCost
+	}
+	if r.MaxCost == 0 {
+		r.MaxCost = d.MaxCost
+	}
+	if r.InterruptCheckFrequency == 0 {
+		r.InterruptCheckFrequency = d.InterruptCheckFrequency
+	}
+	if r.EvaluationTimeoutMs == 0 {
+		r.EvaluationTimeoutMs = d.EvaluationTimeoutMs
+	}
+	if r.MaxInputs == 0 {
+		r.MaxInputs = d.MaxInputs
+	}
+	if r.MaxWindowPoints == 0 {
+		r.MaxWindowPoints = d.MaxWindowPoints
+	}
+	if r.MaxFanOut == 0 {
+		r.MaxFanOut = d.MaxFanOut
+	}
+	if r.MaxTextLength == 0 {
+		r.MaxTextLength = d.MaxTextLength
+	}
+	if r.MaxEvaluationsPerMinute == 0 {
+		r.MaxEvaluationsPerMinute = d.MaxEvaluationsPerMinute
+	}
+	return r
 }
 
 // GraphConfig defines spreading activation parameters (ADR-0017).
@@ -3991,6 +4063,17 @@ func DefaultConfig() *Config {
 				DrainerSliceTasks: 64,   // ENG-2169
 				DrainerWorkers:    4,    // ENG-2169
 			},
+			Rules: RulesConfig{ // ADR-0163 D7, ENG-2355
+				MaxEstimatedCost:        1_000_000,
+				MaxCost:                 1_000_000,
+				InterruptCheckFrequency: 100,
+				EvaluationTimeoutMs:     2000,
+				MaxInputs:               32,
+				MaxWindowPoints:         10_000,
+				MaxFanOut:               1_000,
+				MaxTextLength:           4_096,
+				MaxEvaluationsPerMinute: 600,
+			},
 			Graph: GraphConfig{
 				DecayFactor: 0.75,
 				MaxDepth:    3,
@@ -4740,6 +4823,10 @@ func (c *ExecutionConfig) Validate() *ConfigError {
 	}
 	if p := c.Pipelines; p.DrainerSliceTasks < 0 || p.DrainerSliceTasks > 100000 || p.DrainerWorkers < 0 || p.DrainerWorkers > 64 {
 		errs = append(errs, "pipelines: drainer_slice_tasks must be in [0, 100000] and drainer_workers in [0, 64] (0 uses the default / serial)")
+	}
+	if r := c.Rules; r.EvaluationTimeoutMs < 0 || r.MaxInputs < 0 || r.MaxWindowPoints < 0 || r.MaxFanOut < 0 ||
+		r.MaxTextLength < 0 || r.MaxEvaluationsPerMinute < 0 {
+		errs = append(errs, "rules: evaluation_timeout_ms, max_inputs, max_window_points, max_fan_out, max_text_length and max_evaluations_per_minute must be >= 0 (0 uses the default)")
 	}
 	if c.Plan.CallerDeadlineReserveMs < 0 {
 		errs = append(errs, "caller_deadline_reserve_ms must be >= 0 (0 disables it)")
