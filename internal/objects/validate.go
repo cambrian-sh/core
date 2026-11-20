@@ -98,6 +98,11 @@ type checked struct {
 	Fields      []prop
 	PageSize    int
 	Group       bool
+	// AsOf is set for an as-of request (ADR-0161 D6); Entities is its
+	// entity-set bound and Bound names the bounds it carries.
+	AsOf     *asOfSpec
+	Entities []string
+	Bound    string
 }
 
 func invalid(format string, a ...any) error {
@@ -116,6 +121,24 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 	}
 	c.Spec, c.DeclVersion = spec, reg.Version()
 	c.Props = declaredProps(spec)
+	if q.AsOf != nil {
+		a, ents, err := checkAsOfList(q, spec)
+		if err != nil {
+			return c, err
+		}
+		c.AsOf, c.Entities = &a, ents
+		var bounds []string
+		if len(ents) > 0 {
+			bounds = append(bounds, domain.ObjectBoundEntities)
+		}
+		if len(q.Links) > 0 {
+			bounds = append(bounds, domain.ObjectBoundLinks)
+		}
+		if a.Window != nil {
+			bounds = append(bounds, domain.ObjectBoundEventWindow)
+		}
+		c.Bound = strings.Join(bounds, "+")
+	}
 	lookup := func(kind domain.KindSpec, name, what string) (prop, error) {
 		vs, ok := kind.Predicates[name]
 		if !ok {

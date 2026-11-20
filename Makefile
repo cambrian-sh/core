@@ -80,7 +80,7 @@ test-race:
 PG_PACKAGES := ./app/ ./app/migratetest/ ./internal/backup/ ./internal/evidence/ \
 	./internal/identity/ ./internal/infrastructure/postgres/ ./internal/kernel/ \
 	./internal/knowledgecommit/ ./internal/memory/ ./internal/memory/store/ \
-	./internal/memorynotes/ ./internal/migrate/ ./internal/objects/ ./internal/ontology/ \
+	./internal/memorynotes/ ./internal/migrate/ ./internal/objects/ ./internal/objects/asofpg/ ./internal/ontology/ \
 	./internal/substrate/network/ ./internal/substrate/operator/ ./internal/testing/pgscratch/
 
 # No pipefail needed: a failing or unbuildable package reaches the gate as a fail /

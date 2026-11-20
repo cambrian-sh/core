@@ -58,7 +58,14 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 		if err := readLinks(ctx, tx, scope, reg, r.relations.RelationsFor(ns), ns, entityID, &view); err != nil {
 			return err
 		}
-		if !known && len(view.Properties) == 0 && len(view.Links) == 0 && len(view.Aliases) == 0 {
+		// Series properties (ADR-0161 D1) have no column on the row: their
+		// latest points and summary, each point fenced as a typed row. A
+		// readable series point is a value the caller may read, so it makes
+		// the object exist as the other values do (ADR-0128 D12).
+		if view.Series, err = readSeriesSection(ctx, tx, scope, spec, ns, entityID, viewCurrent, r.now()); err != nil {
+			return err
+		}
+		if !known && len(view.Properties) == 0 && len(view.Links) == 0 && len(view.Aliases) == 0 && len(view.Series) == 0 {
 			return domain.ErrObjectNotFound
 		}
 		if len(conflicted) > 0 {
@@ -534,6 +541,11 @@ func citedEvidence(v domain.ObjectView) []string {
 	}
 	for _, e := range v.Timeline {
 		add(e.EvidenceID)
+	}
+	for _, s := range v.Series {
+		for _, p := range s.Points {
+			add(p.EvidenceID)
+		}
 	}
 	return out
 }

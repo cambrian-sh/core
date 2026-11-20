@@ -1,0 +1,212 @@
+package asofpg_test
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/infrastructure/postgres"
+	"github.com/cambrian-sh/core/internal/objects"
+	"github.com/cambrian-sh/core/internal/ontology"
+)
+
+// Shared world of the ADR-0161 D6 as-of tests over real Postgres (R1, I8, A1):
+// history written through the REAL stores, reads through the REAL reader.
+// Time is sampled at op BOUNDARIES — the database clock read after an op
+// commits — so a model knows exactly which rows were applied, retired or
+// recorded by each sampled T without reading any clock column back.
+
+const (
+	aoOrder = "aoorder"
+	aoCust  = "aocust"
+	aoVerb  = "ao_placed_by"
+)
+
+func aoKinds() []domain.KindSpec {
+	add := domain.Aggregation{Class: domain.AggregationAdditive}
+	return []domain.KindSpec{
+		{Kind: aoOrder, Table: true, Predicates: map[string]domain.ValueSpec{
+			"status": {Type: "text"},
+			"qty":    {Type: "number"},
+			"temp":   {Type: "number", Temporal: domain.TemporalSeries, Aggregation: &add},
+		}},
+		{Kind: aoCust, Table: true, Predicates: map[string]domain.ValueSpec{"segment": {Type: "text"}}},
+	}
+}
+
+func aoRelations() []domain.RelationSpec {
+	return []domain.RelationSpec{{Name: aoVerb, Family: domain.LinkFamilyRelation, FromKind: aoOrder, ToKind: aoCust,
+		Cardinality: domain.CardinalityMany}}
+}
+
+type aoEnv struct {
+	t        testing.TB
+	ctx      context.Context
+	pool     *pgxpool.Pool
+	onto     *ontology.Ontology
+	events   *postgres.PgEventStore
+	links    *postgres.PgLinkStore
+	reader   *objects.Reader
+	clean    func(ns string)
+	evSerial int
+}
+
+// newAOEnv loads the as-of tests' ontology and cleans every namespace in nss
+// before and after the test.
+func newAOEnv(t *testing.T, nss ...string) *aoEnv {
+	t.Helper()
+	pool, ctx := pgPool(t)
+	clean := func(ns string) {
+		bg := context.Background()
+		for _, q := range []string{
+			`DELETE FROM event_roles WHERE event_id IN (SELECT id FROM events WHERE namespace_id = $1)`,
+			`DELETE FROM events WHERE namespace_id = $1`,
+			`DELETE FROM links WHERE namespace_id = $1`,
+			`DELETE FROM entities WHERE namespace_id = $1`,
+			`DELETE FROM typed_row_retirement_log WHERE namespace_id = $1`,
+			`DELETE FROM typed_row_retirements WHERE namespace_id = $1`,
+			`DELETE FROM observations WHERE namespace_id = $1`,
+			`DELETE FROM resolutions WHERE namespace_id = $1`,
+			`DELETE FROM knowledge_items WHERE namespace_id = $1`,
+			`DELETE FROM evidence WHERE namespace_id = $1`,
+			`DELETE FROM objects_aoorder WHERE namespace_id = $1`,
+			`DELETE FROM objects_aocust WHERE namespace_id = $1`,
+		} {
+			_, _ = pool.Exec(bg, q, ns) // best-effort cleanup of a test namespace (the table may not exist yet)
+		}
+	}
+	for _, ns := range nss {
+		clean(ns)
+	}
+	t.Cleanup(func() {
+		for _, ns := range nss {
+			clean(ns)
+		}
+	})
+	o, err := ontology.Load(ctx, pool, domain.OntologyDoc{Kinds: aoKinds(), Relations: aoRelations()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &aoEnv{t: t, ctx: ctx, pool: pool, onto: o, events: postgres.NewPgEventStore(pool, o),
+		links: postgres.NewPgLinkStore(pool, o), reader: objects.NewReader(pool, o, o), clean: clean}
+}
+
+// boundary is the database clock after everything before it committed.
+func (e *aoEnv) boundary() time.Time {
+	e.t.Helper()
+	var at time.Time
+	if err := e.pool.QueryRow(e.ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		e.t.Fatal(err)
+	}
+	return at.UTC()
+}
+
+// evidence writes an evidence row received (ingested) at learned.
+func (e *aoEnv) evidence(ns, id, source string, tags []string, learned time.Time) domain.EvidenceID {
+	e.t.Helper()
+	if tags == nil {
+		tags = []string{}
+	}
+	if _, err := e.pool.Exec(e.ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties, ingested_at)
+		VALUES ($1,$2,$3,$1,'sha256:test',$4,'{}',$5) ON CONFLICT DO NOTHING`, id, ns, source, tags, learned); err != nil {
+		e.t.Fatal(err)
+	}
+	return domain.EvidenceID(id)
+}
+
+func (e *aoEnv) observe(ns, entity, pred string, v domain.StatementValue, at time.Time, ev domain.EvidenceID, ref string, rowTags []string) {
+	e.t.Helper()
+	v.Predicate = pred
+	if _, err := e.events.RecordObservation(e.ctx, domain.Observation{NamespaceID: ns, EntityID: entity, Predicate: pred,
+		Value: v, OccurredAt: at, EvidenceID: ev, SourceRef: ref, Classification: rowTags}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *aoEnv) retire(ns, ref, reason string) {
+	e.t.Helper()
+	if _, err := e.events.RetireRows(e.ctx, ns, []string{ref}, reason, "test"); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *aoEnv) reinstate(ns, ref string) {
+	e.t.Helper()
+	if _, err := e.events.ReinstateRows(e.ctx, ns, []string{ref}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *aoEnv) link(ns, id, from, to string, ev domain.EvidenceID, ref string) {
+	e.t.Helper()
+	if _, err := e.links.PutLink(e.ctx, domain.Link{ID: id, NamespaceID: ns, FromRef: domain.EntityRef(from), ToRef: domain.EntityRef(to),
+		Relation: aoVerb, State: domain.LinkStateConfirmed, Mechanism: domain.LinkMechanismRecord, SourceRef: ref,
+		EvidenceID: ev, AssertedBy: "test", AssertedAt: time.Now().UTC()}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *aoEnv) retractLink(ns, id string) {
+	e.t.Helper()
+	if err := e.links.RetractLink(e.ctx, ns, id, "test", "retracted"); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// norm renders an as-of view for comparison across namespaces and reads:
+// namespace and evidence/link id prefixes stripped, applied clocks (written
+// per namespace at slightly different instants) and the updated time dropped.
+func norm(v domain.ObjectView, prefix string) string {
+	strip := func(s string) string { return strings.TrimPrefix(s, prefix) }
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s kind=%s\n", v.EntityID, v.Kind)
+	for _, p := range v.Properties {
+		fmt.Fprintf(&sb, "P %s=%s src=%s at=%s ev=%s mrev=%d learned=%s conflict=%v preconn=%v\n", p.Property, renderValue(p.Value), p.Source,
+			p.At.Format(time.RFC3339Nano), strip(p.EvidenceID), p.MappingRevision, fmtTime(p.LearnedAt), p.Conflict, p.PreConnectionLastValue)
+		for _, a := range p.Alternatives {
+			fmt.Fprintf(&sb, "  alt %s src=%s at=%s ev=%s\n", renderValue(a.Value), a.Source, a.At.Format(time.RFC3339Nano), strip(a.EvidenceID))
+		}
+	}
+	links := append(append([]domain.ObjectLink{}, v.Aliases...), v.Links...)
+	sort.Slice(links, func(i, j int) bool { return strip(links[i].LinkID) < strip(links[j].LinkID) })
+	for _, l := range links {
+		fmt.Fprintf(&sb, "L %s %s %s %s ev=%s\n", strip(l.LinkID), l.Relation, l.Direction, l.OtherRef, strip(l.EvidenceID))
+	}
+	for _, s := range v.Series {
+		fmt.Fprintf(&sb, "S %s %s\n", s.Property, normSeries(s, prefix))
+	}
+	for _, x := range v.Timeline {
+		fmt.Fprintf(&sb, "T %s %s %s %s ev=%s\n", x.Kind, x.At.Format(time.RFC3339Nano), x.Property, renderValue(x.Value), strip(x.EvidenceID))
+	}
+	return sb.String()
+}
+
+func normSeries(s domain.ObjectSeries, prefix string) string {
+	var sb strings.Builder
+	for _, p := range s.Points {
+		fmt.Fprintf(&sb, "[%s@%s %s ev=%s]", renderValue(p.Value), p.At.Format(time.RFC3339Nano), p.Source, strings.TrimPrefix(p.EvidenceID, prefix))
+	}
+	m := s.Summary
+	f := func(x *float64) string {
+		if x == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%.9g", *x)
+	}
+	fmt.Fprintf(&sb, " n=%d cov=%.6f first=%s last=%s avg=%s min=%s max=%s sum=%s slope=%s", m.Points, m.Coverage,
+		fmtTime(m.First), fmtTime(m.Last), f(m.Avg), f(m.Min), f(m.Max), f(m.Sum), f(m.Slope))
+	return sb.String()
+}
+
+func fmtTime(t *time.Time) string {
+	if t == nil {
+		return "-"
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}

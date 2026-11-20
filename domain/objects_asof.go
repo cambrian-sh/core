@@ -1,0 +1,229 @@
+package domain
+
+import "time"
+
+// As-of object reads (ADR-0161 D6, owner decision 2026-11-20): GetObject and
+// ListObjects answered as of a time T in one of two history views, series
+// reads with window summaries, and the batched point-in-time read over
+// (entity, T) pairs. No history table and no second store: every answer is
+// computed from the typed rows by the same current-value function
+// (internal/objects.Current) over a different candidate set.
+//
+// Access: every candidate (observation, event, knowledge-item value, link,
+// the entity's mint) is fenced BEFORE the current value is picked, so a reader
+// gets exactly what they would get if the rows hidden from them did not exist
+// (ADR-0161 A1) — a hidden row never wins, never adds a conflict, a point, a
+// count or a link.
+
+// The two history views (ADR-0161 D6).
+const (
+	// ObjectViewObserved: what Cambrian held at T — rows applied by T, learned
+	// by T and not covered by a retirement interval at T. Decision audits use it.
+	ObjectViewObserved = "observed"
+	// ObjectViewReconstructed: what Cambrian would have held at T under today's
+	// mappings — rows of the current mapping revisions learned by T;
+	// `superseded` retirements apply as of now, `source_deleted` retirements
+	// by their time ≤ T.
+	ObjectViewReconstructed = "reconstructed"
+)
+
+// The bounds an as-of list resolves through (ADR-0161 D6, owner decision: an
+// unbounded as-of list is refused with ErrCannotExpress).
+const (
+	ObjectBoundEntities    = "entities"
+	ObjectBoundLinks       = "links"
+	ObjectBoundEventWindow = "event_window"
+	// ObjectBoundPoint is a GetObject as of T (always allowed).
+	ObjectBoundPoint = "point"
+)
+
+// Bounds of the as-of reads (checked before anything runs; over one is
+// refused, never truncated silently).
+const (
+	// ObjectsAsOfMaxEntities bounds an as-of list's entity set.
+	ObjectsAsOfMaxEntities = 1000
+	// ObjectsAsOfMaxResolved bounds how many objects a link filter or an
+	// event window may resolve to before the list is refused as too broad.
+	ObjectsAsOfMaxResolved = 10000
+	// ObjectsBatchMaxPairs is the batched point-in-time read's size limit: a
+	// request with more pairs is refused naming it.
+	ObjectsBatchMaxPairs = 10000
+	// ObjectsBatchDefaultPageSize / ObjectsBatchMaxPageSize page a batch.
+	ObjectsBatchDefaultPageSize = 1000
+	ObjectsBatchMaxPageSize     = 2000
+	// ObjectsSeriesMaxN bounds a "last N values" window; ObjectsSeriesMaxPoints
+	// bounds the points one series read returns.
+	ObjectsSeriesMaxN      = 10000
+	ObjectsSeriesMaxPoints = 10000
+	// ObjectsSeriesDefaultN is the window GetObject shows a series property in
+	// (the latest N points with their summary).
+	ObjectsSeriesDefaultN = 100
+	// ObjectsBatchMaxSeries bounds the series windows one batch computes per pair.
+	ObjectsBatchMaxSeries = 8
+)
+
+// SeriesFloatTolerance is the declared tolerance of window summaries (ADR-0161
+// D6): avg, sum and slope are computed in a fixed order (event time, then row
+// id), so two reads of one window agree exactly; against an exact reference
+// they agree within this relative tolerance.
+const SeriesFloatTolerance = 1e-9
+
+// ObjectTimeWindow is a half-open event-time window [From, To).
+type ObjectTimeWindow struct {
+	From time.Time
+	To   time.Time
+}
+
+// Contains reports whether t falls in [From, To).
+func (w ObjectTimeWindow) Contains(t time.Time) bool {
+	return !t.Before(w.From) && t.Before(w.To)
+}
+
+// ObjectAsOf asks for an answer as of At in View (ADR-0161 D6).
+type ObjectAsOf struct {
+	At   time.Time
+	View string
+	// EventWindow (optional) restricts values to those whose event time falls
+	// in the window ("the value on 1 May as known at T"). On a list it is also
+	// a bound.
+	EventWindow *ObjectTimeWindow
+	// Entities is the entity-set bound of an as-of list (full entity ids, at
+	// most ObjectsAsOfMaxEntities). Ignored by GetObject.
+	Entities []string
+}
+
+// ObjectAsOfAnswer states the view and bound an as-of answer was computed
+// under (every as-of answer carries one).
+type ObjectAsOfAnswer struct {
+	At          time.Time
+	View        string
+	Bound       string
+	EventWindow *ObjectTimeWindow
+}
+
+// ObjectSeriesWindow selects a series window: LastDuration (event time in
+// (T − LastDuration, T]) or LastN (the N latest by event time). Exactly one.
+type ObjectSeriesWindow struct {
+	LastDuration time.Duration
+	LastN        int
+}
+
+// ObjectSeriesPoint is one value of a series window.
+type ObjectSeriesPoint struct {
+	Value      StatementValue
+	At         time.Time
+	Source     string
+	EvidenceID string
+	LearnedAt  *time.Time
+}
+
+// ObjectWindowSummary summarises a series window (ADR-0161 D6), computed in a
+// fixed order (event time, then id). Points is the number of points; Coverage
+// is the share of the window the points span: for a duration window
+// (last point − first point) / duration, clamped to [0, 1]; for a last-N
+// window points / N. First and Last bound the points' event times. The
+// numeric summaries are set only for a number series; Sum only when the
+// property is additive (ADR-0161 D9); Slope (per hour, least squares over
+// event time) only with two or more distinct event times.
+type ObjectWindowSummary struct {
+	Points    int
+	Coverage  float64
+	First     *time.Time
+	Last      *time.Time
+	LastValue *StatementValue
+	Avg       *float64
+	Min       *float64
+	Max       *float64
+	Sum       *float64
+	Slope     *float64
+}
+
+// ObjectSeries is one series property's window: its points (newest last) and
+// summary.
+type ObjectSeries struct {
+	Property string
+	Window   ObjectSeriesWindow
+	Points   []ObjectSeriesPoint
+	Summary  ObjectWindowSummary
+}
+
+// ObjectSeriesRequest reads one series property of one object (ADR-0161 D6,
+// called by ADR-0163 rule inputs). AsOf nil = the current read (T = now).
+type ObjectSeriesRequest struct {
+	Namespace string
+	EntityID  string
+	Property  string
+	AsOf      *ObjectAsOf
+	Window    ObjectSeriesWindow
+	// OmitPoints returns only the summary.
+	OmitPoints bool
+}
+
+// ObjectSeriesResult answers an ObjectSeriesRequest.
+type ObjectSeriesResult struct {
+	EntityID string
+	Series   ObjectSeries
+	AsOf     *ObjectAsOfAnswer
+}
+
+// ObjectAsOfPair is one (entity, T) of a batched point-in-time read.
+type ObjectAsOfPair struct {
+	EntityID string
+	At       time.Time
+}
+
+// ObjectSeriesSpec is one series window a batch computes for every pair.
+type ObjectSeriesSpec struct {
+	Property string
+	Window   ObjectSeriesWindow
+}
+
+// ObjectsBatchRequest is the batched point-in-time read (ADR-0161 D6,
+// revision 4): for every pair, the entity's properties, confirmed links and
+// events by role as of its own T in View, fenced under the requester's scope,
+// with window summaries computed by the one summary implementation. It is the
+// only way dataset building (ADR-0165) reads the substrate at scale.
+type ObjectsBatchRequest struct {
+	Namespace string
+	View      string
+	Pairs     []ObjectAsOfPair
+	// EventWindow (optional) returns the events each entity took part in with
+	// event time in (T − EventWindow, T], grouped by role.
+	EventWindow time.Duration
+	Series      []ObjectSeriesSpec
+	// PageSize 0 = ObjectsBatchDefaultPageSize; at most ObjectsBatchMaxPageSize.
+	PageSize int
+	// PageToken continues a batch; bound to the pair set, view and windows.
+	PageToken string
+}
+
+// ObjectBatchEvent is one event an entity took part in, in one role.
+type ObjectBatchEvent struct {
+	EventID    string
+	EventType  string
+	Role       string
+	At         time.Time
+	EvidenceID string
+}
+
+// ObjectsBatchItem is one pair's answer. Found false: the entity was not an
+// object the requester may know existed at T (ADR-0128 D12 over the fenced
+// candidates) — the same answer as for an id that never existed.
+type ObjectsBatchItem struct {
+	EntityID   string
+	At         time.Time
+	Found      bool
+	Kind       string
+	Properties []ObjectProperty
+	Links      []ObjectLink
+	Events     []ObjectBatchEvent
+	Series     []ObjectSeries
+}
+
+// ObjectsBatchResult answers one page of a batch, items in pair order.
+type ObjectsBatchResult struct {
+	View          string
+	DeclVersion   int64
+	Items         []ObjectsBatchItem
+	NextPageToken string
+}

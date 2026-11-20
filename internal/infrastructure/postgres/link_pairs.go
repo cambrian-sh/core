@@ -187,7 +187,7 @@ func (s *PgLinkStore) RejectLinkPair(ctx context.Context, key domain.LinkPairKey
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
 	tag, err := tx.Exec(ctx, `
-		UPDATE links SET state=$7, retracted_at=now()
+		UPDATE links SET prior_state=state, state=$7, retracted_at=now()
 		WHERE namespace_id=$1 AND family=$2 AND from_ref=$3 AND to_ref=$4 AND relation=$5
 		  AND id = ANY($6) AND retracted_at IS NULL`,
 		key.NamespaceID, key.Family, key.FromRef, key.ToRef, key.Relation, ids, domain.LinkStateRetracted)

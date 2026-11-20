@@ -47,6 +47,7 @@ var Canaries = map[string]string{
 	"github.com/cambrian-sh/core/internal/memorynotes":             "TestPg_MemoryNotes_CASAndHistory",
 	"github.com/cambrian-sh/core/internal/migrate":                 "TestBoot_Modes",
 	"github.com/cambrian-sh/core/internal/objects":                 "TestPg_E2E_HistoryWritesMaintainTheObjectRow",
+	"github.com/cambrian-sh/core/internal/objects/asofpg":          "TestPg_A1_R1_AsOfEqualsReplayForRandomHistories/history",
 	"github.com/cambrian-sh/core/internal/ontology":                "TestPg_LoadSeedsOnceAndReloadsAppliedChanges",
 	"github.com/cambrian-sh/core/internal/substrate/network":       "TestPg_E2E_AgentDraftApprovedByAPersonReachesTheNextWrite",
 	"github.com/cambrian-sh/core/internal/substrate/operator":      "TestOperatorPlane_PostgresDown_IsUnavailableThenRecovers",

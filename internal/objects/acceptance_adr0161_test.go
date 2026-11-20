@@ -16,6 +16,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -202,20 +203,73 @@ func TestA1_U5_PhysicallyMeaninglessSumsRefused(t *testing.T) {
 
 // U9 objects.Current over the observed and reconstructed candidate sets
 // returns the documented winner (D6).
+//
+// The candidate sets are built here by the views' documented rules from a
+// history with clocks; TestPg_A1_R1_… pins the SQL that builds them
+// (history.go) against a replay of random histories. Both answers come from
+// the same Current() over different candidate sets.
 func TestA1_U9_CurrentOverBothViewsReturnsDocumentedWinner(t *testing.T) {
-	m1Pending(t, "ENG-2328 (M1-T9)", "no as-of candidate sets (observed / reconstructed) to feed objects.Current")
 	m1RequireField(t, Candidate{}, "LearnedAt")
 	m1RequireField(t, Candidate{}, "AppliedAt")
 	m1RequireField(t, Candidate{}, "MappingRevision")
-	// Intended (D5 clocks on Candidate; candidate-set builders from T9):
-	//   history: r1 (mapping rev 1) applied 09:00, value 7; repair at 12:00
-	//   writes r2 (mapping rev 2) value 9 and retires r1 (superseded) at 12:00.
-	//   observed @ 10:00       -> winner r1 (7): applied by T, no retirement covers T
-	//   observed @ 13:00       -> winner r2 (9)
-	//   reconstructed @ 10:00  -> winner r2 (9): current mapping revision, learned by T
-	//                             (learned_at of r2 = the evidence's received_at, 08:55)
-	//   reconstructed @ 08:00  -> no value (nothing learned by T)
-	// Both answers come from the same Current() over different candidate sets.
+	day := func(h, m int) time.Time { return time.Date(2026, 6, 1, h, m, 0, 0, time.UTC) }
+	learned := day(8, 55)
+	// r1 (mapping rev 1) applied 09:00, value 7; a repair at 12:00 writes r2
+	// (mapping rev 2, the same evidence: learned 08:55) value 9 and retires r1
+	// as superseded at 12:00.
+	type row struct {
+		c         Candidate
+		retiredAt *time.Time // superseded at
+	}
+	retire := day(12, 0)
+	r1 := row{c: Candidate{Predicate: "status", Value: m1Num(7), At: day(8, 50), Source: "erp", ID: "o1",
+		LearnedAt: &learned, AppliedAt: day(9, 0), MappingRevision: 1}, retiredAt: &retire}
+	r2 := row{c: Candidate{Predicate: "status", Value: m1Num(9), At: day(8, 50), Source: "erp", ID: "o2",
+		LearnedAt: &learned, AppliedAt: day(12, 0), MappingRevision: 2}}
+	history := []row{r1, r2}
+	observed := func(at time.Time) []Candidate { // applied by T, learned by T, no retirement covers T
+		var out []Candidate
+		for _, r := range history {
+			if !r.c.AppliedAt.After(at) && !r.c.LearnedAt.After(at) && (r.retiredAt == nil || at.Before(*r.retiredAt)) {
+				out = append(out, r.c)
+			}
+		}
+		return out
+	}
+	reconstructed := func(at time.Time) []Candidate { // current mapping revisions (not superseded now), learned by T
+		var out []Candidate
+		for _, r := range history {
+			if r.retiredAt == nil && !r.c.LearnedAt.After(at) {
+				out = append(out, r.c)
+			}
+		}
+		return out
+	}
+	spec := domain.KindSpec{Kind: "order", Table: true, Predicates: map[string]domain.ValueSpec{"status": {Type: "number"}}}
+	for _, tc := range []struct {
+		name  string
+		cands []Candidate
+		want  string // winner id, "" = no value
+	}{
+		{"observed @ 10:00", observed(day(10, 0)), "o1"},
+		{"observed @ 13:00", observed(day(13, 0)), "o2"},
+		{"reconstructed @ 10:00", reconstructed(day(10, 0)), "o2"},
+		{"reconstructed @ 08:00", reconstructed(day(8, 0)), ""},
+		{"observed @ 08:00", observed(day(8, 0)), ""},
+	} {
+		st := Current(spec, tc.cands)
+		got, ok := st.Props["status"]
+		switch {
+		case tc.want == "" && ok:
+			t.Errorf("%s: want no value, got %+v", tc.name, got.Candidate)
+		case tc.want != "" && (!ok || got.ID != tc.want):
+			t.Errorf("%s: winner %+v, want %s", tc.name, got.Candidate, tc.want)
+		}
+	}
+	// The winner keeps its clocks (GetObject as of T shows them).
+	if w := Current(spec, reconstructed(day(10, 0))).Props["status"]; w.MappingRevision != 2 || w.LearnedAt == nil || !w.AppliedAt.Equal(day(12, 0)) {
+		t.Errorf("the winner keeps its clocks: %+v", w.Candidate)
+	}
 }
 
 // U10 Freshness: winner's age at T (D9 clock) over the limit -> stale,
@@ -268,15 +322,92 @@ func TestA1_U11_EveryD9RefusalIsCannotExpressWithReason(t *testing.T) {
 // reason; a bounded one (entity set, link filter, or event-time window) is
 // accepted; page tokens bind as_of (D6) [F2, F25].
 func TestA1_U14_AsOfListsMustBeBounded(t *testing.T) {
-	m1Pending(t, "ENG-2328 (M1-T9)", "ObjectsQuery has no AsOf (time, view, event_window) and no bound check")
 	m1RequireField(t, domain.ObjectsQuery{}, "AsOf")
-	// Intended (validate() is pure, no database):
-	//   {Kind: order, AsOf: {T, view observed}}                             -> ErrCannotExpress
-	//        reason names the missing bound ("entity set, link filter or event window")
-	//   {Kind: order, AsOf: {T, observed}, Where: entity_id in [100 ids]}  -> accepted
-	//   {Kind: order, AsOf: {T, reconstructed}, Links: [placed_by -> customer C-1]} -> accepted
-	//   {Kind: order, AsOf: {T, observed, EventWindow: [1 May, 2 May)}}    -> accepted
-	//   page token minted under AsOf T1 replayed with AsOf T2 (or other view) -> refused
-	//        (token.go binds the request; AsOf joins the bound parameters)
-	//   every as-of result states its view and bound (ObjectsResult.AsOf echo).
+	kinds, rels := planKinds(t)
+	at := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	asOf := func(view string, mut func(*domain.ObjectAsOf)) *domain.ObjectAsOf {
+		a := &domain.ObjectAsOf{At: at, View: view}
+		if mut != nil {
+			mut(a)
+		}
+		return a
+	}
+	_, err := validate(domain.ObjectsQuery{Kind: "order", AsOf: asOf(domain.ObjectViewObserved, nil)}, kinds, rels)
+	m1WantCannotExpress(t, "unbounded as-of list", err)
+	if err != nil && !strings.Contains(err.Error(), "entity set") {
+		t.Errorf("the refusal names the bounds it needs: %v", err)
+	}
+	_, err = validate(domain.ObjectsQuery{Kind: "order", AsOf: asOf(domain.ObjectViewObserved, nil),
+		GroupBy: []string{"status"}, Metrics: []domain.ObjectMetric{{Fn: domain.ObjectMetricCount}}}, kinds, rels)
+	m1WantCannotExpress(t, "unbounded as-of group", err)
+
+	ents := make([]string, 100)
+	for i := range ents {
+		ents[i] = "order/O-" + strconv.Itoa(i)
+	}
+	window := &domain.ObjectTimeWindow{From: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)}
+	for name, tc := range map[string]struct {
+		q     domain.ObjectsQuery
+		bound string
+	}{
+		"entity set": {domain.ObjectsQuery{Kind: "order", AsOf: asOf(domain.ObjectViewObserved, func(a *domain.ObjectAsOf) { a.Entities = ents })}, domain.ObjectBoundEntities},
+		"link filter": {domain.ObjectsQuery{Kind: "order", AsOf: asOf(domain.ObjectViewReconstructed, nil),
+			Links: []domain.ObjectLinkFilter{{Path: []string{"placed_by"}, Where: domain.ObjectCondition{Property: "segment", Op: domain.ObjectOpEq, Values: []domain.StatementValue{tv("smb")}}}}}, domain.ObjectBoundLinks},
+		"event window": {domain.ObjectsQuery{Kind: "order", AsOf: asOf(domain.ObjectViewObserved, func(a *domain.ObjectAsOf) { a.EventWindow = window })}, domain.ObjectBoundEventWindow},
+	} {
+		c, err := validate(tc.q, kinds, rels)
+		if err != nil {
+			t.Errorf("%s: a bounded as-of list must validate: %v", name, err)
+			continue
+		}
+		if c.AsOf == nil || c.Bound != tc.bound {
+			t.Errorf("%s: the answer states its bound: %q, want %q", name, c.Bound, tc.bound)
+			continue
+		}
+		if ans := c.AsOf.answer(c.Bound); ans.View != tc.q.AsOf.View || !ans.At.Equal(at) || ans.Bound != tc.bound {
+			t.Errorf("%s: the answer states its view, time and bound: %+v", name, ans)
+		}
+	}
+
+	// Refusals of a malformed as-of: no time, an unknown view, an empty
+	// window, an id of another kind, too many ids.
+	for name, a := range map[string]*domain.ObjectAsOf{
+		"no time":      {View: domain.ObjectViewObserved, Entities: ents[:1]},
+		"bad view":     {At: at, View: "latest", Entities: ents[:1]},
+		"empty window": {At: at, View: domain.ObjectViewObserved, EventWindow: &domain.ObjectTimeWindow{From: at, To: at}},
+		"other kind":   {At: at, View: domain.ObjectViewObserved, Entities: []string{"customer/C-1"}},
+		"too many":     {At: at, View: domain.ObjectViewObserved, Entities: make([]string, domain.ObjectsAsOfMaxEntities+1)},
+	} {
+		if _, err := validate(domain.ObjectsQuery{Kind: "order", AsOf: a}, kinds, rels); !errors.Is(err, domain.ErrObjectsInvalid) {
+			t.Errorf("%s: want ErrObjectsInvalid, got %v", name, err)
+		}
+	}
+
+	// Page tokens bind as_of: a token minted under one time (or view) is
+	// refused under another.
+	q := domain.ObjectsQuery{Kind: "order", AsOf: asOf(domain.ObjectViewObserved, func(a *domain.ObjectAsOf) { a.Entities = ents })}
+	c, err := validate(q, kinds, rels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := encodeToken(q, c, nil, "order/O-5")
+	for name, other := range map[string]*domain.ObjectAsOf{
+		"other time": asOf(domain.ObjectViewObserved, func(a *domain.ObjectAsOf) { a.Entities = ents; a.At = at.Add(time.Hour) }),
+		"other view": asOf(domain.ObjectViewReconstructed, func(a *domain.ObjectAsOf) { a.Entities = ents }),
+		"no as_of":   nil,
+	} {
+		q2 := q
+		q2.AsOf, q2.PageToken = other, tok
+		c2, err := validate(q2, kinds, rels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeToken(q2, c2); !errors.Is(err, domain.ErrObjectsInvalid) {
+			t.Errorf("%s: a token minted under another as_of must be refused, got %v", name, err)
+		}
+	}
+	q.PageToken = tok
+	if _, err := decodeToken(q, c); err != nil {
+		t.Errorf("the same as_of continues: %v", err)
+	}
 }

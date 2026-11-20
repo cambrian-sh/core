@@ -12,6 +12,7 @@ import (
 	"github.com/cambrian-sh/core/domain"
 	"github.com/cambrian-sh/core/internal/authz/rowfence"
 	"github.com/cambrian-sh/core/internal/authz/sqlfence"
+	"github.com/cambrian-sh/core/internal/objects"
 )
 
 // PgQueryPlane executes the closed query AST (ADR-0111) by composing the
@@ -508,7 +509,9 @@ func (p *PgQueryPlane) asOf(ctx context.Context, q domain.KnowledgeQuery, scope 
 	where := `r.namespace_id=` + a.add(defaultNamespace) + ` AND r.kind=` + a.add(q.ItemKind) +
 		` AND r.policy=` + a.add(policy)
 	at := a.add(q.AsOf.UTC())
-	where += ` AND r.system_from <= ` + at + ` AND (r.system_to IS NULL OR r.system_to > ` + at + `)
+	// objects.ResolutionAsOf is the one rendering of "standing at T": the
+	// as-of object reads (ADR-0161 D6) reuse it for their item candidates.
+	where += ` AND ` + objects.ResolutionAsOf("r", at) + `
 		  AND r.item_id IS NOT NULL`
 	if q.EntityID != "" {
 		where += ` AND r.entity_id = ` + a.add(q.EntityID)

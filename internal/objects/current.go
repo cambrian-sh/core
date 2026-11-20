@@ -58,6 +58,16 @@ type Candidate struct {
 	// shown with the current value; nil when not stated and for items. It
 	// never ranks.
 	Measurement *domain.MeasurementContext
+	// The row's clocks (ADR-0161 D5), read by the as-of candidate sets (D6):
+	// LearnedAt is when Cambrian received the value (an observation's
+	// learned_at, nil = unknown; an item value's resolution system_from),
+	// AppliedAt when the row was written (created_at / system_from) and
+	// MappingRevision the ingress mapping revision that wrote it (0 = none or
+	// unknown). Current never ranks by them: the view decides which rows are
+	// candidates, Current picks among them.
+	LearnedAt       *time.Time
+	AppliedAt       time.Time
+	MappingRevision int
 }
 
 // Property is one property's current value: the winning candidate, and whether

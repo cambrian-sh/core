@@ -2,6 +2,7 @@ package objects
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,13 +29,39 @@ type Reader struct {
 	pool      *pgxpool.Pool
 	kinds     domain.KindSource
 	relations domain.RelationSource
+	clock     func() time.Time
+}
+
+// ReaderOption configures a Reader.
+type ReaderOption func(*Reader)
+
+// WithClock sets the reader's clock: "now", the evaluation time of a current
+// read (a series window ending now; ADR-0161 D9 freshness). Production uses
+// time.Now (the default); the owner's resolution of 2026-11-20 makes it a
+// reader option rather than a test hook, since current reads need "now" as
+// their evaluation time T.
+func WithClock(now func() time.Time) ReaderOption {
+	return func(r *Reader) {
+		if now != nil {
+			r.clock = now
+		}
+	}
 }
 
 // NewReader builds the reader over the live declarations (the same sources the
 // maintainer and the generator read).
-func NewReader(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.RelationSource) *Reader {
-	return &Reader{pool: pool, kinds: kinds, relations: relations}
+func NewReader(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.RelationSource, opts ...ReaderOption) *Reader {
+	r := &Reader{pool: pool, kinds: kinds, relations: relations, clock: time.Now}
+	for _, o := range opts {
+		o(r)
+	}
+	return r
 }
+
+// now is the reader's evaluation time of a current read.
+func (r *Reader) now() time.Time { return r.clock().UTC() }
+
+func errorsIsNotFound(err error) bool { return errors.Is(err, domain.ErrObjectNotFound) }
 
 // List answers one objects request (ADR-0149 D6) as the holder of scope.
 func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.ObjectsQuery) (domain.ObjectsResult, error) {
@@ -44,6 +71,9 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 	c, err := validate(q, r.kinds, r.relations)
 	if err != nil {
 		return domain.ObjectsResult{}, err
+	}
+	if c.AsOf != nil {
+		return r.listAsOf(ctx, scope, q, c)
 	}
 	out := domain.ObjectsResult{Kind: c.Spec.Kind, DeclVersion: c.DeclVersion}
 	if c.Group {

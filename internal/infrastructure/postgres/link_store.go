@@ -311,7 +311,7 @@ func (s *PgLinkStore) RetractLink(ctx context.Context, namespace, linkID, actor,
 	_ = reason // ditto — a link row never gains a column
 	namespace = orDefaultNamespace(namespace)
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE links SET state=$3, retracted_at=now()
+		UPDATE links SET prior_state=state, state=$3, retracted_at=now()
 		WHERE namespace_id=$1 AND id=$2 AND retracted_at IS NULL`,
 		namespace, linkID, domain.LinkStateRetracted)
 	if err != nil {
@@ -349,7 +349,7 @@ func (s *PgLinkStore) RetractByProducer(ctx context.Context, namespace, producer
 			"match every row that never named a producer: %w", domain.ErrLinkRefused)
 	}
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE links SET state=$3, retracted_at=now()
+		UPDATE links SET prior_state=state, state=$3, retracted_at=now()
 		WHERE namespace_id=$1 AND producer=$2 AND retracted_at IS NULL`,
 		namespace, producer, domain.LinkStateRetracted)
 	if err != nil {

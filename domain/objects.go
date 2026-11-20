@@ -95,7 +95,12 @@ type ObjectsQuery struct {
 	PageSize int
 	// PageToken continues a list; it is bound to the request it came from and
 	// refused under changed parameters (AIP-158). Only PageSize may change.
+	// AsOf is one of the bound parameters.
 	PageToken string
+	// AsOf (optional) answers the request as of a time in a history view
+	// (ADR-0161 D6). An as-of list must carry a bound — AsOf.Entities, a link
+	// filter or AsOf.EventWindow — or it is refused with ErrCannotExpress.
+	AsOf *ObjectAsOf
 }
 
 // IsGroup reports whether q asks for buckets rather than rows.
@@ -163,6 +168,8 @@ type ObjectsResult struct {
 	NextPageToken string
 	Groups        []ObjectGroup
 	Truncated     bool
+	// AsOf states the view and bound of an as-of answer; nil for a current one.
+	AsOf *ObjectAsOfAnswer
 }
 
 // ObjectProperty is one property on an object page (D7): the current value
@@ -185,6 +192,17 @@ type ObjectProperty struct {
 	// value's observation (ADR-0161 D3): in or out of spec, naming the
 	// characteristic version; nil when nothing judged it.
 	Conformance *ConformanceEvaluation
+	// LearnedAt / AppliedAt / MappingRevision are the winning row's clocks
+	// (ADR-0161 D5), set on as-of answers. LearnedAt nil = unknown.
+	LearnedAt       *time.Time
+	AppliedAt       *time.Time
+	MappingRevision int
+	// PreConnectionLastValue marks, on an event-window read, a value of a
+	// property whose source history coverage is `overwritten` with an event
+	// time before the source's connection date: the last value the source
+	// still had when Cambrian connected, never a value known at that time
+	// (ADR-0161 D6, D7) [F14].
+	PreConnectionLastValue bool
 }
 
 // ObjectAlternative is another source's current value for a property.
@@ -273,15 +291,31 @@ type ObjectView struct {
 	Aliases  []ObjectLink
 	Links    []ObjectLink
 	Timeline []ObjectTimelineEntry
+	// Series are the declared series properties (ADR-0161 D1): no single
+	// current value, so each is shown as its latest ObjectsSeriesDefaultN
+	// visible points with their window summary.
+	Series []ObjectSeries
 	// Evidence lists, once each, the evidence ids the sections above cite.
 	Evidence []string
+	// AsOf states the view of an as-of answer; nil for a current one.
+	AsOf *ObjectAsOfAnswer
 }
 
 // Objects is the plugin seam over the object tables: it runs AS a principal,
 // whose read predicate the kernel resolves (never chosen by the caller,
 // ADR-0118 D1). A principal with no read predicate is refused with
 // ErrQueryDenied.
+//
+// The as-of reads (ADR-0161 D6) run on the same seam: ListObjects with
+// ObjectsQuery.AsOf, GetObjectAsOf, ReadSeries and BatchAsOf.
 type Objects interface {
 	ListObjects(ctx context.Context, principal PrincipalRef, q ObjectsQuery) (ObjectsResult, error)
 	GetObject(ctx context.Context, principal PrincipalRef, namespace, entityID string) (ObjectView, error)
+	// GetObjectAsOf is GetObject as of asOf.At in asOf.View (a point read:
+	// always allowed; asOf.Entities is ignored).
+	GetObjectAsOf(ctx context.Context, principal PrincipalRef, namespace, entityID string, asOf ObjectAsOf) (ObjectView, error)
+	// ReadSeries reads one series property's window and its summary.
+	ReadSeries(ctx context.Context, principal PrincipalRef, req ObjectSeriesRequest) (ObjectSeriesResult, error)
+	// BatchAsOf is the batched point-in-time read over (entity, T) pairs.
+	BatchAsOf(ctx context.Context, principal PrincipalRef, req ObjectsBatchRequest) (ObjectsBatchResult, error)
 }
