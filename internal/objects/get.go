@@ -51,7 +51,7 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 	view := domain.ObjectView{EntityID: entityID, Kind: spec.Kind, Namespace: ns}
 	props := declaredProps(spec)
 	err := r.read(ctx, func(tx pgx.Tx) error {
-		known, conflicted, err := readObjectRow(ctx, tx, scope, spec, props, ns, entityID, &view)
+		known, conflicted, err := readObjectRow(ctx, tx, scope, spec, props, ns, entityID, r.now(), &view)
 		if err != nil {
 			return err
 		}
@@ -72,6 +72,9 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 			if err := readAlternatives(ctx, tx, scope, reg, spec, ns, entityID, conflicted, &view); err != nil {
 				return err
 			}
+		}
+		if err := readFresherAlternatives(ctx, tx, scope, reg, spec, ns, entityID, &view); err != nil {
+			return err
 		}
 		// After the existence decision on purpose: extras never make an object
 		// visible (D12 stays narrower, fail-closed).
@@ -102,7 +105,7 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 // row's classification (the typed-row fence, ADR-0158 D4). conflicted: the
 // visible properties whose provenance records a conflict.
 func readObjectRow(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, spec domain.KindSpec, props []prop,
-	ns, entityID string, view *domain.ObjectView) (known bool, conflicted map[string]int, err error) {
+	ns, entityID string, at time.Time, view *domain.ObjectView) (known bool, conflicted map[string]int, err error) {
 	b := &sqlb{scope: scope, rt: allRowTagged}
 	cols := []string{"o.decl_version", "o.updated_at",
 		"(TRUE" + b.typedRowVisible("en.first_seen_evidence", "en.first_seen_classification") + ")"}
@@ -148,6 +151,9 @@ func readObjectRow(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, s
 			pv := decodeProv(raw)
 			op.Source, op.At, op.EvidenceID, op.Measurement = pv.Source, pv.at(), pv.Evidence, pv.Measurement
 			op.Unit = pv.Unit
+			if limit, ok := freshnessOf(spec.Predicates[p.Name]); ok { // ADR-0161 D9, judged now
+				op.Stale, op.Age = staleAt(limit, pv.confirmed(), at)
+			}
 			if pv.Conflict {
 				conflicted[p.Name] = len(view.Properties)
 			}
@@ -252,6 +258,19 @@ func decodeProv(raw map[string]any) provenance {
 	b, _ := json.Marshal(raw)  // it came from jsonb
 	_ = json.Unmarshal(b, &pv) // best-effort: a malformed prov entry yields empty provenance, never a wrong value
 	return pv
+}
+
+// confirmed is the winning source's confirmation time (cf), nil when none.
+func (p provenance) confirmed() *time.Time {
+	if p.Confirmed == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, p.Confirmed)
+	if err != nil {
+		return nil // a malformed cf reads as unconfirmed: stale, fail-closed
+	}
+	t = t.UTC()
+	return &t
 }
 
 func (p provenance) at() time.Time {
@@ -551,4 +570,69 @@ func citedEvidence(v domain.ObjectView) []string {
 		}
 	}
 	return out
+}
+
+// readFresherAlternatives adds, to every stale property (ADR-0161 D9), the
+// best values of the other sources that confirmed the object more recently
+// than the winner's source and that the caller may read — the fresher values
+// a reader should weigh. No re-ranking at read: the winner stays the winner.
+func readFresherAlternatives(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg *domain.KindRegistry,
+	spec domain.KindSpec, ns, entityID string, view *domain.ObjectView) error {
+	stale := map[string]int{}
+	for i, p := range view.Properties {
+		if p.Stale {
+			stale[p.Property] = i
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	cands, err := readCandidates(ctx, tx, reg, ns, entityID)
+	if err != nil {
+		return err
+	}
+	conf, err := readConfirmations(ctx, tx, ns, entityID)
+	if err != nil {
+		return err
+	}
+	byPred := map[string][]Candidate{}
+	for _, c := range cands {
+		if vs, ok := spec.Predicates[c.Predicate]; ok && c.Value.Type == vs.Type {
+			byPred[c.Predicate] = append(byPred[c.Predicate], c)
+		}
+	}
+	var alts []Candidate
+	for pred, i := range stale {
+		shown := view.Properties[i]
+		winnerConf, hasWinner := conf[shown.Source]
+		for _, c := range BestBySource(byPred[pred], spec.Predicates[pred].Authority) {
+			if c.Source == shown.Source {
+				continue
+			}
+			if at, ok := conf[c.Source]; ok && (!hasWinner || at.After(winnerConf)) {
+				alts = append(alts, c)
+			}
+		}
+	}
+	readable, err := readableRows(ctx, tx, scope, alts)
+	if err != nil {
+		return err
+	}
+	sort.Slice(alts, func(i, j int) bool { return conf[alts[i].Source].After(conf[alts[j].Source]) })
+	for _, c := range alts {
+		if !readable[c.ID] {
+			continue
+		}
+		p := &view.Properties[stale[c.Predicate]]
+		dup := false
+		for _, a := range p.Alternatives {
+			if a.Source == c.Source {
+				dup = true
+			}
+		}
+		if !dup {
+			p.Alternatives = append(p.Alternatives, domain.ObjectAlternative{Value: c.Value, At: c.At, Source: c.Source, EvidenceID: c.EvidenceID})
+		}
+	}
+	return nil
 }

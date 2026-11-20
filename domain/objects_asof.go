@@ -157,6 +157,11 @@ type ObjectSeriesRequest struct {
 	Window    ObjectSeriesWindow
 	// OmitPoints returns only the summary.
 	OmitPoints bool
+	// Fns names the summaries the caller means to use (avg, min, max, count,
+	// sum, slope, last); empty = all that apply. A requested sum the property
+	// does not admit is refused with ErrCannotExpress (ADR-0161 D9): a balance
+	// summed over time, or a non-additive series.
+	Fns []string
 }
 
 // ObjectSeriesResult answers an ObjectSeriesRequest.

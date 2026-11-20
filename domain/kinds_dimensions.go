@@ -99,6 +99,20 @@ func (a *Aggregation) UnmarshalJSON(b []byte) error {
 // stored in, and reference conditions (a pressure's gauge/absolute basis, a
 // volume's temperature). Core holds names only; the unit catalogue and
 // conversions are premium (ADR-0161 D2, D13).
+// Quantity kinds the D9 additivity checks read (ADR-0161 D9): the names of
+// the quantity vocabulary whose values do not add up as plain numbers.
+const (
+	// QuantityKindRatio: a ratio (a share, a rate, a yield) — never summed,
+	// never averaged across objects.
+	QuantityKindRatio = "ratio"
+	// QuantityKindThermodynamicTemperature: a temperature on an absolute
+	// scale — never summed.
+	QuantityKindThermodynamicTemperature = "thermodynamic_temperature"
+	// QuantityKindCurrency: a money amount — summed only within one currency
+	// (the unit each value carries).
+	QuantityKindCurrency = "currency"
+)
+
 type Quantity struct {
 	Kind      string            `json:"kind"`
 	Unit      string            `json:"unit,omitempty"`

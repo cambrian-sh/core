@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/cambrian-sh/core/domain"
 )
@@ -81,6 +82,9 @@ type sortKey struct {
 type metric struct {
 	Fn   string
 	Prop *prop
+	// Currency: a sum/avg of a currency amount, judged per bucket on the
+	// rows' currencies (ADR-0161 D9; exec.go refuses a bucket mixing them).
+	Currency bool
 }
 
 // checked is a request the declarations admit: everything the planner needs,
@@ -103,6 +107,11 @@ type checked struct {
 	AsOf     *asOfSpec
 	Entities []string
 	Bound    string
+	// Fresh maps each root property that declares freshness to its limit
+	// (ADR-0161 D9) — empty when the request sets IncludeStale. At is the
+	// evaluation time the planner binds (the reader's clock, set by List).
+	Fresh map[string]time.Duration
+	At    time.Time
 }
 
 func invalid(format string, a ...any) error {
@@ -121,6 +130,16 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 	}
 	c.Spec, c.DeclVersion = spec, reg.Version()
 	c.Props = declaredProps(spec)
+	if !q.IncludeStale {
+		for name, vs := range spec.Predicates {
+			if d, ok := freshnessOf(vs); ok {
+				if c.Fresh == nil {
+					c.Fresh = map[string]time.Duration{}
+				}
+				c.Fresh[name] = d
+			}
+		}
+	}
 	if q.AsOf != nil {
 		a, ents, err := checkAsOfList(q, spec)
 		if err != nil {
@@ -258,7 +277,16 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 			if p.Type != "number" && p.Type != domain.ValueTypeDecimal && (numeric || p.Type != "date") {
 				return c, invalid("%s: %s does not apply to %s property %q", what, m.Fn, p.Type, p.Name)
 			}
-			c.Metrics = append(c.Metrics, metric{Fn: m.Fn, Prop: &p})
+			if numeric {
+				if err := additive(spec, spec.Predicates[p.Name], m.Fn, p.Name, q.GroupBy, what); err != nil {
+					return c, err
+				}
+			}
+			cur := false
+			if q := spec.Predicates[p.Name].Quantity; numeric && q != nil && q.Kind == domain.QuantityKindCurrency {
+				cur = true
+			}
+			c.Metrics = append(c.Metrics, metric{Fn: m.Fn, Prop: &p, Currency: cur})
 		}
 		return c, nil
 	}
@@ -347,4 +375,49 @@ func declaredProps(spec domain.KindSpec) []prop {
 		out[i] = prop{Name: n, Type: spec.Predicates[n].Type}
 	}
 	return out
+}
+
+// additive applies ADR-0161 D9 to a sum or avg of a property: refusals are
+// ErrCannotExpress with the reason, never a silently wrong number.
+//   - sum of a non_additive property;
+//   - sum of a semi_additive property whose grouping keeps none of its
+//     declared dimensions (the dimensions a sum may run across, D1; a sum that
+//     keeps none of them adds up what the declaration does not admit);
+//   - sum or avg of a ratio (an average of ratios is not the ratio of the
+//     totals);
+//   - sum or avg of an absolute temperature (temperatures on an absolute
+//     scale do not add; their mean over objects is not asked here).
+//
+// A sum across different currencies is judged on the rows at execution
+// (exec.go): the declaration cannot see which currency each value is in.
+func additive(spec domain.KindSpec, vs domain.ValueSpec, fn, name string, groupBy []string, what string) error {
+	refuse := func(reason string) error {
+		return fmt.Errorf("%w: %s: %s of %q (kind %q): %s", domain.ErrCannotExpress, what, fn, name, spec.Kind, reason)
+	}
+	if q := vs.Quantity; q != nil {
+		switch q.Kind {
+		case domain.QuantityKindRatio:
+			return refuse("a ratio does not add up and its average over objects is not the ratio of the totals; aggregate its numerator and denominator instead")
+		case domain.QuantityKindThermodynamicTemperature:
+			return refuse("temperatures on an absolute scale do not add up")
+		}
+	}
+	if fn != domain.ObjectMetricSum {
+		return nil
+	}
+	agg := vs.EffectiveAggregation()
+	switch agg.Class {
+	case domain.AggregationNonAdditive:
+		return refuse("the property is declared non_additive")
+	case domain.AggregationSemiAdditive:
+		for _, g := range groupBy {
+			for _, d := range agg.Dimensions {
+				if g == d {
+					return nil
+				}
+			}
+		}
+		return refuse(fmt.Sprintf("a semi_additive property sums only across its declared dimensions %v; group by one of them", agg.Dimensions))
+	}
+	return nil
 }

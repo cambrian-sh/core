@@ -217,8 +217,13 @@ func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req dom
 	if !ok {
 		return domain.ObjectSeriesResult{}, invalid("property %q is not declared on kind %q", req.Property, spec.Kind)
 	}
-	if vs.EffectiveTemporal() != domain.TemporalSeries {
-		return domain.ObjectSeriesResult{}, invalid("property %q of kind %q is not a series property (it has a current value: read it with GetObject)", req.Property, spec.Kind)
+	switch vs.EffectiveTemporal() {
+	case domain.TemporalSeries, domain.TemporalBalance:
+	default:
+		return domain.ObjectSeriesResult{}, invalid("property %q of kind %q is neither a series nor a balance (it has a current value: read it with GetObject)", req.Property, spec.Kind)
+	}
+	if err := checkSeriesFns(spec, vs, req.Property, req.Fns); err != nil {
+		return domain.ObjectSeriesResult{}, err
 	}
 	view, at := viewCurrent, r.now()
 	var a asOfSpec
@@ -273,4 +278,29 @@ func (r *Reader) existsAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 	}
 	st := assemble(spec, reg, r.relations.RelationsFor(ns), ns, entityID, raw, asOfSpec{At: at, View: view}, nil)
 	return st.Exists, nil
+}
+
+// seriesFns are the window summaries a caller may name.
+var seriesFns = set("avg", "min", "max", "count", "sum", "slope", "last")
+
+// checkSeriesFns refuses an unknown summary, and a sum over time the property
+// does not admit (ADR-0161 D9): a balance (a level: its values over time do
+// not add up — avg, min, max, last do) or a series that is not additive.
+func checkSeriesFns(spec domain.KindSpec, vs domain.ValueSpec, name string, fns []string) error {
+	for _, fn := range fns {
+		if !seriesFns[fn] {
+			return invalid("fns: unknown summary %q (avg, min, max, count, sum, slope, last)", fn)
+		}
+		if fn != "sum" {
+			continue
+		}
+		switch {
+		case vs.EffectiveTemporal() == domain.TemporalBalance:
+			return fmt.Errorf("%w: sum of %q (kind %q): a balance summed over time — a level does not add up across time; use avg, min, max or last",
+				domain.ErrCannotExpress, name, spec.Kind)
+		case !additiveProp(vs):
+			return fmt.Errorf("%w: sum of %q (kind %q): the series is not declared additive", domain.ErrCannotExpress, name, spec.Kind)
+		}
+	}
+	return nil
 }

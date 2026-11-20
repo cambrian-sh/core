@@ -101,6 +101,11 @@ type ObjectsQuery struct {
 	// (ADR-0161 D6). An as-of list must carry a bound — AsOf.Entities, a link
 	// filter or AsOf.EventWindow — or it is refused with ErrCannotExpress.
 	AsOf *ObjectAsOf
+	// IncludeStale lets stale values (ADR-0161 D9: a property declaring
+	// freshness whose winning source has not confirmed the object within it, at
+	// the evaluation time) take part in filters, sort, groups, metrics and the
+	// returned rows. By default a stale value counts as absent there.
+	IncludeStale bool
 }
 
 // IsGroup reports whether q asks for buckets rather than rows.
@@ -213,6 +218,13 @@ type ObjectProperty struct {
 	// still had when Cambrian connected, never a value known at that time
 	// (ADR-0161 D6, D7) [F14].
 	PreConnectionLastValue bool
+	// Stale marks a value of a property that declares freshness whose winning
+	// source last confirmed the object longer ago than the limit, at the
+	// evaluation time (now, or the as-of time); Age is that time since the
+	// confirmation (ADR-0161 D9). A stale value is shown with its flag; fresher
+	// values of other sources the caller may read are its Alternatives.
+	Stale bool
+	Age   time.Duration
 }
 
 // ObjectAlternative is another source's current value for a property.

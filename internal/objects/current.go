@@ -79,6 +79,13 @@ type Candidate struct {
 type Property struct {
 	Candidate
 	Conflict bool
+	// Confirmed is the latest time the winning source confirmed the object
+	// (its last delivery about it, by learned_at) — the freshness clock of a
+	// property that declares freshness (ADR-0161 D9); nil otherwise or when
+	// unknown. Stale and Age are its verdict at an evaluation time (Freshen).
+	Confirmed *time.Time
+	Stale     bool
+	Age       time.Duration
 }
 
 // State is an object's current state under its kind's declaration.

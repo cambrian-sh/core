@@ -139,13 +139,17 @@ func TestA1_U2_BalanceSummedOnlyAcrossDeclaredDimensions(t *testing.T) {
 		t.Errorf("on_hand aggregation = %+v, want semi_additive over warehouse, product", agg)
 	}
 	t.Run("a balance summed over time is refused (window summaries, M1-T9)", func(t *testing.T) {
-		m1Pending(t, "ENG-2328 (M1-T9) + ENG-2329 (M1-T10)", "no window-summary API (D6) to refuse a balance summed over time")
-		// Window summary over time (series reads are M1-T9's, D6): for one stock
-		// object, a summary of on_hand over "last 30 days" with fn sum ->
-		// ErrCannotExpress naming "balance summed over time"; fn last / avg / min /
-		// max over the same window -> accepted (avg of a balance over time is a
-		// meaningful average level). No window-summary API exists yet.
-		t.Fatal("ADR-0161 U2: no window summary to refuse a balance summed over time")
+		// A window summary over time (ReadSeries, D6) of the balance: fn sum ->
+		// ErrCannotExpress naming "balance summed over time"; last / avg / min /
+		// max over the same window -> accepted (the average level is meaningful).
+		vs := spec.Predicates["on_hand"]
+		m1WantCannotExpress(t, "sum of a balance over time", checkSeriesFns(spec, vs, "on_hand", []string{"avg", "sum"}))
+		if err := checkSeriesFns(spec, vs, "on_hand", []string{"sum"}); err == nil || !strings.Contains(err.Error(), "balance summed over time") {
+			t.Errorf("the refusal names a balance summed over time: %v", err)
+		}
+		if err := checkSeriesFns(spec, vs, "on_hand", []string{"last", "avg", "min", "max"}); err != nil {
+			t.Errorf("last/avg/min/max of a balance over a window: %v, want accepted", err)
+		}
 	})
 }
 
@@ -179,7 +183,6 @@ func TestA1_U3_DerivedNeverReplacesSourceValue(t *testing.T) {
 // no expression combining two properties, so gauge + absolute pressure cannot
 // be asked.)
 func TestA1_U5_PhysicallyMeaninglessSumsRefused(t *testing.T) {
-	m1Pending(t, "ENG-2329 (M1-T10)", "no D9 additivity checks on quantity kinds and currencies (the decimal type exists since M1-T5)")
 	kinds, rels := m1Registries(t, `[{"kind":"reading","table":true,"predicates":{
 		"temp":{"type":"number","aggregation":"additive","quantity":{"kind":"thermodynamic_temperature","unit":"K"}},
 		"amount":{"type":"decimal","aggregation":"additive","quantity":{"kind":"currency"}},
@@ -198,7 +201,8 @@ func TestA1_U5_PhysicallyMeaninglessSumsRefused(t *testing.T) {
 	if _, err := validate(domain.ObjectsQuery{Kind: "reading", Metrics: []domain.ObjectMetric{{Fn: domain.ObjectMetricSum, Property: "amount"}}}, kinds, rels); err != nil {
 		t.Errorf("sum of a decimal currency amount must validate (refused at execution only when currencies differ): %v", err)
 	}
-	t.Fatal("ADR-0161 U5: no execution-time refusal of a sum over rows in different currencies")
+	// The execution-time half runs over Postgres:
+	// TestPg_A1_U5_CurrencySumsAreJudgedOnTheRows (freshness_pg_test.go).
 }
 
 // U9 objects.Current over the observed and reconstructed candidate sets
@@ -276,28 +280,69 @@ func TestA1_U9_CurrentOverBothViewsReturnsDocumentedWinner(t *testing.T) {
 // identical whichever day an as-of read runs; stale values are excluded from
 // filters, groups and metrics unless the query asks include_stale (D9) [F16].
 func TestA1_U10_FreshnessAtEvaluationTime(t *testing.T) {
-	m1Pending(t, "ENG-2329 (M1-T10)", "no freshness limit on ValueSpec, no stale flag on Property, no include_stale on ObjectsQuery")
 	m1RequireField(t, Property{}, "Stale")
 	m1RequireField(t, domain.ObjectsQuery{}, "IncludeStale")
-	// Owner resolution (2026-11-20): the reader gets an injectable clock. Current
-	// reads already need "now" as their evaluation time T, so it is a reader
-	// option the production path uses (production: time.Now), not a test helper
-	// in a production file; this test sets it to fixed instants.
-	// Intended:
-	//   freshness 24h on order.status; the winning source last confirmed the
-	//   object (learned_at) at 2026-06-01T00:00Z, value event time 2026-01-01.
-	//   evaluated at 2026-06-01T12:00Z -> fresh (age 12h; event time is NOT the clock)
-	//   evaluated at 2026-06-03T00:00Z -> stale, age 48h shown, fresher values
-	//                                     of other sources listed as alternatives
-	//   as-of read at T=2026-06-03 with the reader clock at 2026-06-04 and at
-	//   2027-06-04 -> the same stale verdict and age (age is measured at T)
-	//   ListObjects where status = open -> the stale object excluded;
-	//   with IncludeStale -> included; count metric likewise.
+	// Owner resolution (2026-11-20): the reader gets an injectable clock
+	// (WithClock). Current reads need "now" as their evaluation time T; the
+	// as-of read's T is its as-of time. This pure half pins the verdict;
+	// TestPg_A1_U10_StaleValuesAtEvaluationTime (freshness_pg_test.go) runs
+	// GetObject, ListObjects (filter, IncludeStale, count) and the as-of read
+	// through Postgres with the reader clock set to fixed instants.
+	spec := domain.KindSpec{Kind: "order", Table: true, Predicates: map[string]domain.ValueSpec{
+		"status": {Type: "text", Freshness: "24h"},
+		"note":   {Type: "text"},
+	}}
+	jun := func(d, h int) time.Time { return time.Date(2026, 6, d, h, 0, 0, 0, time.UTC) }
+	cands := []Candidate{
+		{Predicate: "status", Value: domain.StatementValue{Type: "text", Text: "open"}, At: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Source: "erp", ID: "o1"},
+		{Predicate: "note", Value: domain.StatementValue{Type: "text", Text: "x"}, At: jun(1, 0), Source: "erp", ID: "o2"},
+	}
+	// erp last confirmed the object on 1 June 00:00; crm on 2 June.
+	conf := map[string]time.Time{"erp": jun(1, 0), "crm": jun(2, 0)}
+	verdict := func(at time.Time) Property {
+		st := Current(spec, cands)
+		ApplyConfirmations(spec, &st, conf)
+		Freshen(spec, &st, at)
+		if st.Props["note"].Stale || st.Props["note"].Confirmed != nil {
+			t.Errorf("a property without freshness is never judged: %+v", st.Props["note"])
+		}
+		return st.Props["status"]
+	}
+	// The event time (1 January) is NOT the clock: the confirmation is.
+	if p := verdict(jun(1, 12)); p.Stale || p.Age != 12*time.Hour {
+		t.Errorf("evaluated 1 June 12:00: stale=%v age=%v, want fresh at 12h", p.Stale, p.Age)
+	}
+	if p := verdict(jun(3, 0)); !p.Stale || p.Age != 48*time.Hour {
+		t.Errorf("evaluated 3 June: stale=%v age=%v, want stale at 48h", p.Stale, p.Age)
+	}
+	// Identical whichever day the read runs: the verdict depends on T alone.
+	if a, b := verdict(jun(3, 0)), verdict(jun(3, 0)); a.Stale != b.Stale || a.Age != b.Age {
+		t.Errorf("the same T gave different verdicts: %+v / %+v", a, b)
+	}
+	// A winner whose source never confirmed the object is stale (fail-closed).
+	st := Current(spec, cands)
+	ApplyConfirmations(spec, &st, map[string]time.Time{"crm": jun(2, 0)})
+	Freshen(spec, &st, jun(1, 12))
+	if p := st.Props["status"]; !p.Stale || p.Confirmed != nil {
+		t.Errorf("no confirmation of the winner's source: %+v, want stale", p)
+	}
+	// List requests carry the stale rule into planning unless IncludeStale.
+	kinds, err := domain.NewKindRegistry([]domain.KindSpec{spec}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rels, _ := domain.NewRelationRegistry(nil)
+	c, err := validate(domain.ObjectsQuery{Kind: "order"}, kinds, rels)
+	if err != nil || c.Fresh["status"] != 24*time.Hour || len(c.Fresh) != 1 {
+		t.Errorf("a list judges status' freshness: %v %v", c.Fresh, err)
+	}
+	if c, _ := validate(domain.ObjectsQuery{Kind: "order", IncludeStale: true}, kinds, rels); len(c.Fresh) != 0 {
+		t.Errorf("IncludeStale lets stale values take part: %v", c.Fresh)
+	}
 }
 
 // U11 Each D9 refusal returns ErrCannotExpress with its reason.
 func TestA1_U11_EveryD9RefusalIsCannotExpressWithReason(t *testing.T) {
-	m1Pending(t, "ENG-2329 (M1-T10)", "no D9 checks: sum/avg on any number is accepted today")
 	kinds, rels := m1Registries(t, `[{"kind":"line","table":true,"predicates":{
 		"qty":{"type":"number","aggregation":"non_additive"},
 		"ratio":{"type":"number","aggregation":"non_additive","quantity":{"kind":"ratio"}},

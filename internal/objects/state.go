@@ -203,6 +203,13 @@ func applyEntity(ctx context.Context, tx pgx.Tx, kinds domain.KindSource, ns, en
 		return deleteRow(ctx, tx, spec.Kind, ns, entity)
 	}
 	st := Current(spec, cands)
+	if hasFreshness(spec) {
+		conf, err := readConfirmations(ctx, tx, ns, entity)
+		if err != nil {
+			return fmt.Errorf("objects: confirmations of %s: %w", entity, err)
+		}
+		ApplyConfirmations(spec, &st, conf)
+	}
 	classes, err := rowClasses(ctx, tx, spec, ns, entity, st)
 	if err != nil {
 		return fmt.Errorf("objects: fence classes of %s: %w", entity, err)
@@ -493,6 +500,10 @@ type provenance struct {
 	// rows written earlier gain it on their next write or rebuild, and the
 	// reader falls back to the declared unit meanwhile.
 	Unit string `json:"u,omitempty"`
+	// Confirmed is the winning source's latest confirmation of the object,
+	// written only for a property that declares freshness (ADR-0161 D9), so
+	// every other row stays byte-identical.
+	Confirmed string `json:"cf,omitempty"`
 }
 
 func provOf(p Property) provenance {
@@ -533,7 +544,11 @@ func jsonValue(v domain.StatementValue) any {
 func upsertRow(ctx context.Context, tx pgx.Tx, spec domain.KindSpec, declVersion int64, ns, entity string, st State, classes []int32) error {
 	prov := map[string]provenance{}
 	for p, v := range st.Props {
-		prov[p] = provOf(v)
+		pv := provOf(v)
+		if v.Confirmed != nil {
+			pv.Confirmed = v.Confirmed.UTC().Format(time.RFC3339Nano)
+		}
+		prov[p] = pv
 	}
 	extra := map[string]provenance{}
 	for p, v := range st.Extra {

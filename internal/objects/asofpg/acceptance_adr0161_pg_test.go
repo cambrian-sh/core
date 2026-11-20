@@ -88,7 +88,10 @@ func TestPg_A1_I8_BatchedPointInTimeReadEqualsPointReads(t *testing.T) {
 // reader equals the same read of W'. The reads other tickets own stay pending
 // in their own subtests.
 func TestPg_A1_A1_NewReadsHideRowsAsIfAbsent(t *testing.T) {
-	t.Run("as-of reads (M1-T9)", func(t *testing.T) {
+	// The as-of reads (M1-T9) with freshness verdicts and fresher alternatives
+	// (M1-T10: aoorder.status declares a freshness, so every compared answer
+	// carries its stale flag, age and alternatives).
+	t.Run("as-of reads (M1-T9) and freshness (M1-T10)", func(t *testing.T) {
 		e := newAOEnv(t, "ao-a1-w", "ao-a1-v")
 		round, seen := 0, 0
 		rapid.Check(t, func(rt *rapid.T) {
@@ -100,7 +103,6 @@ func TestPg_A1_A1_NewReadsHideRowsAsIfAbsent(t *testing.T) {
 		}
 	})
 	for _, p := range []struct{ name, ticket, missing string }{
-		{"freshness verdicts and alternatives", "ENG-2329 (M1-T10)", "no freshness verdict on reads yet"},
 		{"measurement context", "ENG-2325 (M1-T7)", "no measurement context on observations yet"},
 		{"characteristic evaluations", "ENG-2327 (M1-T8)", "no characteristic evaluations yet"},
 		{"coverage reads", "ENG-2326 (M1-T13)", "no coverage read for a reader yet"},

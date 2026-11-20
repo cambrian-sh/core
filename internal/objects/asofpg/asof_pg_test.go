@@ -32,7 +32,7 @@ func aoKinds() []domain.KindSpec {
 	add := domain.Aggregation{Class: domain.AggregationAdditive}
 	return []domain.KindSpec{
 		{Kind: aoOrder, Table: true, Predicates: map[string]domain.ValueSpec{
-			"status": {Type: "text"},
+			"status": {Type: "text", Freshness: "150ms"}, // goes stale between op boundaries: D9 verdicts and fresher alternatives join every as-of comparison (M1-T10)
 			"qty":    {Type: "number"},
 			"temp":   {Type: "number", Temporal: domain.TemporalSeries, Aggregation: &add},
 		}},
@@ -167,8 +167,8 @@ func norm(v domain.ObjectView, prefix string) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s kind=%s\n", v.EntityID, v.Kind)
 	for _, p := range v.Properties {
-		fmt.Fprintf(&sb, "P %s=%s src=%s at=%s ev=%s mrev=%d learned=%s conflict=%v preconn=%v\n", p.Property, renderValue(p.Value), p.Source,
-			p.At.Format(time.RFC3339Nano), strip(p.EvidenceID), p.MappingRevision, fmtTime(p.LearnedAt), p.Conflict, p.PreConnectionLastValue)
+		fmt.Fprintf(&sb, "P %s=%s src=%s at=%s ev=%s mrev=%d learned=%s conflict=%v preconn=%v stale=%v age=%s\n", p.Property, renderValue(p.Value), p.Source,
+			p.At.Format(time.RFC3339Nano), strip(p.EvidenceID), p.MappingRevision, fmtTime(p.LearnedAt), p.Conflict, p.PreConnectionLastValue, p.Stale, p.Age)
 		for _, a := range p.Alternatives {
 			fmt.Fprintf(&sb, "  alt %s src=%s at=%s ev=%s\n", renderValue(a.Value), a.Source, a.At.Format(time.RFC3339Nano), strip(a.EvidenceID))
 		}

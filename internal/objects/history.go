@@ -129,6 +129,9 @@ type histRaw struct {
 	MintVisible bool
 	CreatedAt   time.Time
 	FirstSeen   string
+	// Conf is each source's latest confirmation of the entity by T (its
+	// admitted, readable deliveries' learned time), read when histOpts.Conf.
+	Conf map[string]time.Time
 }
 
 type rawLink struct {
@@ -141,6 +144,8 @@ type histOpts struct {
 	View   string
 	Window *domain.ObjectTimeWindow
 	Links  bool
+	// Conf reads the sources' confirmations (freshness, ADR-0161 D9).
+	Conf bool
 }
 
 // readHistory reads every pair's candidates (and links and mint) in view, in
@@ -163,6 +168,11 @@ func readHistory(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg
 		if o.Links {
 			if err := readLinksAsOf(ctx, tx, scope, ns, chunk, out[start:end]); err != nil {
 				return nil, fmt.Errorf("objects: as-of links: %w", err)
+			}
+		}
+		if o.Conf {
+			if err := readConfirmationsAsOf(ctx, tx, scope, ns, chunk, o.View, out[start:end]); err != nil {
+				return nil, fmt.Errorf("objects: as-of confirmations: %w", err)
 			}
 		}
 	}
@@ -394,4 +404,48 @@ func overwrittenSince(ctx context.Context, tx pgx.Tx, kind string) (map[string]t
 		out[src+"\x00"+prop] = at.UTC() // ordered by kind: the kind's own row ('' sorts first) wins
 	}
 	return out, rows.Err()
+}
+
+// readConfirmationsAsOf reads, per pair, each source's latest confirmation of
+// the entity by the pair's T: the learned time of its deliveries the view
+// admits at T and the reader may read, and its standing items' resolution
+// times — the freshness clock of an as-of answer (ADR-0161 D9), fenced like
+// every candidate so a hidden delivery never makes a value look fresh.
+func readConfirmationsAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, pairs []histPair, view string, out []histRaw) error {
+	b := &sqlb{scope: scope}
+	nsArg := b.arg(ns)
+	sql := b.pairsCTE(pairs) + `
+		SELECT p.ord, COALESCE(e.source_id, ''), max(` + learnedExpr("o") + `)
+		FROM p JOIN observations o ON o.namespace_id = ` + nsArg + ` AND o.entity_id = p.entity
+		LEFT JOIN evidence e ON e.id = o.evidence_id
+		WHERE TRUE` + viewPredicate("o", "p.t", view) + b.typedRowVisible("o.evidence_id", "o.classification") + `
+		GROUP BY 1, 2
+		UNION ALL
+		SELECT p.ord, ki.asserted_by, max(r.system_from)
+		FROM p JOIN resolutions r ON r.namespace_id = ` + nsArg + ` AND r.entity_id = p.entity AND ` + ResolutionAsOf("r", "p.t") + `
+		JOIN knowledge_items ki ON ki.id = r.item_id`
+	fence, fargs := sqlfence.TextArray("ki.classification").Where(scope, len(b.args))
+	b.args = append(b.args, fargs...)
+	sql += " WHERE TRUE" + fence + " GROUP BY 1, 2"
+	rows, err := tx.Query(ctx, sql, b.args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ord int64
+		var src string
+		var at time.Time
+		if err := rows.Scan(&ord, &src, &at); err != nil {
+			return err
+		}
+		r := &out[ord-1]
+		if r.Conf == nil {
+			r.Conf = map[string]time.Time{}
+		}
+		if cur, ok := r.Conf[src]; !ok || at.After(cur) {
+			r.Conf[src] = at.UTC()
+		}
+	}
+	return rows.Err()
 }

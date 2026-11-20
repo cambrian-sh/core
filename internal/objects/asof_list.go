@@ -53,14 +53,24 @@ func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q dom
 			if !ok || !st.Exists || st.View.Kind != c.Spec.Kind {
 				continue
 			}
-			if !condsHold(st.View, c.Where) {
+			v := st.View
+			if len(c.Fresh) > 0 { // D9: a stale value is absent unless IncludeStale
+				kept := v.Properties[:0:0]
+				for _, p := range v.Properties {
+					if _, fresh := c.Fresh[p.Property]; !(fresh && p.Stale) {
+						kept = append(kept, p)
+					}
+				}
+				v.Properties = kept
+			}
+			if !condsHold(v, c.Where) {
 				continue
 			}
-			views = append(views, st.View)
+			views = append(views, v)
 		}
 		if c.Group {
-			out.Groups, out.Truncated = groupViews(c, views)
-			return nil
+			out.Groups, out.Truncated, err = groupViews(c, views)
+			return err
 		}
 		sortViews(c, views)
 		start := 0
@@ -126,7 +136,7 @@ func (r *Reader) statesAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 		for i, it := range items {
 			pairs[i] = histPair{Entity: it.id, At: a.At}
 		}
-		raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: a.View, Window: a.Window, Links: true})
+		raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: a.View, Window: a.Window, Links: true, Conf: hasFreshness(spec)})
 		if err != nil {
 			return nil, err
 		}
@@ -486,7 +496,7 @@ func sortViews(c checked, vs []domain.ObjectView) {
 
 // groupViews buckets the views by the group keys (absent = the empty key,
 // ordered last) and computes each metric over the visible values.
-func groupViews(c checked, vs []domain.ObjectView) ([]domain.ObjectGroup, bool) {
+func groupViews(c checked, vs []domain.ObjectView) ([]domain.ObjectGroup, bool, error) {
 	type bucket struct {
 		key   []domain.ObjectValue
 		views []domain.ObjectView
@@ -532,16 +542,31 @@ func groupViews(c checked, vs []domain.ObjectView) ([]domain.ObjectGroup, bool) 
 	var out []domain.ObjectGroup
 	for i, k := range order {
 		if i == domain.ObjectsMaxGroups {
-			return out, true
+			return out, true, nil
 		}
 		bk := buckets[k]
 		g := domain.ObjectGroup{Key: bk.key}
 		for _, m := range c.Metrics {
+			if m.Currency { // ADR-0161 D9: one currency per bucket
+				var units []any
+				seen := map[string]bool{}
+				for _, v := range bk.views {
+					for _, p := range v.Properties {
+						if p.Property == m.Prop.Name && p.Unit != "" && !seen[p.Unit] {
+							seen[p.Unit] = true
+							units = append(units, p.Unit)
+						}
+					}
+				}
+				if err := oneCurrency(m, units); err != nil {
+					return nil, false, err
+				}
+			}
 			g.Metrics = append(g.Metrics, metricOver(m, bk.views))
 		}
 		out = append(out, g)
 	}
-	return out, false
+	return out, false, nil
 }
 
 func metricOver(m metric, vs []domain.ObjectView) domain.StatementValue {

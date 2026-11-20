@@ -128,6 +128,10 @@ func assemble(spec domain.KindSpec, reg *domain.KindRegistry, rels *domain.Relat
 	raw histRaw, a asOfSpec, overwritten map[string]time.Time) asOfState {
 	v := domain.ObjectView{EntityID: entityID, Kind: spec.Kind, Namespace: ns, DeclVersion: reg.Version()}
 	st := Current(spec, raw.Cands)
+	if hasFreshness(spec) { // ADR-0161 D9, judged at the as-of time
+		ApplyConfirmations(spec, &st, raw.Conf)
+		Freshen(spec, &st, a.At)
+	}
 	byPred := map[string][]Candidate{}
 	for _, c := range raw.Cands {
 		if vs, ok := spec.Predicates[c.Predicate]; ok && c.Value.Type == vs.Type {
@@ -140,6 +144,7 @@ func assemble(spec domain.KindSpec, reg *domain.KindRegistry, rels *domain.Relat
 			continue
 		}
 		op := objectProperty(p.Name, w)
+		op.Stale, op.Age = w.Stale, w.Age
 		if a.Window != nil {
 			if since, ok := overwritten[w.Source+"\x00"+p.Name]; ok && w.At.Before(since) {
 				op.PreConnectionLastValue = true
@@ -165,6 +170,22 @@ func assemble(spec domain.KindSpec, reg *domain.KindRegistry, rels *domain.Relat
 		}
 		if w.AppliedAt.After(v.UpdatedAt) {
 			v.UpdatedAt = w.AppliedAt
+		}
+		if w.Stale { // fresher values of other sources (D9), among the fenced candidates
+			winnerConf, hasWinner := raw.Conf[w.Source]
+			for _, c := range BestBySource(byPred[p.Name], spec.Predicates[p.Name].Authority) {
+				at, ok := raw.Conf[c.Source]
+				if c.Source == w.Source || !ok || (hasWinner && !at.After(winnerConf)) {
+					continue
+				}
+				dup := false
+				for _, x := range op.Alternatives {
+					dup = dup || x.Source == c.Source
+				}
+				if !dup {
+					op.Alternatives = append(op.Alternatives, domain.ObjectAlternative{Value: c.Value, At: c.At, Source: c.Source, EvidenceID: c.EvidenceID})
+				}
+			}
 		}
 		v.Properties = append(v.Properties, op)
 	}
@@ -237,7 +258,7 @@ func (r *Reader) GetAsOf(ctx context.Context, scope *domain.TagPredicate, namesp
 	var view domain.ObjectView
 	err = r.read(ctx, func(tx pgx.Tx) error {
 		raws, err := readHistory(ctx, tx, scope, reg, ns, []histPair{{Entity: entityID, At: a.At}},
-			histOpts{View: a.View, Window: a.Window, Links: true})
+			histOpts{View: a.View, Window: a.Window, Links: true, Conf: hasFreshness(spec)})
 		if err != nil {
 			return err
 		}

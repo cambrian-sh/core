@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -72,6 +74,7 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 	if err != nil {
 		return domain.ObjectsResult{}, err
 	}
+	c.At = r.now() // the evaluation time of freshness (ADR-0161 D9)
 	if c.AsOf != nil {
 		return r.listAsOf(ctx, scope, q, c)
 	}
@@ -238,6 +241,16 @@ func scanGroups(ctx context.Context, tx pgx.Tx, c checked, sql string, args []an
 			}
 			g.Metrics = append(g.Metrics, v)
 		}
+		k := len(c.GroupBy) + len(c.Metrics)
+		for _, m := range c.Metrics {
+			if !m.Currency {
+				continue
+			}
+			if err := oneCurrency(m, vals[k]); err != nil {
+				return nil, false, err
+			}
+			k++
+		}
 		out = append(out, g)
 	}
 	return out, truncated, rows.Err()
@@ -270,4 +283,27 @@ func typedValue(p prop, raw any) (domain.StatementValue, bool) {
 		return domain.StatementValue{}, false
 	}
 	return v, true
+}
+
+// oneCurrency refuses a sum or avg over values in more than one currency
+// (ADR-0161 D9: currencies are never converted, so such a figure means
+// nothing); raw is the bucket's distinct currencies.
+func oneCurrency(m metric, raw any) error {
+	var units []string
+	switch xs := raw.(type) {
+	case []any:
+		for _, x := range xs {
+			if s, ok := x.(string); ok {
+				units = append(units, s)
+			}
+		}
+	case []string:
+		units = xs
+	}
+	if len(units) <= 1 {
+		return nil
+	}
+	sort.Strings(units)
+	return fmt.Errorf("%w: %s of %q adds amounts in different currencies (%s); group by the currency or filter to one",
+		domain.ErrCannotExpress, m.Fn, m.Prop.Name, strings.Join(units, ", "))
 }

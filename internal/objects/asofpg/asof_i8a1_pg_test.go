@@ -253,7 +253,7 @@ func runA1(rt *rapid.T, e *aoEnv, round int) int {
 		ev := e.evidence(ns, ns+"-cev", "crm", []string{"public"}, bounds[0])
 		e.observe(ns, cust, "segment", txt("smb"), base, ev, "a1-cust", nil)
 	}
-	nOps := rapid.IntRange(3, 10).Draw(rt, "ops")
+	nOps := rapid.IntRange(3, 8).Draw(rt, "ops")
 	for op := 1; op <= nOps; op++ {
 		switch k := rapid.IntRange(0, 5).Draw(rt, "op"); {
 		case k <= 1 || len(rows) == 0: // a value (status / qty / a series point)

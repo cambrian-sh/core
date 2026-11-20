@@ -145,7 +145,7 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 			for j, rf := range refs {
 				pairs[j] = histPair{Entity: page[rf.i].EntityID, At: page[rf.i].At.UTC()}
 			}
-			raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: req.View, Links: true})
+			raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: req.View, Links: true, Conf: hasFreshness(spec)})
 			if err != nil {
 				return err
 			}

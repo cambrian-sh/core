@@ -85,6 +85,13 @@ type sqlb struct {
 	vis []int32
 	// rt is which row-tags variants to render.
 	rt rowTagged
+	// fresh / at: the root properties that declare freshness and the
+	// evaluation time (checked.Fresh, checked.At): such a value is visible only
+	// while fresh (ADR-0161 D9), so a stale one is absent everywhere a hidden
+	// one is. atArg is at's placeholder once bound.
+	fresh map[string]time.Duration
+	at    time.Time
+	atArg string
 }
 
 func (b *sqlb) arg(v any) string {
@@ -100,6 +107,20 @@ func (b *sqlb) visible(a string, p prop) string {
 	}
 	body, args := shape.Expr(b.scope, len(b.args))
 	b.args = append(b.args, args...)
+	if limit, ok := b.fresh[p.Name]; ok && a == "o" {
+		if b.atArg == "" {
+			b.atArg = b.arg(b.at.UTC())
+		}
+		// The winning source's confirmation within the limit at T (the
+		// maintainer writes it as prov.cf; none written = never confirmed =
+		// stale, fail-closed).
+		fresh := "(" + a + "." + colProv + " -> " + b.arg(p.Name) + " ->> 'cf')::timestamptz > " + b.atArg +
+			"::timestamptz - " + b.arg(limit.Microseconds()) + "::bigint * interval '1 microsecond'"
+		if body == "TRUE" {
+			return "(" + fresh + ")"
+		}
+		return "(" + body + " AND " + fresh + ")"
+	}
 	return body
 }
 
@@ -347,7 +368,7 @@ func (b *sqlb) existence(c checked) string {
 // vis is planVisible's result (nil when needsExistence is false); rt is the
 // snapshot's rowTagged.
 func planList(c checked, scope *domain.TagPredicate, cur *cursor, vis []int32, rt rowTagged) (string, []any) {
-	b := &sqlb{scope: scope, vis: vis, rt: rt}
+	b := &sqlb{scope: scope, vis: vis, rt: rt, fresh: c.Fresh, at: c.At}
 	proven := filtered(c)
 	keys := make([]string, len(c.OrderBy))
 	for i, o := range c.OrderBy {
@@ -416,7 +437,7 @@ func (b *sqlb) after(c checked, keys []string, cur *cursor) string {
 // ordered by the keys, at most ObjectsMaxGroups+1 (to report truncation).
 // vis and rt as for planList.
 func planGroup(c checked, scope *domain.TagPredicate, vis []int32, rt rowTagged) (string, []any) {
-	b := &sqlb{scope: scope, vis: vis, rt: rt}
+	b := &sqlb{scope: scope, vis: vis, rt: rt, fresh: c.Fresh, at: c.At}
 	proven := filtered(c)
 	var cols, pos []string
 	for i, g := range c.GroupBy {
@@ -429,6 +450,14 @@ func planGroup(c checked, scope *domain.TagPredicate, vis []int32, rt rowTagged)
 			continue
 		}
 		cols = append(cols, m.Fn+"("+b.keyExpr(*m.Prop, proven)+")")
+	}
+	// Per currency metric, the bucket's distinct visible currencies
+	// (ADR-0161 D9): scanGroups refuses a bucket that mixes them.
+	for _, m := range c.Metrics {
+		if m.Currency {
+			unit := "CASE WHEN " + b.visible("o", *m.Prop) + " THEN o." + colProv + " -> " + b.arg(m.Prop.Name) + " ->> 'u' END"
+			cols = append(cols, "array_agg(DISTINCT "+unit+") FILTER (WHERE "+unit+" IS NOT NULL)")
+		}
 	}
 	sql := "SELECT " + strings.Join(cols, ", ") + " FROM " + ident(TableName(c.Spec.Kind)) + " o WHERE " + b.where(c)
 	if len(pos) > 0 {
