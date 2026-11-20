@@ -98,7 +98,9 @@ func scratchDB(t *testing.T) (context.Context, func() *pgxpool.Pool, string) {
 		t.Fatal(err)
 	}
 	defer admin.Close(ctx)
-	name := fmt.Sprintf("cambrian_test_miglock_%d", time.Now().UnixNano())
+	// The pid keeps two test processes started together apart: Windows' clock is too
+	// coarse for UnixNano alone (ENG-2405's parallel runs collided on CREATE DATABASE).
+	name := fmt.Sprintf("cambrian_test_miglock_%d_%d", os.Getpid(), time.Now().UnixNano())
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -375,6 +377,16 @@ func TestPg_MigrationLock_WaitLimitAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A pool connection still acquired when the test ends makes scratchDB's
+	// pool.Close wait forever: a failed assertion below hung the package until its
+	// 10 min timeout instead of failing (ENG-2405). Registered after scratchDB, so
+	// it runs before the pool is closed.
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			holder.Release()
+		}
+	})
 	if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock($1)`, MigrationLockKey); err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +427,49 @@ func TestPg_MigrationLock_WaitLimitAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	holder.Release()
+	released = true
 	if err := Boot(ctx, open(), splitTestDim, Policy{Mode: ModeAuto, LockWait: 5 * time.Second}); err != nil {
 		t.Fatalf("after the holder unlocked: %v", err)
+	}
+}
+
+// A poll still running when the wait limit passes is not cancelled (ENG-2405): pgx
+// answers a cancelled query by breaking the connection, so the timeout used to lose
+// the holder's identity ("unknown session") whenever a loaded machine made a poll
+// slower than the remaining wait. The slow poll finishes, the limit is checked after
+// it, and the timeout still names the holder's pid.
+func TestPg_MigrationLock_SlowPollOutlastingTheWaitLimit(t *testing.T) {
+	ctx, open, name := scratchDB(t)
+	fastLockPoll(t)
+	prev := lockTryQuery
+	lockTryQuery = `SELECT pg_try_advisory_lock($1) FROM (SELECT pg_sleep(0.5)) slow`
+	t.Cleanup(func() { lockTryQuery = prev })
+
+	pool := open()
+	holder, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(holder.Release)
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock($1)`, MigrationLockKey); err != nil {
+		t.Fatal(err)
+	}
+	var holderPID int32
+	if err := holder.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	err = Boot(ctx, open(), splitTestDim, Policy{Mode: ModeAuto, LockWait: 100 * time.Millisecond})
+	if !errors.Is(err, ErrLockTimeout) {
+		t.Fatalf("want ErrLockTimeout, got %v", err)
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("pid %d", holderPID)) || !strings.Contains(err.Error(), name) {
+		t.Fatalf("a poll outlasting the wait limit must not cost the holder's identity (pid %d): %v", holderPID, err)
+	}
+	if took := time.Since(started); took > 10*time.Second {
+		t.Fatalf("the timeout took %s: the wait limit is not enforced", took)
+	}
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_unlock($1)`, MigrationLockKey); err != nil {
+		t.Fatal(err)
 	}
 }

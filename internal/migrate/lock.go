@@ -62,6 +62,8 @@ var (
 	lockPollInterval    = 250 * time.Millisecond
 	lockLogInterval     = 30 * time.Second
 	lockReleaseDeadline = 10 * time.Second
+	// lockTryQuery is one poll; a variable so a test can make a poll slow.
+	lockTryQuery = `SELECT pg_try_advisory_lock($1)`
 )
 
 // withMigrationLock runs fn while this process holds the migration lock on the pool's
@@ -102,13 +104,17 @@ func acquireMigrationLockConfig(ctx context.Context, cc *pgx.ConnConfig, wait ti
 		_ = conn.Close(cctx) // best effort: a closed session holds no advisory lock
 	}
 
-	waitCtx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
+	// The wait limit is checked BETWEEN polls, never by cancelling a poll: pgx answers a
+	// cancelled query by expiring the connection's deadline, which breaks the
+	// connection (ENG-2405). A wait limit that cut a slow poll on a loaded machine
+	// therefore left a dead connection, and the timeout could no longer say who holds
+	// the lock ("unknown session"). Only the caller's ctx cancels a poll.
+	deadline := time.Now().Add(wait)
 	started := time.Now()
 	var lastLog time.Time
 	for {
 		var got bool
-		err := conn.QueryRow(waitCtx, `SELECT pg_try_advisory_lock($1)`, MigrationLockKey).Scan(&got)
+		err := conn.QueryRow(ctx, lockTryQuery, MigrationLockKey).Scan(&got)
 		if err == nil && got {
 			if !lastLog.IsZero() {
 				slog.Warn("migrate: migration lock acquired after waiting", "database", conn.Config().Database,
@@ -116,22 +122,26 @@ func acquireMigrationLockConfig(ctx context.Context, cc *pgx.ConnConfig, wait ti
 			}
 			break
 		}
-		if err != nil && waitCtx.Err() == nil {
+		if err != nil && ctx.Err() == nil {
 			closeConn()
 			return nil, fmt.Errorf("migrate: try the migration lock: %w", err)
 		}
 		if err == nil && (lastLog.IsZero() || time.Since(lastLog) >= lockLogInterval) {
 			// WARN: a boot that sits here is not hung, it is queued behind another binary.
 			slog.Warn("migrate: waiting for the migration lock — another binary is migrating this database",
-				"database", conn.Config().Database, "holder", lockHolder(waitCtx, conn),
+				"database", conn.Config().Database, "holder", lockHolder(ctx, conn),
 				"waited", time.Since(started).Round(time.Second).String(), "wait_limit", wait.String(),
 				"lock_key", MigrationLockKey)
 			lastLog = time.Now()
 		}
-		select {
-		case <-waitCtx.Done():
-		case <-time.After(lockPollInterval):
-			continue
+		if ctx.Err() == nil {
+			if remaining := time.Until(deadline); remaining > 0 {
+				select {
+				case <-ctx.Done():
+				case <-time.After(min(lockPollInterval, remaining)):
+					continue
+				}
+			}
 		}
 		holder := lockHolder(context.WithoutCancel(ctx), conn)
 		closeConn()
