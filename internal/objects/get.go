@@ -71,6 +71,10 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 		if err := readExtras(ctx, tx, scope, spec, ns, entityID, &view); err != nil {
 			return err
 		}
+		// ADR-0161 D3: each shown value's latest characteristic evaluation.
+		if err := readConformance(ctx, tx, ns, entityID, &view); err != nil {
+			return err
+		}
 		return readTimeline(ctx, tx, scope, ns, entityID, &view)
 	})
 	if errors.Is(err, domain.ErrObjectNotFound) {

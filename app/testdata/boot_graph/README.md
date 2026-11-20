@@ -63,3 +63,5 @@ History of golden updates:
   (`authz.MayReadClassifiedFunc`), first used by the premium rule store (ADR-0163 D9).
 - ENG-2326: `+ SourceCoverage *postgres.PgSourceCoverageStore` (KernelServices, both goldens) —
   the ADR-0161 D7 source history coverage store the ingress studio drafts into and Arm reads.
+- ENG-2327: `+ Conformance *postgres.PgConformanceStore` (KernelServices, both goldens) — the
+  ADR-0161 D3 conformance storage port the premium characteristic evaluator writes.

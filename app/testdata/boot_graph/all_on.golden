@@ -326,6 +326,7 @@ Entities: *postgres.PgEntityStore
 Links: *postgres.PgLinkStore
 IdentityScans: *postgres.PgIdentityScanSource
 SourceCoverage: *postgres.PgSourceCoverageStore
+Conformance: *postgres.PgConformanceStore
 Relations: *ontology.Ontology
 Ontology: authz.scopedOntology
 OntologyDrafts: *ontology.Drafts

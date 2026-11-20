@@ -181,6 +181,10 @@ type ObjectProperty struct {
 	// Measurement is how the current value was measured (ADR-0161 D4), when
 	// its observation stated it; nil otherwise.
 	Measurement *MeasurementContext
+	// Conformance is the latest characteristic evaluation of the current
+	// value's observation (ADR-0161 D3): in or out of spec, naming the
+	// characteristic version; nil when nothing judged it.
+	Conformance *ConformanceEvaluation
 }
 
 // ObjectAlternative is another source's current value for a property.

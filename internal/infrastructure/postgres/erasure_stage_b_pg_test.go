@@ -210,8 +210,13 @@ func TestPg_ErasureWorker_DrainsTheOutboxAndCompletesTheRequest(t *testing.T) {
 	seedErasureEvidence(t, a, ctx, "lctest-w")
 	execSQL(t, a, ctx, `INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_text, occurred_at, evidence_id, source_ref)
 		VALUES ('lctest', 'lctest-ent', 'status', 'text', 'x', now(), 'lctest-w-ev', 'lctest-obs')`)
+	// ADR-0161 D12: the observation's characteristic evaluation goes with it.
+	execSQL(t, a, ctx, `INSERT INTO conformance_evaluations (id, namespace_id, entity_id, property, observation_ref,
+		evidence_id, value, observed_at, verdict, evaluated_at)
+		VALUES ('lctest-cev', 'lctest', 'lctest-ent', 'status', 'lctest-obs', 'lctest-w-ev', 1, now(), 'in_spec', now())`)
 	t.Cleanup(func() {
 		_, _ = a.pool.Exec(context.Background(), `DELETE FROM observations WHERE namespace_id = 'lctest'`)
+		_, _ = a.pool.Exec(context.Background(), `DELETE FROM conformance_evaluations WHERE namespace_id = 'lctest'`)
 	})
 	// Another, surviving document's stub shares the source-doc body's CID.
 	execSQL(t, a, ctx, `INSERT INTO chunks (id, text, metadata) VALUES ('source_doc:lctest-keep', 'k',
@@ -229,6 +234,9 @@ func TestPg_ErasureWorker_DrainsTheOutboxAndCompletesTheRequest(t *testing.T) {
 	}
 	if n := countRows(t, a, ctx, `SELECT count(*) FROM observations WHERE evidence_id = 'lctest-w-ev'`); n != 0 {
 		t.Fatalf("observations citing erased evidence survived: %d", n)
+	}
+	if n := countRows(t, a, ctx, `SELECT count(*) FROM conformance_evaluations WHERE evidence_id = 'lctest-w-ev'`); n != 0 {
+		t.Fatalf("conformance evaluations of erased observations survived: %d", n)
 	}
 
 	cas := &fakeContent{}

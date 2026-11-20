@@ -130,8 +130,11 @@ const (
 	eraseEvidenceOutbox   = "evidence_outbox"
 	eraseEvents           = "events"
 	eraseObservations     = "observations"
-	eraseLinks            = "links"
-	eraseLedgerEntries    = "ledger_entries"
+	// eraseConformanceEvaluations: characteristic evaluations of erased
+	// observations (ADR-0161 D12; migration 0074).
+	eraseConformanceEvaluations = "conformance_evaluations"
+	eraseLinks                  = "links"
+	eraseLedgerEntries          = "ledger_entries"
 	// eraseConversationMessages counts agent replies REDACTED in place (ENG-2109),
 	// not deleted: the transcript keeps the row.
 	eraseConversationMessages = "conversation_messages"
@@ -660,6 +663,8 @@ func (s *PgErasureStore) eraseEvidenceRows(ctx context.Context, run *erasureRun,
 	}
 	for _, st := range []struct{ store, sql string }{
 		{eraseEvents, `DELETE FROM events WHERE evidence_id = ANY($1)`},
+		// The judgements of the observations below go with them (ADR-0161 D12).
+		{eraseConformanceEvaluations, `DELETE FROM conformance_evaluations WHERE evidence_id = ANY($1)`},
 		{eraseObservations, `DELETE FROM observations WHERE evidence_id = ANY($1)`},
 		// A link goes when its cited evidence OR any evidence it was derived from
 		// is erased (ENG-2032): an identity producer's proposal, and the

@@ -50,6 +50,10 @@ type Substrate struct {
 	// Coverage is the source history coverage store (ADR-0161 D7); plugins
 	// reach it as KernelServices.SourceCoverage.
 	Coverage *postgres.PgSourceCoverageStore
+	// Conformance is the conformance storage port (ADR-0161 D3): the
+	// characteristics and their evaluations; plugins reach it as
+	// KernelServices.Conformance.
+	Conformance *postgres.PgConformanceStore
 }
 
 // ObjectsSeam is the plugin seam over s.Objects (KernelServices.Objects): it
@@ -74,6 +78,7 @@ func NewSubstrate(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.
 		IdentityScans: postgres.NewPgIdentityScanSource(pool),
 		ClockBackfill: postgres.NewPgTypedRowClockBackfill(pool, slog.Default()),
 		Coverage:      postgres.NewPgSourceCoverageStore(pool),
+		Conformance:   postgres.NewPgConformanceStore(pool),
 	}
 	s.Query = postgres.NewPgQueryPlane(pool, s.Events, s.Knowledge, s.Evidence, s.Links, s.Entities, relations)
 	s.Objects = objects.NewReader(pool, kinds, relations)

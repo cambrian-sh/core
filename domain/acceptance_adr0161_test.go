@@ -79,13 +79,38 @@ func TestA1_U7_MinMaxRefusesSpecLimitsFlag(t *testing.T) {
 		t.Fatalf("25.07 inside Min/Max must be admitted whatever its spec limits: %v", err)
 	}
 
-	m1Pending(t, "ENG-2327 (M1-T8)", "characteristics: no conformance storage port / evaluator to flag a value outside LSL/USL")
-	// Intended, once D3 lands: with a characteristic {target 25.00, LSL 24.95,
-	// USL 25.05} on (part, diameter), evaluating 25.07 returns verdict
-	// "out_of_spec" naming the characteristic version, and the value stays
-	// admitted (ValidateValues above still nil). The port's evaluation record
-	// carries Verdict, CharacteristicVersion and the applicability inputs.
-	t.Fatal("ADR-0161 U7: no characteristic evaluation flags 25.07 against USL 25.05")
+	// The specification limits judge the admitted value: with a characteristic
+	// {target 25.00, LSL 24.95, USL 25.05} on (part, diameter), 25.07 is
+	// out_of_spec, the evaluation names the characteristic version and the
+	// applicability inputs, and the value stays admitted (ValidateValues above).
+	c := Characteristic{Kind: "part", Property: "diameter", Name: "part.diameter rev C", Level: LevelPartRevision,
+		Selectors: []CharacteristicSelector{{Via: SelectorProperty, Name: "revision", Value: "C"}},
+		Target:    "25.00", LSL: "24.95", USL: "25.05"}
+	if err := c.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	c.Version = 1
+	verdict, err := c.Judge(StatementValue{Predicate: "diameter", Type: "number", Number: 25.07})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict != VerdictOutOfSpec {
+		t.Fatalf("25.07 against USL 25.05: verdict %s, want out_of_spec", verdict)
+	}
+	ev := ConformanceEvaluation{Namespace: "default", EntityID: "part/P-1", Kind: "part", Property: "diameter",
+		ObservationRef: "ingress:x:r1:part/P-1:diameter@r1", Value: "25.07", Verdict: verdict,
+		Characteristic: c.Ref(), Inputs: map[string]string{"property:revision": "C"}}
+	if ev.Characteristic.Version != 1 || ev.Characteristic.Label != "part.diameter rev C v1" {
+		t.Fatalf("evaluation names %+v, want part.diameter rev C v1", ev.Characteristic)
+	}
+	if got := ev.Label(); got != "out_of_spec (part.diameter rev C v1)" {
+		t.Fatalf("evaluation label %q", got)
+	}
+	m1RequireField(t, ConformanceEvaluation{}, "Inputs")
+	// A limit is never a refusal: the store port has no "refuse" verdict.
+	if err := reg.ValidateValues("part", []StatementValue{{Predicate: "diameter", Type: "number", Number: 25.07}}); err != nil {
+		t.Fatalf("an out-of-spec value must stay admitted: %v", err)
+	}
 }
 
 // U8 Measurement context validates (n > 0, spread >= 0, known statistic names,

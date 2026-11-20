@@ -352,6 +352,8 @@ func (b *kernelBuild) buildKernelServices() {
 		Objects: substrate.ObjectsSeam(authorizer),
 		// ADR-0161 D7: the coverage store premium drafts into and Arm reads.
 		SourceCoverage: substrate.Coverage,
+		// ADR-0161 D3: the conformance store the characteristic evaluator writes.
+		Conformance: substrate.Conformance,
 		// ADR-0111/ADR-0118: the closed query AST over all of the above, scoped.
 		// The seam takes a principal, never a predicate; the RESOLVED authorizer
 		// decides scope (same reasoning as the Documents seam above).

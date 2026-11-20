@@ -603,6 +603,12 @@ type KernelServices struct {
 	// when no Postgres is configured.
 	SourceCoverage domain.SourceCoverageStore
 
+	// Conformance is the conformance storage port (ADR-0161 D3, D13: core
+	// store, premium evaluator): append-only characteristic versions and the
+	// evaluations that judge stored observations against them. nil when no
+	// Postgres is configured.
+	Conformance domain.ConformanceStore
+
 	// Relations is the deployment's link-verb vocabulary (five-planes step 2,
 	// D-W5-1): the built-in seeds plus whatever plugins and the config's
 	// `relations` section declared, validated once at boot.
