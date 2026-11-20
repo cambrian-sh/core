@@ -149,6 +149,9 @@ func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observat
 		if err := reg.ValidateValues(obj.Kind, []domain.StatementValue{v}); err != nil {
 			return false, fmt.Errorf("observation about a %q object: %w", obj.Kind, err)
 		}
+		if err := s.refuseSourceValueOfDerived(ctx, obj, ob); err != nil {
+			return false, err
+		}
 	} else if spec, ok := reg.Spec(ObservationKind); ok {
 		if _, declared := spec.Predicates[ob.Predicate]; declared {
 			v := ob.Value
@@ -599,4 +602,30 @@ func (s *PgEventStore) ReinstateRows(ctx context.Context, namespace string, sour
 		return 0, fmt.Errorf("reinstate rows: %w", err)
 	}
 	return n, nil
+}
+
+// refuseSourceValueOfDerived refuses an observation of a derived property
+// (ADR-0161 D1) unless it comes from the property's own function: its
+// evidence's source is domain.DerivedSource(function). A mapping can never
+// target a derived property — the refusal is ErrKindRefused, which the ingress
+// projection reports per row like any declaration refusal — so a source value
+// never sits beside the derived one (internal/objects.Current ignores it too).
+func (s *PgEventStore) refuseSourceValueOfDerived(ctx context.Context, obj domain.KindSpec, ob domain.Observation) error {
+	vs := obj.Predicates[ob.Predicate]
+	if !vs.Origin.IsDerived() {
+		return nil
+	}
+	want := domain.DerivedSource(vs.Origin.Derived.Function)
+	var source string
+	if ob.EvidenceID != "" {
+		err := s.pool.QueryRow(ctx, `SELECT source_id FROM evidence WHERE id = $1`, string(ob.EvidenceID)).Scan(&source)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("observation record: reading the evidence source of a derived property: %w", err)
+		}
+	}
+	if source != want {
+		return fmt.Errorf("%w: %s.%s is derived by %s; only that function writes it, a source value (from %q) cannot",
+			domain.ErrKindRefused, obj.Kind, ob.Predicate, vs.Origin.Derived.Function, source)
+	}
+	return nil
 }

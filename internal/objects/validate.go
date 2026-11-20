@@ -122,12 +122,26 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 		}
 		return prop{Name: name, Type: vs.Type}, nil
 	}
+	// queryable is lookup for a filter, sort, group or metric: a series
+	// property has no single current value to compare, order, group or add up
+	// (ADR-0161 D1), so the request cannot be expressed on the object table.
+	queryable := func(kind domain.KindSpec, name, what string) (prop, error) {
+		p, err := lookup(kind, name, what)
+		if err != nil {
+			return p, err
+		}
+		if kind.Predicates[name].EffectiveTemporal() == domain.TemporalSeries {
+			return p, fmt.Errorf("%w: %s: %q of kind %q is a series property with no single current value; "+
+				"read its series or a window summary with GetObject instead", domain.ErrCannotExpress, what, name, kind.Kind)
+		}
+		return p, nil
+	}
 
 	if len(q.Where) > domain.ObjectsMaxConditions {
 		return c, invalid("where: %d conditions, at most %d", len(q.Where), domain.ObjectsMaxConditions)
 	}
 	for i, w := range q.Where {
-		p, err := lookup(spec, w.Property, fmt.Sprintf("where[%d]", i))
+		p, err := queryable(spec, w.Property, fmt.Sprintf("where[%d]", i))
 		if err != nil {
 			return c, err
 		}
@@ -167,7 +181,7 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 			out.Hops = append(out.Hops, hop{Relation: verb, ToKind: to})
 			from = to
 		}
-		p, err := lookup(from, lf.Where.Property, what+".where")
+		p, err := queryable(from, lf.Where.Property, what+".where")
 		if err != nil {
 			return c, err
 		}
@@ -186,7 +200,7 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 		}
 		seen := map[string]bool{}
 		for i, g := range q.GroupBy {
-			p, err := lookup(spec, g, fmt.Sprintf("group_by[%d]", i))
+			p, err := queryable(spec, g, fmt.Sprintf("group_by[%d]", i))
 			if err != nil {
 				return c, err
 			}
@@ -212,7 +226,7 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 			default:
 				return c, invalid("%s: unknown metric %q (count, sum, avg, min, max)", what, m.Fn)
 			}
-			p, err := lookup(spec, m.Property, what)
+			p, err := queryable(spec, m.Property, what)
 			if err != nil {
 				return c, err
 			}
@@ -230,7 +244,7 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 	}
 	seen := map[string]bool{}
 	for i, o := range q.OrderBy {
-		p, err := lookup(spec, o.Property, fmt.Sprintf("order_by[%d]", i))
+		p, err := queryable(spec, o.Property, fmt.Sprintf("order_by[%d]", i))
 		if err != nil {
 			return c, err
 		}

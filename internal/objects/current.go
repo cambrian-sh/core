@@ -84,7 +84,11 @@ type State struct {
 //     Authority every source ranks the same, so the latest by event time wins
 //     and the id breaks a tie; with one, a listed source beats an unlisted one
 //     and an earlier-listed source a later one;
-//   - Conflict is set when another source's best value differs from the winner's.
+//   - Conflict is set when another source's best value differs from the winner's;
+//   - a series property (ADR-0161 D1) has no single current value and is never
+//     projected (GetObject serves the series or a window summary, D6);
+//   - a derived property's value comes only from its function's source
+//     (domain.DerivedSource): a source value never replaces it (D1).
 func Current(spec domain.KindSpec, cands []Candidate) State {
 	byPred := map[string][]Candidate{}
 	for _, c := range cands {
@@ -95,9 +99,16 @@ func Current(spec domain.KindSpec, cands []Candidate) State {
 		vs, declared := spec.Predicates[pred]
 		switch {
 		case declared:
+			if vs.EffectiveTemporal() == domain.TemporalSeries {
+				continue
+			}
+			derived := ""
+			if vs.Origin.IsDerived() {
+				derived = domain.DerivedSource(vs.Origin.Derived.Function)
+			}
 			var typed []Candidate
 			for _, c := range cs {
-				if c.Value.Type == vs.Type {
+				if c.Value.Type == vs.Type && (derived == "" || c.Source == derived) {
 					typed = append(typed, c)
 				}
 			}

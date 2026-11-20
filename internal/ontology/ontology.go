@@ -172,6 +172,11 @@ func (o *Ontology) seedAndRead(ctx context.Context) ([]row, int64, error) {
 			nsRows = append(nsRows, all[i])
 		}
 	}
+	// The boot declarations are not stamped (StampNewNumberAggregation): they
+	// live in code and config, whose author states an aggregation explicitly,
+	// and stamping them would make the same code read differently on a fresh
+	// and an upgraded database (ADR-0149 D2 "nothing changes for existing
+	// deployments"). A boot number without an aggregation reads additive.
 	want, err := o.seed.Canonical()
 	if err != nil {
 		return nil, 0, err
@@ -315,8 +320,16 @@ func (o *Ontology) apply(ctx context.Context, namespace string, change domain.On
 	defer o.mu.Unlock()
 
 	cur := o.Current(ns)
+	// A number property this change declares for the first time without an
+	// aggregation is non_additive (ADR-0161 D1); what is stored is the stamped
+	// change, so the declaration says it.
+	change = domain.StampNewNumberAggregation(cur.Doc, change)
 	next := cur.Doc.Overlay(change)
-	changes := domain.ClassifyOntologyChange(cur.Doc, next)
+	populated, err := o.populated(ctx, ns, cur.Doc, next)
+	if err != nil {
+		return domain.OntologyApplyResult{}, fmt.Errorf("ontology change: checking which properties have stored values: %w", err)
+	}
+	changes := domain.ClassifyOntologyChangeWith(cur.Doc, next, populated)
 	res := domain.OntologyApplyResult{Namespace: ns, Version: cur.Version,
 		Class: domain.MaxChangeClass(changes), Changes: changes}
 	if check != nil {
@@ -383,6 +396,52 @@ func (o *Ontology) apply(ctx context.Context, namespace string, change domain.On
 			"(retried at the next boot): %w", version, err)
 	}
 	return res, nil
+}
+
+// populated answers ClassifyOntologyChangeWith's "does this property have
+// stored values?" for the predicates whose temporal, origin or quantity the
+// change alters (domain.MeaningDimensionsChanged) — the only ones the answer
+// matters for. A property has values when an observation about an object of
+// the kind (entity id stem = the kind's prefix) carries it, or a knowledge
+// item of the kind does. Retired and superseded rows count: they are stored
+// values a re-interpretation would change.
+func (o *Ontology) populated(ctx context.Context, ns string, cur, next domain.OntologyDoc) (domain.PopulatedFunc, error) {
+	if o.pool == nil {
+		return nil, nil // no store to ask (a database-free test build): every property counts as populated
+	}
+	curKinds := map[string]domain.KindSpec{}
+	for _, k := range cur.Kinds {
+		curKinds[k.Kind] = k
+	}
+	has := map[[2]string]bool{}
+	for _, k := range next.Kinds {
+		old, ok := curKinds[k.Kind]
+		if !ok {
+			continue
+		}
+		for p, nv := range k.Predicates {
+			ov, ok := old.Predicates[p]
+			if !ok || !domain.MeaningDimensionsChanged(ov, nv) {
+				continue
+			}
+			var yes bool
+			if err := o.pool.QueryRow(ctx, `SELECT
+				EXISTS (SELECT 1 FROM observations WHERE namespace_id = $1 AND predicate = $3
+					AND entity_id LIKE $2 ESCAPE '!')
+				OR EXISTS (SELECT 1 FROM knowledge_items ki JOIN statement_values sv ON sv.item_id = ki.id
+					WHERE ki.namespace_id = $1 AND ki.kind = $4 AND sv.predicate = $3)`,
+				ns, likePrefix(k.ObjectPrefix())+"/%", p, k.Kind).Scan(&yes); err != nil {
+				return nil, err
+			}
+			has[[2]string{k.Kind, p}] = yes
+		}
+	}
+	return func(kind, pred string) bool { return has[[2]string{kind, pred}] }, nil
+}
+
+// likePrefix escapes LIKE's metacharacters in an id stem (escape character "!").
+func likePrefix(s string) string {
+	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(s)
 }
 
 // swap installs snap as namespace's snapshot: the one mutation of in-memory

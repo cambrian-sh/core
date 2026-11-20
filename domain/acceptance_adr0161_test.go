@@ -109,7 +109,6 @@ func TestA1_U8_MeasurementContextValidates(t *testing.T) {
 // property, or adding a unit to a populated property, is breaking and refused;
 // the classifier covers every new field (D1) [F10].
 func TestA1_U12_ClassifierCoversEveryD1Field(t *testing.T) {
-	m1Pending(t, "ENG-2320 (M1-T4)", "D1 fields (temporal, origin, aggregation, quantity, freshness) are not on ValueSpec")
 	for _, f := range []string{"Temporal", "Origin", "Aggregation", "Quantity", "Freshness"} {
 		m1RequireField(t, ValueSpec{}, f)
 	}
@@ -154,10 +153,8 @@ func TestA1_U12_ClassifierCoversEveryD1Field(t *testing.T) {
 }
 
 // m1ClassifyWithPopulated is where U12 calls the classifier with the populated
-// flag. Today ClassifyOntologyChange has no such input, so the flag is dropped
-// (and every D1 field is invisible to it); M1-T4 replaces this body with the
-// call to the classifier's populated-aware form. Test-only.
+// flag: the populated-aware form, every property reported as populated or not.
+// Test-only.
 func m1ClassifyWithPopulated(cur, next OntologyDoc, populated bool) []OntologyChange {
-	_ = populated
-	return ClassifyOntologyChange(cur, next)
+	return ClassifyOntologyChangeWith(cur, next, func(string, string) bool { return populated })
 }

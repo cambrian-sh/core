@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // Live ontology declarations (ADR-0149 D2, D5).
@@ -143,8 +145,29 @@ func MaxChangeClass(changes []OntologyChange) OntologyChangeClass {
 
 // ClassifyOntologyChange lists every difference between cur and next, each
 // classified. Specs present in cur and absent from next are breaking removals.
-// Pure and deterministic (sorted by subject, then detail).
+// Pure and deterministic (sorted by subject, then detail). Every property is
+// treated as populated (the conservative reading of the ADR-0161 D1 rules);
+// the ontology's apply step, which knows which properties have rows, calls
+// ClassifyOntologyChangeWith.
 func ClassifyOntologyChange(cur, next OntologyDoc) []OntologyChange {
+	return ClassifyOntologyChangeWith(cur, next, nil)
+}
+
+// PopulatedFunc reports whether a declared property already has stored values
+// (observations or knowledge-item values of objects of the kind).
+type PopulatedFunc func(kind, predicate string) bool
+
+// ClassifyOntologyChangeWith is ClassifyOntologyChange with the populated flag
+// the ADR-0161 D1 rules need (owner resolution 2026-11-20, M1-T1): changing
+// temporal, origin, the quantity kind or the unit of a POPULATED property — or
+// giving one a unit — re-interprets stored values and is breaking; on an
+// unpopulated property the same change is additive. populated nil = every
+// property is populated. The classifier stays pure: the caller supplies the
+// flag.
+func ClassifyOntologyChangeWith(cur, next OntologyDoc, populated PopulatedFunc) []OntologyChange {
+	if populated == nil {
+		populated = func(string, string) bool { return true }
+	}
 	var out []OntologyChange
 	add := func(c OntologyChangeClass, subject, format string, args ...any) {
 		out = append(out, OntologyChange{Class: c, Subject: subject, Detail: fmt.Sprintf(format, args...)})
@@ -162,7 +185,7 @@ func ClassifyOntologyChange(cur, next OntologyDoc) []OntologyChange {
 			add(ChangeAdditive, "kind "+k.Kind, "new kind")
 			continue
 		}
-		classifyKind(old, k, add)
+		classifyKind(old, k, populated, add)
 	}
 	for name := range oldKinds {
 		if !newKinds[name] {
@@ -201,7 +224,7 @@ func ClassifyOntologyChange(cur, next OntologyDoc) []OntologyChange {
 
 type addChange func(c OntologyChangeClass, subject, format string, args ...any)
 
-func classifyKind(old, nw KindSpec, add addChange) {
+func classifyKind(old, nw KindSpec, populated PopulatedFunc, add addChange) {
 	subject := "kind " + nw.Kind
 	// Everything but the predicates decides how existing items RESOLVE (policy,
 	// scope, designated set, lifecycle, event types, commit class). Changing it
@@ -267,6 +290,7 @@ func classifyKind(old, nw KindSpec, add addChange) {
 			add(ChangeAdditive, ps, "no longer required")
 		}
 		classifyEnum(ov.Enum, nv.Enum, ps, add)
+		classifyDimensions(ov, nv, func() bool { return populated(nw.Kind, p) }, ps, add)
 		classifyBound("minimum", ov.Min, nv.Min, func(o, n float64) bool { return n > o }, ps, add)
 		classifyBound("maximum", ov.Max, nv.Max, func(o, n float64) bool { return n < o }, ps, add)
 	}
@@ -417,4 +441,77 @@ type Ontology interface {
 	// Violations lists up to limit rows the current declarations would refuse;
 	// truncated reports that more exist.
 	Violations(ctx context.Context, principal PrincipalRef, namespace string, limit int) (v []OntologyViolation, truncated bool, err error)
+}
+
+// classifyDimensions classifies the ADR-0161 D1 fields of one predicate.
+// temporal, origin and quantity decide what stored values MEAN: on a populated
+// property a change re-interprets them (breaking; this ADR gives no migration
+// path), on an unpopulated one nothing is re-interpreted (additive).
+// Aggregation and freshness only decide what reads may do with the values and
+// are additive either way.
+func classifyDimensions(ov, nv ValueSpec, populated func() bool, subject string, add addChange) {
+	meaning := ChangeAdditive
+	if MeaningDimensionsChanged(ov, nv) && populated() {
+		meaning = ChangeBreaking
+	}
+	if ot, nt := ov.EffectiveTemporal(), nv.EffectiveTemporal(); ot != nt {
+		add(meaning, subject, "temporal %s -> %s", ot, nt)
+	}
+	if oo, no := originKey(ov.Origin), originKey(nv.Origin); oo != no {
+		add(meaning, subject, "origin %s -> %s", oo, no)
+	}
+	oq, nq := ov.Quantity, nv.Quantity
+	if oq == nil {
+		oq = &Quantity{}
+	}
+	if nq == nil {
+		nq = &Quantity{}
+	}
+	if oq.Kind != nq.Kind {
+		add(meaning, subject, "quantity kind %q -> %q", oq.Kind, nq.Kind)
+	}
+	if oq.Unit != nq.Unit {
+		add(meaning, subject, "unit %q -> %q", oq.Unit, nq.Unit)
+	}
+	if !maps.Equal(oq.Reference, nq.Reference) {
+		add(meaning, subject, "reference conditions %v -> %v", oq.Reference, nq.Reference)
+	}
+	if oa, na := ov.EffectiveAggregation(), nv.EffectiveAggregation(); oa.Class != na.Class || !slices.Equal(oa.Dimensions, na.Dimensions) {
+		add(ChangeAdditive, subject, "aggregation %s -> %s", aggregationKey(oa), aggregationKey(na))
+	}
+	if ov.Freshness != nv.Freshness {
+		add(ChangeAdditive, subject, "freshness %q -> %q", ov.Freshness, nv.Freshness)
+	}
+}
+
+func originKey(o *PropertyOrigin) string {
+	if !o.IsDerived() {
+		return "source"
+	}
+	return "derived " + o.Derived.Function + "(" + strings.Join(o.Derived.Inputs, ",") + ")"
+}
+
+func aggregationKey(a Aggregation) string {
+	if len(a.Dimensions) == 0 {
+		return a.Class
+	}
+	return a.Class + "(" + strings.Join(a.Dimensions, ",") + ")"
+}
+
+// MeaningDimensionsChanged reports whether a predicate's temporal, origin or
+// quantity (kind, unit, reference conditions) differ between ov and nv — the
+// D1 fields whose change on a populated property is breaking. The ontology's
+// apply step asks "is it populated?" only for these.
+func MeaningDimensionsChanged(ov, nv ValueSpec) bool {
+	if ov.EffectiveTemporal() != nv.EffectiveTemporal() || originKey(ov.Origin) != originKey(nv.Origin) {
+		return true
+	}
+	oq, nq := ov.Quantity, nv.Quantity
+	if oq == nil {
+		oq = &Quantity{}
+	}
+	if nq == nil {
+		nq = &Quantity{}
+	}
+	return oq.Kind != nq.Kind || oq.Unit != nq.Unit || !maps.Equal(oq.Reference, nq.Reference)
 }

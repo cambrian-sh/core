@@ -89,7 +89,6 @@ const m1PartKinds = `[{"kind":"part","table":true,"predicates":{
 // series or a window summary; filter, sort or group on a series property in
 // ListObjects is refused with ErrCannotExpress (D1) [F25].
 func TestA1_U1_SeriesHasNoCurrentValueAndIsNotQueryable(t *testing.T) {
-	m1Pending(t, "ENG-2320 (M1-T4)", "ValueSpec has no temporal dimension; series properties are projected and queryable like state")
 	kinds, rels := m1Registries(t, m1PartKinds)
 	for _, q := range []domain.ObjectsQuery{
 		{Kind: "part", Where: []domain.ObjectCondition{{Property: "diameter", Op: domain.ObjectOpGt, Values: []domain.StatementValue{m1Num(25)}}}},
@@ -118,7 +117,6 @@ func TestA1_U1_SeriesHasNoCurrentValueAndIsNotQueryable(t *testing.T) {
 
 // U2 A balance property is summed only across its declared dimensions (D1, D9).
 func TestA1_U2_BalanceSummedOnlyAcrossDeclaredDimensions(t *testing.T) {
-	m1Pending(t, "ENG-2320 (M1-T4) + ENG-2329 (M1-T10)", "no temporal=balance / semi_additive aggregation and no D9 additivity check")
 	kinds, rels := m1Registries(t, `[{"kind":"stock","table":true,"predicates":{
 		"on_hand":{"type":"number","temporal":"balance","aggregation":{"semi_additive":["warehouse","product"]}},
 		"warehouse":{"type":"text"},"product":{"type":"text"},"period":{"type":"text"}}}]`)
@@ -132,18 +130,27 @@ func TestA1_U2_BalanceSummedOnlyAcrossDeclaredDimensions(t *testing.T) {
 	if _, err := validate(domain.ObjectsQuery{Kind: "stock", GroupBy: []string{"warehouse"}, Metrics: sum}, kinds, rels); err != nil {
 		t.Errorf("sum of a balance across products grouped by warehouse: %v, want accepted", err)
 	}
-	// Window summary over time (series reads are M1-T9's, D6): for one stock
-	// object, a summary of on_hand over "last 30 days" with fn sum ->
-	// ErrCannotExpress naming "balance summed over time"; fn last / avg / min /
-	// max over the same window -> accepted (avg of a balance over time is a
-	// meaningful average level). No window-summary API exists yet.
-	t.Fatal("ADR-0161 U2: no window summary to refuse a balance summed over time")
+	// The declaration itself (M1-T4): balance + semi_additive over declared
+	// dimensions is accepted and read back as declared.
+	spec, _ := kinds.Spec("stock")
+	if agg := spec.Predicates["on_hand"].EffectiveAggregation(); agg.Class != domain.AggregationSemiAdditive ||
+		strings.Join(agg.Dimensions, ",") != "warehouse,product" {
+		t.Errorf("on_hand aggregation = %+v, want semi_additive over warehouse, product", agg)
+	}
+	t.Run("a balance summed over time is refused (window summaries, M1-T9)", func(t *testing.T) {
+		m1Pending(t, "ENG-2328 (M1-T9) + ENG-2329 (M1-T10)", "no window-summary API (D6) to refuse a balance summed over time")
+		// Window summary over time (series reads are M1-T9's, D6): for one stock
+		// object, a summary of on_hand over "last 30 days" with fn sum ->
+		// ErrCannotExpress naming "balance summed over time"; fn last / avg / min /
+		// max over the same window -> accepted (avg of a balance over time is a
+		// meaningful average level). No window-summary API exists yet.
+		t.Fatal("ADR-0161 U2: no window summary to refuse a balance summed over time")
+	})
 }
 
 // U3 A derived property cannot be targeted by a mapping; its value never
 // replaces a source value (D1).
 func TestA1_U3_DerivedNeverReplacesSourceValue(t *testing.T) {
-	m1Pending(t, "ENG-2320 (M1-T4)", "ValueSpec has no origin dimension; a derived candidate competes with source values")
 	kinds, _ := m1Registries(t, `[{"kind":"order","table":true,"predicates":{
 		"margin":{"type":"number","origin":{"derived":{"function":"margin@1","inputs":["revenue","cost"]}}},
 		"revenue":{"type":"number"}}}]`)

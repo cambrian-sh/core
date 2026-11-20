@@ -47,6 +47,22 @@ type ValueSpec struct {
 	// time across every source. It decides only an object's CURRENT value
 	// (internal/objects), never what may be written.
 	Authority []string `json:"authority,omitempty"`
+
+	// Property dimensions (ADR-0161 D1; kinds_dimensions.go). Each is
+	// optional and independent of the others.
+
+	// Temporal is "state" (default, ""), "series" or "balance".
+	Temporal string `json:"temporal,omitempty"`
+	// Origin is nil for a source property; Origin.Derived names the function
+	// of a derived one.
+	Origin *PropertyOrigin `json:"origin,omitempty"`
+	// Aggregation is what may be summed; nil reads per EffectiveAggregation.
+	Aggregation *Aggregation `json:"aggregation,omitempty"`
+	// Quantity is what a number measures (kind, unit, reference conditions).
+	Quantity *Quantity `json:"quantity,omitempty"`
+	// Freshness is the maximum age of the winning value (a Go duration,
+	// "24h"); "" = no limit. Read by the freshness check (D9, M1-T10).
+	Freshness string `json:"freshness,omitempty"`
 }
 
 // KindSpec declares one kind's shape: which predicates it may carry, with what
@@ -329,6 +345,9 @@ func NewKindRegistry(specs []KindSpec, authorities []ResolutionAuthority) (*Kind
 			}
 			if len(v.Enum) > 0 && v.Type != "text" {
 				return nil, fmt.Errorf("kind registry: %s/%s: an enum is only valid on a text predicate, not %q", s.Kind, p, v.Type)
+			}
+			if err := validateDimensions(s.Kind, p, v, s.Predicates); err != nil {
+				return nil, err
 			}
 		}
 		policy := s.Policy

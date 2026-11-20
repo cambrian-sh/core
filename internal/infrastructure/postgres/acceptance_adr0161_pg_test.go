@@ -13,6 +13,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -294,8 +295,44 @@ func TestPg_A1_I6_MigrationBackfillsClocksWithoutGuessing(t *testing.T) {
 		t.Fatal("ADR-0161 I6: the reinstated ref must have log entries retire+reinstate and the retired ref retire")
 	})
 	t.Run("existing declared numbers stay additive (M1-T4)", func(t *testing.T) {
-		m1Pending(t, "ENG-2320 (M1-T4)", "ValueSpec has no aggregation dimension yet")
-		t.Fatal("ADR-0161 I6: a declared number must read aggregation additive and ObjectsQuery sum/avg on it still succeed")
+		// A declaration stored before ADR-0161 (0040's table, no aggregation key):
+		// read back, its number is additive, and a namespace change restating the
+		// kind keeps it so (StampNewNumberAggregation inherits the stored value),
+		// while a number first declared now is non_additive. The D9 sum/avg
+		// refusal that reads this is M1-T10's; the input it reads is fixed here.
+		exec(`INSERT INTO ontology_declarations (version, namespace, declarations, author) VALUES
+			(1, 'default', '{"kinds":[{"kind":"stock","table":true,"predicates":{"qty":{"type":"number"},"site":{"type":"text"}}}]}', 'boot')`)
+		var raw []byte
+		if err := pool.QueryRow(ctx, `SELECT declarations FROM ontology_declarations WHERE version = 1`).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var legacy domain.OntologyDoc
+		if err := json.Unmarshal(raw, &legacy); err != nil {
+			t.Fatal(err)
+		}
+		reg, err := domain.NewKindRegistry(legacy.Kinds, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stock, _ := reg.Spec("stock")
+		if a := stock.Predicates["qty"].EffectiveAggregation(); a.Class != domain.AggregationAdditive {
+			t.Fatalf("a number declared before ADR-0161 reads aggregation %+v, want additive", a)
+		}
+		restated := legacy.Overlay(domain.OntologyDoc{Kinds: []domain.KindSpec{{Kind: "stock", Table: true, Predicates: map[string]domain.ValueSpec{
+			"qty": {Type: "number"}, "site": {Type: "text"}, "reserved": {Type: "number"}}}}})
+		stamped := domain.StampNewNumberAggregation(legacy, restated)
+		var preds map[string]domain.ValueSpec
+		for _, k := range stamped.Kinds {
+			if k.Kind == "stock" {
+				preds = k.Predicates
+			}
+		}
+		if preds["qty"].EffectiveAggregation().Class != domain.AggregationAdditive {
+			t.Errorf("restating stock flipped the existing qty to %+v", preds["qty"].EffectiveAggregation())
+		}
+		if preds["reserved"].EffectiveAggregation().Class != domain.AggregationNonAdditive {
+			t.Errorf("a number first declared after ADR-0161 = %+v, want non_additive", preds["reserved"].EffectiveAggregation())
+		}
 	})
 }
 

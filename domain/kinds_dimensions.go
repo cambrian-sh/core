@@ -1,0 +1,242 @@
+package domain
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Property dimensions (ADR-0161 D1): independent declarations on a ValueSpec
+// that say how a property's values behave over time, where they come from,
+// what may be added up, what they measure and how old the winning value may
+// be. Each is optional; a spec that sets none behaves exactly as before.
+
+// Temporal behaviours (ValueSpec.Temporal).
+const (
+	// TemporalState: the property has one current value (the default, "").
+	TemporalState = "state"
+	// TemporalSeries: a stream of readings with no single current value; the
+	// object row never carries it and list queries may not filter, sort or
+	// group on it (GetObject serves the series or a window summary, D6).
+	TemporalSeries = "series"
+	// TemporalBalance: a level (stock on hand, an account balance) — a state
+	// whose sums are meaningful only across its declared dimensions (D9).
+	TemporalBalance = "balance"
+)
+
+// Aggregation classes (Aggregation.Class).
+const (
+	AggregationAdditive     = "additive"
+	AggregationSemiAdditive = "semi_additive"
+	AggregationNonAdditive  = "non_additive"
+)
+
+// DerivedSourcePrefix starts the source of a derived value: a value a declared
+// function computed is written with source "derived:<function@version>"
+// (DerivedSource). A derived property's current value comes only from it.
+const DerivedSourcePrefix = "derived:"
+
+// DerivedSource is the source a derived property's values carry.
+func DerivedSource(function string) string { return DerivedSourcePrefix + function }
+
+// PropertyOrigin says where a property's values come from. nil or an empty
+// origin = source (written by sources through mappings).
+type PropertyOrigin struct {
+	// Derived, when set, makes the property computed by a declared function:
+	// a mapping may not target it and a source value never replaces it.
+	Derived *DerivedOrigin `json:"derived,omitempty"`
+}
+
+// DerivedOrigin names the function computing a derived property.
+type DerivedOrigin struct {
+	// Function is "<name>@<version>" ("margin@1").
+	Function string `json:"function"`
+	// Inputs are the properties the function reads.
+	Inputs []string `json:"inputs,omitempty"`
+}
+
+// IsDerived reports whether o makes its property derived.
+func (o *PropertyOrigin) IsDerived() bool { return o != nil && o.Derived != nil }
+
+// Aggregation is what may be summed (ADR-0161 D1, D9). In JSON it is either a
+// class name ("additive", "non_additive") or {"semi_additive": [dimensions]}.
+type Aggregation struct {
+	Class string
+	// Dimensions are the properties a semi_additive value may be summed
+	// across (warehouse, product); empty for the other classes.
+	Dimensions []string
+}
+
+// MarshalJSON writes the class name, or {"semi_additive": [...]}.
+func (a Aggregation) MarshalJSON() ([]byte, error) {
+	if a.Class == AggregationSemiAdditive {
+		return json.Marshal(map[string][]string{AggregationSemiAdditive: a.Dimensions})
+	}
+	return json.Marshal(a.Class)
+}
+
+// UnmarshalJSON reads either form.
+func (a *Aggregation) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*a = Aggregation{Class: s}
+		return nil
+	}
+	var m map[string][]string
+	if err := json.Unmarshal(b, &m); err != nil {
+		return fmt.Errorf("aggregation: want a class name or {\"semi_additive\": [dimensions]}: %w", err)
+	}
+	dims, ok := m[AggregationSemiAdditive]
+	if !ok || len(m) != 1 {
+		return fmt.Errorf("aggregation: the object form takes exactly the key %q", AggregationSemiAdditive)
+	}
+	*a = Aggregation{Class: AggregationSemiAdditive, Dimensions: dims}
+	return nil
+}
+
+// Quantity is what a number measures: a quantity kind, the unit values are
+// stored in, and reference conditions (a pressure's gauge/absolute basis, a
+// volume's temperature). Core holds names only; the unit catalogue and
+// conversions are premium (ADR-0161 D2, D13).
+type Quantity struct {
+	Kind      string            `json:"kind"`
+	Unit      string            `json:"unit,omitempty"`
+	Reference map[string]string `json:"reference,omitempty"`
+}
+
+// EffectiveTemporal is the spec's temporal behaviour with the default spelled out.
+func (v ValueSpec) EffectiveTemporal() string {
+	if v.Temporal == "" {
+		return TemporalState
+	}
+	return v.Temporal
+}
+
+// EffectiveAggregation is what may be summed. A number property whose
+// declaration carries no aggregation reads "additive": every number declared
+// before ADR-0161 keeps working sum/avg (D11), and so does a boot declaration
+// (code, config) that names none. A number property a namespace change
+// declares after ADR-0161 gets "non_additive" written into its declaration
+// (StampNewNumberAggregation). Non-number properties are non_additive.
+func (v ValueSpec) EffectiveAggregation() Aggregation {
+	if v.Aggregation != nil {
+		return *v.Aggregation
+	}
+	if v.Type == "number" {
+		return Aggregation{Class: AggregationAdditive}
+	}
+	return Aggregation{Class: AggregationNonAdditive}
+}
+
+// validateDimensions checks one predicate's D1 fields (NewKindRegistry).
+func validateDimensions(kind, pred string, v ValueSpec, preds map[string]ValueSpec) error {
+	where := fmt.Sprintf("kind registry: %s/%s", kind, pred)
+	switch v.Temporal {
+	case "", TemporalState, TemporalSeries:
+	case TemporalBalance:
+		if v.Type != "number" {
+			return fmt.Errorf("%s: temporal %q needs a number property, not %q", where, v.Temporal, v.Type)
+		}
+	default:
+		return fmt.Errorf("%s: unknown temporal %q (state, series, balance)", where, v.Temporal)
+	}
+	if v.Origin != nil && v.Origin.Derived != nil {
+		d := v.Origin.Derived
+		name, version, ok := strings.Cut(d.Function, "@")
+		if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(version) == "" {
+			return fmt.Errorf("%s: a derived origin names its function as <name>@<version>, got %q", where, d.Function)
+		}
+		for _, in := range d.Inputs {
+			if in == pred {
+				return fmt.Errorf("%s: a derived property cannot be its own input", where)
+			}
+		}
+	}
+	if a := v.Aggregation; a != nil {
+		if v.Type != "number" {
+			return fmt.Errorf("%s: an aggregation is only valid on a number property, not %q", where, v.Type)
+		}
+		switch a.Class {
+		case AggregationAdditive, AggregationNonAdditive:
+			if len(a.Dimensions) > 0 {
+				return fmt.Errorf("%s: aggregation %q takes no dimensions", where, a.Class)
+			}
+		case AggregationSemiAdditive:
+			if len(a.Dimensions) == 0 {
+				return fmt.Errorf("%s: semi_additive names the dimensions it may be summed across", where)
+			}
+			for _, dim := range a.Dimensions {
+				if dim == pred {
+					return fmt.Errorf("%s: semi_additive cannot name the property itself as a dimension", where)
+				}
+				if _, ok := preds[dim]; !ok {
+					return fmt.Errorf("%s: semi_additive dimension %q is not a declared property", where, dim)
+				}
+			}
+			if hasDuplicate(a.Dimensions) {
+				return fmt.Errorf("%s: semi_additive names a dimension twice", where)
+			}
+		default:
+			return fmt.Errorf("%s: unknown aggregation %q (additive, semi_additive, non_additive)", where, a.Class)
+		}
+	}
+	if q := v.Quantity; q != nil {
+		if v.Type != "number" {
+			return fmt.Errorf("%s: a quantity is only valid on a number property, not %q", where, v.Type)
+		}
+		if strings.TrimSpace(q.Kind) == "" {
+			return fmt.Errorf("%s: a quantity names its kind (length, mass, temperature, …)", where)
+		}
+	}
+	if v.Freshness != "" {
+		d, err := time.ParseDuration(v.Freshness)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("%s: freshness %q is not a positive duration (e.g. \"24h\")", where, v.Freshness)
+		}
+	}
+	return nil
+}
+
+func hasDuplicate(xs []string) bool {
+	seen := map[string]bool{}
+	for _, x := range xs {
+		if seen[x] {
+			return true
+		}
+		seen[x] = true
+	}
+	return false
+}
+
+// StampNewNumberAggregation writes "non_additive" into every number property
+// of next that prev does not declare and that names no aggregation (ADR-0161
+// D1: new numbers are non_additive). A property prev declares and next
+// restates without an aggregation keeps prev's (so restating a kind never
+// flips it). Returns a copy; prev and next are not modified. Called where a
+// namespace change is persisted (Ontology.Apply, also behind approved drafts);
+// boot declarations from code and config are not stamped — their author
+// states an aggregation explicitly.
+func StampNewNumberAggregation(prev, next OntologyDoc) OntologyDoc {
+	prevKinds := map[string]KindSpec{}
+	for _, k := range prev.Kinds {
+		prevKinds[k.Kind] = k
+	}
+	out := OntologyDoc{Relations: next.Relations, Kinds: make([]KindSpec, len(next.Kinds))}
+	for i, k := range next.Kinds {
+		preds := make(map[string]ValueSpec, len(k.Predicates))
+		for p, v := range k.Predicates {
+			if v.Type == "number" && v.Aggregation == nil {
+				if pv, ok := prevKinds[k.Kind].Predicates[p]; ok {
+					v.Aggregation = pv.Aggregation // nil stays nil: declared before ADR-0161
+				} else {
+					v.Aggregation = &Aggregation{Class: AggregationNonAdditive}
+				}
+			}
+			preds[p] = v
+		}
+		k.Predicates = preds
+		out.Kinds[i] = k
+	}
+	return out
+}
