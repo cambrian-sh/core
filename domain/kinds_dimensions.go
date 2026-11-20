@@ -105,6 +105,10 @@ type Quantity struct {
 	Reference map[string]string `json:"reference,omitempty"`
 }
 
+// IsNumeric reports whether the spec declares a number or a decimal — the
+// types aggregation, quantity and the numeric metrics apply to.
+func (v ValueSpec) IsNumeric() bool { return v.Type == "number" || v.Type == ValueTypeDecimal }
+
 // EffectiveTemporal is the spec's temporal behaviour with the default spelled out.
 func (v ValueSpec) EffectiveTemporal() string {
 	if v.Temporal == "" {
@@ -126,6 +130,8 @@ func (v ValueSpec) EffectiveAggregation() Aggregation {
 	if v.Type == "number" {
 		return Aggregation{Class: AggregationAdditive}
 	}
+	// A decimal is new with ADR-0161, so it has no legacy sums to keep working:
+	// it reads non_additive unless declared (D1: new numbers are non_additive).
 	return Aggregation{Class: AggregationNonAdditive}
 }
 
@@ -135,8 +141,8 @@ func validateDimensions(kind, pred string, v ValueSpec, preds map[string]ValueSp
 	switch v.Temporal {
 	case "", TemporalState, TemporalSeries:
 	case TemporalBalance:
-		if v.Type != "number" {
-			return fmt.Errorf("%s: temporal %q needs a number property, not %q", where, v.Temporal, v.Type)
+		if !v.IsNumeric() {
+			return fmt.Errorf("%s: temporal %q needs a number or decimal property, not %q", where, v.Temporal, v.Type)
 		}
 	default:
 		return fmt.Errorf("%s: unknown temporal %q (state, series, balance)", where, v.Temporal)
@@ -154,8 +160,8 @@ func validateDimensions(kind, pred string, v ValueSpec, preds map[string]ValueSp
 		}
 	}
 	if a := v.Aggregation; a != nil {
-		if v.Type != "number" {
-			return fmt.Errorf("%s: an aggregation is only valid on a number property, not %q", where, v.Type)
+		if !v.IsNumeric() {
+			return fmt.Errorf("%s: an aggregation is only valid on a number or decimal property, not %q", where, v.Type)
 		}
 		switch a.Class {
 		case AggregationAdditive, AggregationNonAdditive:
@@ -182,8 +188,8 @@ func validateDimensions(kind, pred string, v ValueSpec, preds map[string]ValueSp
 		}
 	}
 	if q := v.Quantity; q != nil {
-		if v.Type != "number" {
-			return fmt.Errorf("%s: a quantity is only valid on a number property, not %q", where, v.Type)
+		if !v.IsNumeric() {
+			return fmt.Errorf("%s: a quantity is only valid on a number or decimal property, not %q", where, v.Type)
 		}
 		if strings.TrimSpace(q.Kind) == "" {
 			return fmt.Errorf("%s: a quantity names its kind (length, mass, temperature, …)", where)
@@ -226,7 +232,7 @@ func StampNewNumberAggregation(prev, next OntologyDoc) OntologyDoc {
 	for i, k := range next.Kinds {
 		preds := make(map[string]ValueSpec, len(k.Predicates))
 		for p, v := range k.Predicates {
-			if v.Type == "number" && v.Aggregation == nil {
+			if v.IsNumeric() && v.Aggregation == nil {
 				if pv, ok := prevKinds[k.Kind].Predicates[p]; ok {
 					v.Aggregation = pv.Aggregation // nil stays nil: declared before ADR-0161
 				} else {

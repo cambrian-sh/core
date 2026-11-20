@@ -524,6 +524,8 @@ func attribute(row domain.QueryRow) map[string]any {
 		a["value"] = row["value_text"]
 	case "entity":
 		a["value"] = row["value_entity_id"]
+	case domain.ValueTypeDecimal:
+		a["value"] = row["value_decimal"] // exact text
 	}
 	if at := when(row["occurred_at"]); at != "" {
 		a["as_of"] = at
@@ -577,6 +579,8 @@ func value(v domain.StatementValue) any {
 		return v.Number
 	case "entity":
 		return v.EntityRef
+	case domain.ValueTypeDecimal:
+		return v.Decimal
 	}
 	return v.Text
 }

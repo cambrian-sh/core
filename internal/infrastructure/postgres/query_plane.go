@@ -297,6 +297,9 @@ func obsRow(ob *domain.Observation) domain.QueryRow {
 		row["value_text"] = ob.Value.Text
 	case "entity":
 		row["value_entity_id"] = ob.Value.EntityRef
+	case domain.ValueTypeDecimal:
+		// Exact decimal text (ADR-0161 D2), never a float.
+		row["value_decimal"] = ob.Value.Decimal
 	}
 	if ob.Location != "" {
 		row["location"] = ob.Location
@@ -468,6 +471,8 @@ func itemValues(it *domain.KnowledgeItem) map[string]any {
 			vals[v.Predicate] = v.Text
 		case "entity":
 			vals[v.Predicate] = v.EntityRef
+		case domain.ValueTypeDecimal:
+			vals[v.Predicate] = v.Decimal
 		}
 	}
 	return vals
@@ -736,7 +741,7 @@ func contradictionKeysSQL(a *sqlArgs, kind, policy, entity, predicate, actor str
 	sides := `
 		SELECT r.entity_id, r.actor, sv.predicate,
 			concat_ws('|', sv.value_type, sv.value_text, sv.value_number::text,
-				sv.value_date::text, sv.value_entity_id) AS val
+				sv.value_date::text, sv.value_entity_id, trim_scale(sv.value_decimal)::text) AS val
 		FROM resolutions r
 		LEFT JOIN knowledge_items ki ON ki.id = r.item_id
 		JOIN statement_values sv ON sv.item_id = r.item_id

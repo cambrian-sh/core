@@ -52,11 +52,14 @@ type KnowledgeItemID string
 // one keep the deferred sub-type split additive).
 type StatementValue struct {
 	Predicate string
-	Type      string // "date" | "number" | "text" | "entity"
+	Type      string // "date" | "number" | "text" | "entity" | "decimal"
 	Date      time.Time
 	Number    float64
 	Text      string
 	EntityRef string
+	// Decimal is a "decimal" value (ADR-0161 D2): its canonical decimal text
+	// (ParseDecimal), exact — never a float64 on the way through.
+	Decimal string
 }
 
 // Resolution is one version of the substrate's DERIVED belief for

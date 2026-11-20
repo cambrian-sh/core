@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/cambrian-sh/core/domain"
 )
 
@@ -197,6 +199,9 @@ func scanGroups(ctx context.Context, tx pgx.Tx, c checked, sql string, args []an
 				v = domain.StatementValue{Type: "number", Number: float64(n)}
 			case m.Fn == domain.ObjectMetricMin || m.Fn == domain.ObjectMetricMax:
 				v, _ = typedValue(*m.Prop, raw)
+			case m.Prop.Type == domain.ValueTypeDecimal:
+				// sum/avg over NUMERIC stays NUMERIC: exact (ADR-0161 D2).
+				v, _ = typedValue(*m.Prop, raw)
 			default:
 				v, _ = typedValue(prop{Name: m.Prop.Name, Type: "number"}, raw)
 			}
@@ -224,6 +229,12 @@ func typedValue(p prop, raw any) (domain.StatementValue, bool) {
 		} else {
 			v.Text = x
 		}
+	case pgtype.Numeric:
+		d, ok := numericDecimal(x)
+		if !ok {
+			return domain.StatementValue{}, false
+		}
+		v.Decimal = d
 	default:
 		return domain.StatementValue{}, false
 	}

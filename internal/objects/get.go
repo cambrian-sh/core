@@ -204,6 +204,13 @@ func extraValue(key string, pv provenance) (domain.StatementValue, bool) {
 			return domain.StatementValue{}, false
 		}
 		v.Number = f
+	case domain.ValueTypeDecimal:
+		s, _ := pv.Value.(string)
+		d, err := domain.ParseDecimal(s)
+		if err != nil {
+			return domain.StatementValue{}, false
+		}
+		v.Decimal = d
 	case "date":
 		s, _ := pv.Value.(string)
 		t, err := time.Parse(time.RFC3339Nano, s)
@@ -451,7 +458,7 @@ func readTimeline(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns
 	}
 
 	b = &sqlb{scope: scope}
-	sql = `SELECT o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.occurred_at, COALESCE(o.evidence_id, '')
+	sql = `SELECT o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text, o.occurred_at, COALESCE(o.evidence_id, '')
 		FROM observations o WHERE o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = ` + b.arg(entityID) +
 		NotRetired("o") + b.typedRowVisible("o.evidence_id", "o.classification") + `
 		ORDER BY o.occurred_at DESC, o.id DESC LIMIT ` + strconv.Itoa(getTimelineChanges)

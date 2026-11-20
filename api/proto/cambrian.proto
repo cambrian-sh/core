@@ -392,7 +392,7 @@ message ProposeOntologyChangeResponse {
 }
 
 // One typed predicate value of a proposed knowledge item. Exactly one value field is
-// read, chosen by type ("text" | "number" | "date" | "entity").
+// read, chosen by type ("text" | "number" | "date" | "entity" | "decimal").
 message KnowledgeValue {
   string predicate = 1;
   string type = 2;
@@ -400,6 +400,9 @@ message KnowledgeValue {
   double number = 4;
   google.protobuf.Timestamp date = 5;
   string entity_ref = 6;
+  // A "decimal" value (ADR-0161 D2): an exact number as plain decimal text
+  // ("15.50"; no exponent), for money and other exact quantities.
+  string decimal = 7;
 }
 
 message ProposedKnowledgeItem {

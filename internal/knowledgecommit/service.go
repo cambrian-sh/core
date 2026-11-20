@@ -442,6 +442,8 @@ func valueString(v domain.StatementValue) string {
 		return strconv.FormatFloat(v.Number, 'g', -1, 64)
 	case "entity":
 		return v.EntityRef
+	case domain.ValueTypeDecimal:
+		return v.Decimal
 	}
 	return v.Text
 }

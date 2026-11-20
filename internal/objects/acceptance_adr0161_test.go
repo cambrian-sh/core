@@ -178,7 +178,7 @@ func TestA1_U3_DerivedNeverReplacesSourceValue(t *testing.T) {
 // no expression combining two properties, so gauge + absolute pressure cannot
 // be asked.)
 func TestA1_U5_PhysicallyMeaninglessSumsRefused(t *testing.T) {
-	m1Pending(t, "ENG-2329 (M1-T10) + ENG-2323 (M1-T5)", "no D9 additivity checks on quantity kinds and currencies; no decimal type")
+	m1Pending(t, "ENG-2329 (M1-T10)", "no D9 additivity checks on quantity kinds and currencies (the decimal type exists since M1-T5)")
 	kinds, rels := m1Registries(t, `[{"kind":"reading","table":true,"predicates":{
 		"temp":{"type":"number","aggregation":"additive","quantity":{"kind":"thermodynamic_temperature","unit":"K"}},
 		"amount":{"type":"decimal","aggregation":"additive","quantity":{"kind":"currency"}},

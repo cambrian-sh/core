@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"sort"
 	"strings"
 )
@@ -17,10 +18,12 @@ var ErrKindRefused = errors.New("refused by kind declaration")
 // ValueSpec constrains one predicate's value (ADR-0110 D1; memo §5 — the base
 // type is domain-agnostic, the spec carries the constraint).
 type ValueSpec struct {
-	// Type: "date" | "number" | "text" | "entity".
+	// Type: "date" | "number" | "text" | "entity" | "decimal" (an exact
+	// number, ADR-0161 D2).
 	Type string `json:"type"`
-	// Min/Max bound a number value inclusively. nil = unbounded on that side;
-	// ignored for non-number types.
+	// Min/Max bound a number or decimal value inclusively (a decimal is
+	// compared exactly against the bound's float64 value). nil = unbounded on
+	// that side; ignored for other types.
 	Min *float64 `json:"min,omitempty"`
 	Max *float64 `json:"max,omitempty"`
 	// Enum, when non-empty, is the closed set of values a TEXT predicate may
@@ -339,7 +342,7 @@ func NewKindRegistry(specs []KindSpec, authorities []ResolutionAuthority) (*Kind
 		}
 		for p, v := range s.Predicates {
 			switch v.Type {
-			case "date", "number", "text", "entity":
+			case "date", "number", "text", "entity", ValueTypeDecimal:
 			default:
 				return nil, fmt.Errorf("kind registry: %s/%s: unknown value type %q", s.Kind, p, v.Type)
 			}
@@ -728,6 +731,11 @@ func (r *KindRegistry) ValidateValues(kind string, values []StatementValue) erro
 			return fmt.Errorf("kind %q predicate %q: value %q is not one of the declared values (%s): %w",
 				kind, v.Predicate, v.Text, strings.Join(vs.Enum, ", "), ErrKindRefused)
 		}
+		if vs.Type == ValueTypeDecimal {
+			if err := checkDecimalValue(kind, v, vs); err != nil {
+				return err
+			}
+		}
 		if vs.Type == "number" {
 			if vs.Min != nil && v.Number < *vs.Min {
 				return fmt.Errorf("kind %q predicate %q: %g below the declared minimum %g: %w", kind, v.Predicate, v.Number, *vs.Min, ErrKindRefused)
@@ -777,4 +785,25 @@ func declaredPredicates(s KindSpec) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// checkDecimalValue validates a decimal value against its spec: well-formed
+// decimal text, inside Min/Max (exactly: the bound's float64 value as a
+// rational, never the decimal rounded to a float).
+func checkDecimalValue(kind string, v StatementValue, vs ValueSpec) error {
+	r, ok := DecimalRat(v.Decimal)
+	if !ok {
+		return fmt.Errorf("kind %q predicate %q: %q is not a decimal number: %w", kind, v.Predicate, v.Decimal, ErrKindRefused)
+	}
+	if vs.Min != nil {
+		if min := new(big.Rat).SetFloat64(*vs.Min); min != nil && r.Cmp(min) < 0 {
+			return fmt.Errorf("kind %q predicate %q: %s below the declared minimum %g: %w", kind, v.Predicate, v.Decimal, *vs.Min, ErrKindRefused)
+		}
+	}
+	if vs.Max != nil {
+		if max := new(big.Rat).SetFloat64(*vs.Max); max != nil && r.Cmp(max) > 0 {
+			return fmt.Errorf("kind %q predicate %q: %s above the declared maximum %g: %w", kind, v.Predicate, v.Decimal, *vs.Max, ErrKindRefused)
+		}
+	}
+	return nil
 }

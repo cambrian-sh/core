@@ -315,7 +315,7 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 	var out []Candidate
 	rows, err := tx.Query(ctx, `
 		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type)
-			o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id,
+			o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
 			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE(o.evidence_id, ''), o.classification,
 			o.measurement
 		FROM observations o
@@ -361,7 +361,7 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 
 	rows, err = tx.Query(ctx, `
 		SELECT r.kind, r.actor, ki.id, ki.asserted_by, ki.asserted_at, ki.classification, COALESCE(ki.evidence_id, ''),
-			sv.predicate, sv.value_type, sv.value_date, sv.value_number, sv.value_text, sv.value_entity_id
+			sv.predicate, sv.value_type, sv.value_date, sv.value_number, sv.value_text, sv.value_entity_id, sv.value_decimal::text
 		FROM resolutions r
 		JOIN knowledge_items ki ON ki.id = r.item_id AND NOT ki.negation
 		JOIN statement_values sv ON sv.item_id = ki.id
@@ -400,17 +400,19 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 }
 
 // scanValue scans a row whose typed-value columns (predicate, value_type,
-// value_date, value_number, value_text, value_entity_id) sit where dest places
-// them, into c.Predicate and c.Value.
+// value_date, value_number, value_text, value_entity_id, value_decimal::text) sit
+// where dest places them, into c.Predicate and c.Value.
 func scanValue(rows pgx.Rows, c *Candidate, dest func(value ...any) []any) error {
 	var date *time.Time
 	var num *float64
-	var text, ent *string
-	if err := rows.Scan(dest(&c.Predicate, &c.Value.Type, &date, &num, &text, &ent)...); err != nil {
+	var text, ent, dec *string
+	if err := rows.Scan(dest(&c.Predicate, &c.Value.Type, &date, &num, &text, &ent, &dec)...); err != nil {
 		return err
 	}
 	c.Value.Predicate = c.Predicate
 	switch {
+	case dec != nil:
+		c.Value.Decimal = *dec
 	case date != nil:
 		c.Value.Date = date.UTC()
 	case num != nil:
@@ -467,6 +469,8 @@ func columnValue(v domain.StatementValue) any {
 		return v.Number
 	case "entity":
 		return v.EntityRef
+	case domain.ValueTypeDecimal:
+		return v.Decimal // bound as ::numeric (upsertRow), exact
 	default:
 		return v.Text
 	}
@@ -476,6 +480,9 @@ func columnValue(v domain.StatementValue) any {
 func jsonValue(v domain.StatementValue) any {
 	if v.Type == "date" {
 		return v.Date.UTC().Format(time.RFC3339Nano)
+	}
+	if v.Type == domain.ValueTypeDecimal {
+		return v.Decimal // exact text, never a JSON number
 	}
 	return columnValue(v)
 }
@@ -508,12 +515,16 @@ func upsertRow(ctx context.Context, tx pgx.Tx, spec domain.KindSpec, declVersion
 	}
 	cols := []string{colNamespace, colEntity, colExtra, colProv, colDeclVersion, colVisClasses}
 	args := []any{ns, entity, extraJSON, provJSON, dv, classes}
+	decimalCol := map[int]bool{} // decimal value columns take their text as ::numeric
 	preds := make([]string, 0, len(spec.Predicates))
 	for p := range spec.Predicates {
 		preds = append(preds, p)
 	}
 	sort.Strings(preds)
 	for _, p := range preds {
+		if spec.Predicates[p].Type == domain.ValueTypeDecimal {
+			decimalCol[len(cols)] = true
+		}
 		cols = append(cols, ValueColumn(p, spec.Predicates[p].Type), TagsColumn(p), PartiesColumn(p), RowTagsColumn(p))
 		if v, ok := st.Props[p]; ok {
 			// An empty row classification is written as NULL (the fence reads NULL
@@ -534,6 +545,9 @@ func upsertRow(ctx context.Context, tx pgx.Tx, spec domain.KindSpec, declVersion
 	for i, c := range cols {
 		quoted[i] = ident(c)
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
+		if decimalCol[i] {
+			placeholders[i] += "::numeric"
+		}
 		if i >= 2 {
 			set = append(set, quoted[i]+" = EXCLUDED."+quoted[i])
 			mine = append(mine, "t."+quoted[i])

@@ -1884,15 +1884,18 @@ func (x *ProposeOntologyChangeResponse) GetApprovalState() string {
 }
 
 // One typed predicate value of a proposed knowledge item. Exactly one value field is
-// read, chosen by type ("text" | "number" | "date" | "entity").
+// read, chosen by type ("text" | "number" | "date" | "entity" | "decimal").
 type KnowledgeValue struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Predicate     string                 `protobuf:"bytes,1,opt,name=predicate,proto3" json:"predicate,omitempty"`
-	Type          string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
-	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	Number        float64                `protobuf:"fixed64,4,opt,name=number,proto3" json:"number,omitempty"`
-	Date          *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=date,proto3" json:"date,omitempty"`
-	EntityRef     string                 `protobuf:"bytes,6,opt,name=entity_ref,json=entityRef,proto3" json:"entity_ref,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Predicate string                 `protobuf:"bytes,1,opt,name=predicate,proto3" json:"predicate,omitempty"`
+	Type      string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	Text      string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	Number    float64                `protobuf:"fixed64,4,opt,name=number,proto3" json:"number,omitempty"`
+	Date      *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=date,proto3" json:"date,omitempty"`
+	EntityRef string                 `protobuf:"bytes,6,opt,name=entity_ref,json=entityRef,proto3" json:"entity_ref,omitempty"`
+	// A "decimal" value (ADR-0161 D2): an exact number as plain decimal text
+	// ("15.50"; no exponent), for money and other exact quantities.
+	Decimal       string `protobuf:"bytes,7,opt,name=decimal,proto3" json:"decimal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1965,6 +1968,13 @@ func (x *KnowledgeValue) GetDate() *timestamppb.Timestamp {
 func (x *KnowledgeValue) GetEntityRef() string {
 	if x != nil {
 		return x.EntityRef
+	}
+	return ""
+}
+
+func (x *KnowledgeValue) GetDecimal() string {
+	if x != nil {
+		return x.Decimal
 	}
 	return ""
 }
@@ -8268,7 +8278,7 @@ const file_cambrian_proto_rawDesc = "" +
 	"\vapproval_id\x18\t \x01(\tR\n" +
 	"approvalId\x12%\n" +
 	"\x0eapproval_state\x18\n" +
-	" \x01(\tR\rapprovalState\"\xbd\x01\n" +
+	" \x01(\tR\rapprovalState\"\xd7\x01\n" +
 	"\x0eKnowledgeValue\x12\x1c\n" +
 	"\tpredicate\x18\x01 \x01(\tR\tpredicate\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12\x12\n" +
@@ -8276,7 +8286,8 @@ const file_cambrian_proto_rawDesc = "" +
 	"\x06number\x18\x04 \x01(\x01R\x06number\x12.\n" +
 	"\x04date\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04date\x12\x1d\n" +
 	"\n" +
-	"entity_ref\x18\x06 \x01(\tR\tentityRef\"\xd1\x02\n" +
+	"entity_ref\x18\x06 \x01(\tR\tentityRef\x12\x18\n" +
+	"\adecimal\x18\a \x01(\tR\adecimal\"\xd1\x02\n" +
 	"\x15ProposedKnowledgeItem\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
 	"\tentity_id\x18\x02 \x01(\tR\bentityId\x120\n" +

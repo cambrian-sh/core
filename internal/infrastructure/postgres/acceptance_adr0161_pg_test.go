@@ -291,6 +291,13 @@ func TestPg_A1_I6_MigrationBackfillsClocksWithoutGuessing(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(string(ddl))
+	// 0072 (ADR-0161 D2) adds value_decimal, which the store's read columns
+	// also name; it changes no existing row either.
+	ddl, err = os.ReadFile(filepath.Join("..", "..", "migrate", "migrations", "0072_decimal_values.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(ddl))
 
 	// After the migration and before the backfill: every existing row is owed
 	// its clocks and has none.

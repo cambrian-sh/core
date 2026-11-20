@@ -26,10 +26,11 @@ func orDefault(ns string) string {
 
 // opsByType is which operators apply to which declared type.
 var opsByType = map[string]map[string]bool{
-	"number": set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpLt, domain.ObjectOpLe, domain.ObjectOpGt, domain.ObjectOpGe, domain.ObjectOpIn, domain.ObjectOpIsNull),
-	"date":   set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpLt, domain.ObjectOpLe, domain.ObjectOpGt, domain.ObjectOpGe, domain.ObjectOpIn, domain.ObjectOpIsNull),
-	"text":   set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpIn, domain.ObjectOpPrefix, domain.ObjectOpIsNull),
-	"entity": set(domain.ObjectOpEq, domain.ObjectOpIn, domain.ObjectOpIsNull),
+	"number":                set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpLt, domain.ObjectOpLe, domain.ObjectOpGt, domain.ObjectOpGe, domain.ObjectOpIn, domain.ObjectOpIsNull),
+	"date":                  set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpLt, domain.ObjectOpLe, domain.ObjectOpGt, domain.ObjectOpGe, domain.ObjectOpIn, domain.ObjectOpIsNull),
+	"text":                  set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpIn, domain.ObjectOpPrefix, domain.ObjectOpIsNull),
+	"entity":                set(domain.ObjectOpEq, domain.ObjectOpIn, domain.ObjectOpIsNull),
+	domain.ValueTypeDecimal: set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpLt, domain.ObjectOpLe, domain.ObjectOpGt, domain.ObjectOpGe, domain.ObjectOpIn, domain.ObjectOpIsNull),
 }
 
 func set(xs ...string) map[string]bool {
@@ -231,7 +232,7 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 				return c, err
 			}
 			numeric := m.Fn == domain.ObjectMetricSum || m.Fn == domain.ObjectMetricAvg
-			if p.Type != "number" && (numeric || p.Type != "date") {
+			if p.Type != "number" && p.Type != domain.ValueTypeDecimal && (numeric || p.Type != "date") {
 				return c, invalid("%s: %s does not apply to %s property %q", what, m.Fn, p.Type, p.Name)
 			}
 			c.Metrics = append(c.Metrics, metric{Fn: m.Fn, Prop: &p})

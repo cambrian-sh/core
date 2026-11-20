@@ -232,8 +232,14 @@ func proposalFromPB(it *pb.ProposedKnowledgeItem, clientRef string) (knowledgeco
 			sv.Date = v.GetDate().AsTime()
 		case "entity":
 			sv.EntityRef = v.GetEntityRef()
+		case domain.ValueTypeDecimal:
+			d, err := domain.ParseDecimal(v.GetDecimal())
+			if err != nil {
+				return p, errors.New("value " + v.GetPredicate() + ": a decimal value needs plain decimal text: " + err.Error())
+			}
+			sv.Decimal = d
 		default:
-			return p, errors.New("value " + v.GetPredicate() + ": type must be text|number|date|entity")
+			return p, errors.New("value " + v.GetPredicate() + ": type must be text|number|date|entity|decimal")
 		}
 		p.Values = append(p.Values, sv)
 	}

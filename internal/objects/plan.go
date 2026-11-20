@@ -147,6 +147,8 @@ func bindValue(v domain.StatementValue) any {
 		return v.Number
 	case "entity":
 		return v.EntityRef
+	case domain.ValueTypeDecimal:
+		return v.Decimal // text, bound to the NUMERIC column exactly
 	default:
 		return v.Text
 	}

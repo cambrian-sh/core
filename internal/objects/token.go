@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/cambrian-sh/core/domain"
 )
 
@@ -40,6 +42,14 @@ func encodeToken(q domain.ObjectsQuery, c checked, keys []any, id string) string
 		if t, ok := k.(time.Time); ok {
 			out[i] = t.UTC().Format(time.RFC3339Nano)
 			continue
+		}
+		if n, ok := k.(pgtype.Numeric); ok {
+			// A decimal sort key travels as its exact text: a JSON number would
+			// come back a float64 and move the cursor (ADR-0161 D2).
+			if d, ok := numericDecimal(n); ok {
+				out[i] = d
+				continue
+			}
 		}
 		out[i] = k
 	}
@@ -93,6 +103,13 @@ func tokenKey(typ string, k any) (any, bool) {
 		}
 		t, err := time.Parse(time.RFC3339Nano, s)
 		return t.UTC(), err == nil
+	case domain.ValueTypeDecimal:
+		s, ok := k.(string)
+		if !ok {
+			return nil, false
+		}
+		d, err := domain.ParseDecimal(s)
+		return d, err == nil
 	default:
 		s, ok := k.(string)
 		return s, ok

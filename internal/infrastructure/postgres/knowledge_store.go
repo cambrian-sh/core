@@ -250,15 +250,15 @@ func insertItemTx(ctx context.Context, tx pgx.Tx, ns string, id domain.Knowledge
 }
 
 func insertValue(ctx context.Context, tx pgx.Tx, itemID string, v domain.StatementValue) error {
-	date, num, text, ent, ok := typedValueColumns(v)
+	date, num, text, ent, dec, ok := typedValueColumns(v)
 	if !ok {
-		return fmt.Errorf("statement value %q: unknown type %q", v.Predicate, v.Type)
+		return fmt.Errorf("statement value %q: unknown type %q or malformed value", v.Predicate, v.Type)
 	}
 	_, err := tx.Exec(ctx, `
 		INSERT INTO statement_values (item_id, predicate, value_type,
-			value_date, value_number, value_text, value_entity_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		itemID, v.Predicate, v.Type, date, num, text, ent)
+			value_date, value_number, value_text, value_entity_id, value_decimal)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8::numeric)`,
+		itemID, v.Predicate, v.Type, date, num, text, ent, dec)
 	return err
 }
 
@@ -563,7 +563,7 @@ func loadItems(ctx context.Context, q pgxQuerier, where string, args ...any) ([]
 		pos[ids[i]] = i
 	}
 	vrows, err := q.Query(ctx, `
-		SELECT item_id, predicate, value_type, value_date, value_number, value_text, value_entity_id
+		SELECT item_id, predicate, value_type, value_date, value_number, value_text, value_entity_id, value_decimal::text
 		FROM statement_values WHERE item_id = ANY($1) ORDER BY item_id, predicate`, ids)
 	if err != nil {
 		return nil, err
@@ -574,11 +574,13 @@ func loadItems(ctx context.Context, q pgxQuerier, where string, args ...any) ([]
 		var v domain.StatementValue
 		var date *time.Time
 		var num *float64
-		var text, ent *string
-		if err := vrows.Scan(&itemID, &v.Predicate, &v.Type, &date, &num, &text, &ent); err != nil {
+		var text, ent, dec *string
+		if err := vrows.Scan(&itemID, &v.Predicate, &v.Type, &date, &num, &text, &ent, &dec); err != nil {
 			return nil, err
 		}
 		switch {
+		case dec != nil:
+			v.Decimal = *dec
 		case date != nil:
 			v.Date = date.UTC()
 		case num != nil:

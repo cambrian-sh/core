@@ -79,6 +79,9 @@ var sqlTypes = map[string]string{
 	"number": "double precision",
 	"text":   "text",
 	"entity": "text",
+	// An exact number (ADR-0161 D2): NUMERIC keeps 15.50 as 15.50 and sums it
+	// exactly.
+	domain.ValueTypeDecimal: "numeric",
 }
 
 // Column is one generated column.

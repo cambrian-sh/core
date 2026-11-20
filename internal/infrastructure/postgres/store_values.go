@@ -20,13 +20,20 @@ func orDefaultNamespace(ns string) string {
 	return ns
 }
 
-// typedValueColumns splits a typed value into the four nullable value columns
-// (value_date, value_number, value_text, value_entity_id) that observations and
-// statement_values share: exactly one is non-nil, the one v.Type names; a date is
-// stored in UTC. ok is false for an unknown type, which each caller reports in its
-// own words.
-func typedValueColumns(v domain.StatementValue) (date *time.Time, num *float64, text, ent *string, ok bool) {
+// typedValueColumns splits a typed value into the five nullable value columns
+// (value_date, value_number, value_text, value_entity_id, value_decimal) that
+// observations and statement_values share: exactly one is non-nil, the one v.Type
+// names; a date is stored in UTC, a decimal as its canonical text (bound to
+// NUMERIC, never through a float). ok is false for an unknown type or a malformed
+// decimal, which each caller reports in its own words.
+func typedValueColumns(v domain.StatementValue) (date *time.Time, num *float64, text, ent, dec *string, ok bool) {
 	switch v.Type {
+	case domain.ValueTypeDecimal:
+		c, err := domain.ParseDecimal(v.Decimal)
+		if err != nil {
+			return nil, nil, nil, nil, nil, false
+		}
+		dec = &c
 	case "date":
 		d := v.Date.UTC()
 		date = &d
@@ -40,9 +47,9 @@ func typedValueColumns(v domain.StatementValue) (date *time.Time, num *float64, 
 		e := v.EntityRef
 		ent = &e
 	default:
-		return nil, nil, nil, nil, false
+		return nil, nil, nil, nil, nil, false
 	}
-	return date, num, text, ent, true
+	return date, num, text, ent, dec, true
 }
 
 // declVersionOrNil renders a declarations version for a decl_version column
