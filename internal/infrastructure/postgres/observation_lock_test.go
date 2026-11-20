@@ -16,9 +16,29 @@ func TestRecordObservation_LocksInsideTheInsert(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(src)
-	i := strings.Index(s, "func (s *PgEventStore) RecordObservation(")
+	// RecordObservation and the TypedRowTx writer both run recordObservationTx
+	// (ENG-2322), which holds the insert.
+	for file, caller := range map[string]string{
+		"event_store.go":  "func (s *PgEventStore) RecordObservation(",
+		"typed_row_tx.go": "func (t *pgTypedRowTx) RecordObservation(",
+	} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := string(b)
+		j := strings.Index(f, caller)
+		if j < 0 {
+			t.Fatalf("%s not found in %s", caller, file)
+		}
+		fn := f[j:]
+		if !strings.Contains(fn[:strings.Index(fn, "\n}\n")], "recordObservationTx(") {
+			t.Errorf("%s must write through recordObservationTx", caller)
+		}
+	}
+	i := strings.Index(s, "func (s *PgEventStore) recordObservationTx(")
 	if i < 0 {
-		t.Fatal("RecordObservation not found")
+		t.Fatal("recordObservationTx not found")
 	}
 	body := s[i:]
 	body = body[:strings.Index(body, "\n}\n")]

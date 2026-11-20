@@ -196,14 +196,8 @@ const (
 // The guarantee is exact-over-stored-data; the identity behind an entity id
 // remains epistemically uncertain, and nothing here claims world truth.
 type EventStore interface {
-	// RecordEvent appends one event with its roles, atomically. Idempotent on
-	// (namespace, source_ref) when SourceRef is set: a replayed delivery
-	// returns the existing id with inserted=false and writes nothing.
-	RecordEvent(ctx context.Context, ev Event) (id EventID, inserted bool, err error)
-
-	// RecordObservation appends one observation. Idempotent on
-	// (namespace, source_ref) when SourceRef is set.
-	RecordObservation(ctx context.Context, ob Observation) (inserted bool, err error)
+	TypedRowWriter
+	TypedRowTransactor
 
 	// PointLookup returns the LATEST stored observation for the entity and
 	// predicate, or nil when none exists — "no stored observation" is an
@@ -217,11 +211,28 @@ type EventStore interface {
 	// EventsForEntity returns events in which the entity held ANY role within
 	// [from, to), oldest first, roles hydrated — the traversal §7B exists for.
 	EventsForEntity(ctx context.Context, namespace, entityID string, from, to time.Time) ([]Event, error)
+}
+
+// TypedRowWriter is the write half of the typed-row store: what a producer
+// (live delivery, history fill, repair promotion) writes and retires. The
+// same methods run standalone (EventStore, one transaction each) or inside
+// one shared transaction (TypedRowTx).
+type TypedRowWriter interface {
+	// RecordEvent appends one event with its roles, atomically. Idempotent on
+	// (namespace, source_ref) when SourceRef is set: a replayed delivery
+	// returns the existing id with inserted=false and writes nothing.
+	RecordEvent(ctx context.Context, ev Event) (id EventID, inserted bool, err error)
+
+	// RecordObservation appends one observation. Idempotent on
+	// (namespace, source_ref) when SourceRef is set.
+	RecordObservation(ctx context.Context, ob Observation) (inserted bool, err error)
 
 	// RetireRows records that the typed rows written under sourceRefs no longer
 	// count (ADR-0147 D6): every read above, and the query plane, skip them.
 	// A record beside the rows, never a delete or an edit of them — the rows
-	// stay stored. Idempotent: an already-retired ref keeps its first record.
+	// stay stored. Idempotent: an already-retired ref keeps its live retirement.
+	// Every retirement that takes effect is appended to the retirement log
+	// (ADR-0161 D5), so a retire → reinstate → re-retire keeps both intervals.
 	// reason is RetireSuperseded or RetireSourceDeleted; retiredBy names what
 	// retired them ("mapping_revision:3", a tombstone evidence id). Returns how
 	// many refs this call newly retired.
@@ -229,8 +240,35 @@ type EventStore interface {
 
 	// ReinstateRows lifts a retirement, for a repair rolled back to the
 	// mapping revision that wrote the rows. Refs that are not retired are
-	// ignored. Returns how many refs this call reinstated.
+	// ignored. Each reinstatement is appended to the retirement log (ADR-0161
+	// D5): the row counts again from that time. Returns how many refs this
+	// call reinstated.
 	ReinstateRows(ctx context.Context, namespace string, sourceRefs []string) (int, error)
+}
+
+// TypedRowTransactor runs several typed-row writes, and a plugin's own rows,
+// as ONE Postgres transaction (ADR-0161 D5, review F8): a repair promotion
+// writes the new revision's rows and retires the old ones per delivery, so an
+// interruption never leaves both revisions counting or neither. fn's error
+// (or a panic) rolls everything back; nil commits. fn must not keep tx.
+type TypedRowTransactor interface {
+	InTypedRowTx(ctx context.Context, fn func(ctx context.Context, tx TypedRowTx) error) error
+}
+
+// TypedRowTx is one open typed-row transaction. Each TypedRowWriter call runs
+// in its own savepoint: a refused write (an error) undoes only itself, so a
+// caller may count the refusal and go on, as it would against EventStore.
+// Exec and Query run a plugin's own statements (its registry rows) in the same
+// transaction. Deliberately not a pgx type, so domain/ and plugins stay
+// driver-free (the ErasureTx precedent); a driver error is returned wrapped
+// (errors.As still finds it).
+type TypedRowTx interface {
+	TypedRowWriter
+	// Exec runs one statement and returns the number of rows it affected.
+	Exec(ctx context.Context, sql string, args ...any) (rowsAffected int64, err error)
+	// Query runs one statement and calls row once per result row with a scan
+	// function over that row's columns.
+	Query(ctx context.Context, sql string, args []any, row func(scan func(dest ...any) error) error) error
 }
 
 // EvidenceTransformer is the transformation stage's add-many seam (ADR-0108

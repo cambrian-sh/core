@@ -97,6 +97,10 @@ func (f *fakeEvents) ReinstateRows(context.Context, string, []string) (int, erro
 	return 0, nil
 }
 
+func (f *fakeEvents) InTypedRowTx(context.Context, func(context.Context, domain.TypedRowTx) error) error {
+	panic("chat capture writes no multi-row transaction")
+}
+
 func (f *fakeEvents) events() []domain.Event {
 	f.mu.Lock()
 	defer f.mu.Unlock()

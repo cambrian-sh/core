@@ -31,6 +31,21 @@ func NotRetired(alias string) string {
 		  AND rt.reinstated_at IS NULL)`
 }
 
+// NotRetiredAt is the observed-view retirement predicate as of a time
+// (ADR-0161 D5): no retirement interval of the row's source_ref covers T. The
+// intervals are [retire, reinstate) in typed_row_retirement_log, so the row
+// counts at T unless the latest log entry at or before T is a 'retire' (a
+// retire and a reinstate stamped at one instant are ordered by entry id).
+// tParam is the placeholder of T. NotRetired is this predicate at "now",
+// answered from the derived current state; the as-of reads (D6, M1-T9)
+// render this one.
+func NotRetiredAt(alias, tParam string) string {
+	return ` AND NOT EXISTS (SELECT 1 FROM (SELECT rl.kind FROM typed_row_retirement_log rl
+		WHERE rl.namespace_id = ` + alias + `.namespace_id AND rl.source_ref = ` + alias + `.source_ref
+		  AND rl.at <= ` + tParam + `
+		ORDER BY rl.at DESC, rl.id DESC LIMIT 1) last_rl WHERE last_rl.kind = 'retire')`
+}
+
 // ApplyStateTx recomputes the object rows of entityIDs in namespace, inside
 // tx — the transaction of the history write that may have changed them. Every
 // write path that changes "current" calls it: observation writes, retirements

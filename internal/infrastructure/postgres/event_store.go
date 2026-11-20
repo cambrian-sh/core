@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cambrian-sh/core/domain"
@@ -40,7 +39,19 @@ var _ domain.EventStore = (*PgEventStore)(nil)
 
 // RecordEvent inserts the event and its roles in one transaction, idempotent
 // on (namespace, source_ref).
-func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (domain.EventID, bool, error) {
+func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (id domain.EventID, inserted bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		id, inserted, err = s.recordEventTx(ctx, tx, ev)
+		return err
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return id, inserted, nil
+}
+
+// recordEventTx is RecordEvent inside tx (its own, or a TypedRowTx savepoint).
+func (s *PgEventStore) recordEventTx(ctx context.Context, tx pgx.Tx, ev domain.Event) (domain.EventID, bool, error) {
 	if ev.Type == "" || ev.OccurredAt.IsZero() {
 		return "", false, fmt.Errorf("event record: type and occurred_at are required")
 	}
@@ -72,12 +83,6 @@ func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (domain
 		evidenceID = &e
 	}
 
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return "", false, err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
-
 	var gotID string
 	err = tx.QueryRow(ctx, `
 		INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, source_ref, time_basis, decl_version, classification,
@@ -95,9 +100,6 @@ func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (domain
 			ns, ev.SourceRef).Scan(&gotID); err != nil {
 			return "", false, fmt.Errorf("event replay lookup: %w", err)
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return "", false, err
-		}
 		return domain.EventID(gotID), false, nil
 	}
 	if err != nil {
@@ -113,14 +115,24 @@ func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (domain
 			return "", false, err
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return "", false, err
-	}
 	return domain.EventID(gotID), true, nil
 }
 
 // RecordObservation appends one observation, idempotent on (namespace, source_ref).
-func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observation) (bool, error) {
+func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observation) (inserted bool, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		inserted, err = s.recordObservationTx(ctx, tx, ob)
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return inserted, nil
+}
+
+// recordObservationTx is RecordObservation inside tx (its own, or a TypedRowTx
+// savepoint).
+func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob domain.Observation) (bool, error) {
 	if ob.EntityID == "" || ob.Predicate == "" || ob.OccurredAt.IsZero() {
 		return false, fmt.Errorf("observation record: entity_id, predicate and occurred_at are required")
 	}
@@ -182,11 +194,6 @@ func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observat
 	// for an entity no table kind declares today, because a live ontology
 	// Apply may make it one (the rebuild then waits for this writer, or this
 	// writer sees the new declarations after its lock).
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
 	tag, err := tx.Exec(ctx, objects.LockedInsertCTE("$17")+`
 		INSERT INTO observations (namespace_id, entity_id, predicate, value_type,
 			value_date, value_number, value_text, value_entity_id,
@@ -212,9 +219,6 @@ func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observat
 		if err := objects.ApplyLockedStateTx(ctx, tx, s.kinds, ns, ob.EntityID); err != nil {
 			return false, err
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, err
 	}
 	return inserted, nil
 }
@@ -525,9 +529,24 @@ func eventRoles(ctx context.Context, q pgxQuerier, eventIDs []string) (map[strin
 
 // RetireRows records that the rows written under sourceRefs no longer count
 // (ADR-0147 D6, D11). One statement, so a batch is retired whole or not at all.
-// A ref that is already retired keeps its first record; one that was reinstated
-// is retired again with this call's reason.
-func (s *PgEventStore) RetireRows(ctx context.Context, namespace string, sourceRefs []string, reason, retiredBy string) (int, error) {
+// A ref that is already retired keeps its live retirement; one that was
+// reinstated is retired again with this call's reason. Every retirement that
+// takes effect is appended to typed_row_retirement_log in the same statement
+// (ADR-0161 D5): typed_row_retirements is the current state derived from that
+// log, kept beside it so the counted-read predicate (objects.NotRetired) stays
+// one indexed lookup.
+func (s *PgEventStore) RetireRows(ctx context.Context, namespace string, sourceRefs []string, reason, retiredBy string) (n int, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		n, err = s.retireRowsTx(ctx, tx, namespace, sourceRefs, reason, retiredBy)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace string, sourceRefs []string, reason, retiredBy string) (int, error) {
 	switch reason {
 	case domain.RetireSuperseded, domain.RetireSourceDeleted:
 	default:
@@ -539,65 +558,84 @@ func (s *PgEventStore) RetireRows(ctx context.Context, namespace string, sourceR
 		return 0, nil
 	}
 	namespace = orDefaultNamespace(namespace)
-	var n int
-	err := s.retirementTx(ctx, namespace, refs, func(tx pgx.Tx) (pgconn.CommandTag, error) {
-		return tx.Exec(ctx, `
-		INSERT INTO typed_row_retirements (namespace_id, source_ref, reason, retired_by)
-		SELECT $1, ref, $3, $4 FROM unnest($2::text[]) AS ref
-		ON CONFLICT (namespace_id, source_ref) DO UPDATE SET
-			reason = EXCLUDED.reason, retired_by = EXCLUDED.retired_by,
-			retired_at = now(), reinstated_at = NULL
-		WHERE typed_row_retirements.reinstated_at IS NOT NULL`,
-			namespace, refs, reason, retiredBy)
-	}, &n)
+	n, err := s.retirementTx(ctx, tx, namespace, refs, `
+		WITH changed AS (
+			INSERT INTO typed_row_retirements (namespace_id, source_ref, reason, retired_by)
+			SELECT $1, ref, $3, $4 FROM unnest($2::text[]) AS ref
+			ON CONFLICT (namespace_id, source_ref) DO UPDATE SET
+				reason = EXCLUDED.reason, retired_by = EXCLUDED.retired_by,
+				retired_at = now(), reinstated_at = NULL
+			WHERE typed_row_retirements.reinstated_at IS NOT NULL
+			RETURNING namespace_id, source_ref, reason, retired_by, retired_at)
+		INSERT INTO typed_row_retirement_log (namespace_id, source_ref, kind, reason, retired_by, at)
+		SELECT namespace_id, source_ref, 'retire', reason, retired_by, retired_at FROM changed`,
+		namespace, refs, reason, retiredBy)
 	if err != nil {
 		return 0, fmt.Errorf("retire rows: %w", err)
 	}
 	return n, nil
 }
 
-// retirementTx runs one retirement statement and, in the same transaction,
-// re-derives the object rows of the entities whose observations the refs name
-// (ADR-0149 D3): a retired observation no longer counts toward "current".
-func (s *PgEventStore) retirementTx(ctx context.Context, namespace string, refs []string,
-	stmt func(pgx.Tx) (pgconn.CommandTag, error), affected *int) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		tag, err := stmt(tx)
-		if err != nil {
-			return err
-		}
-		*affected = int(tag.RowsAffected())
-		if *affected == 0 {
-			return nil
-		}
-		rows, err := tx.Query(ctx, `SELECT DISTINCT entity_id FROM observations
-			WHERE namespace_id = $1 AND source_ref = ANY($2::text[])`, namespace, refs)
-		if err != nil {
-			return err
-		}
-		entities, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		return objects.ApplyStateTx(ctx, tx, s.kinds, namespace, entities...)
-	})
+// retirementTx runs one retirement statement (it changes the current state and
+// appends the log entries; its row count is the log entries appended) and, in
+// the same transaction, re-derives the object rows of the entities whose
+// observations the refs name (ADR-0149 D3): a retired observation no longer
+// counts toward "current".
+func (s *PgEventStore) retirementTx(ctx context.Context, tx pgx.Tx, namespace string, refs []string, stmt string, args ...any) (int, error) {
+	tag, err := tx.Exec(ctx, stmt, args...)
+	if err != nil {
+		return 0, err
+	}
+	affected := int(tag.RowsAffected())
+	if affected == 0 {
+		return 0, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT entity_id FROM observations
+		WHERE namespace_id = $1 AND source_ref = ANY($2::text[])`, namespace, refs)
+	if err != nil {
+		return 0, err
+	}
+	entities, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+	if err := objects.ApplyStateTx(ctx, tx, s.kinds, namespace, entities...); err != nil {
+		return 0, err
+	}
+	return affected, nil
 }
 
 // ReinstateRows lifts the live retirement of each ref, keeping the record that
-// it was once retired.
-func (s *PgEventStore) ReinstateRows(ctx context.Context, namespace string, sourceRefs []string) (int, error) {
+// it was once retired, and appends a reinstate entry to the retirement log
+// (ADR-0161 D5): the row counts again from now.
+func (s *PgEventStore) ReinstateRows(ctx context.Context, namespace string, sourceRefs []string) (n int, err error) {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		n, err = s.reinstateRowsTx(ctx, tx, namespace, sourceRefs)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func (s *PgEventStore) reinstateRowsTx(ctx context.Context, tx pgx.Tx, namespace string, sourceRefs []string) (int, error) {
 	refs := nonEmpty(sourceRefs) // fact_backfill_lister.go; an empty ref cannot be retired
 	if len(refs) == 0 {
 		return 0, nil
 	}
 	namespace = orDefaultNamespace(namespace)
-	var n int
-	err := s.retirementTx(ctx, namespace, refs, func(tx pgx.Tx) (pgconn.CommandTag, error) {
-		return tx.Exec(ctx, `
-		UPDATE typed_row_retirements SET reinstated_at = now()
-		WHERE namespace_id = $1 AND source_ref = ANY($2::text[]) AND reinstated_at IS NULL`,
-			namespace, refs)
-	}, &n)
+	// The reinstate entry carries the reason and retired_by of the retirement
+	// it ends, so the log alone tells which interval closed (ReinstateRows
+	// names no actor of its own).
+	n, err := s.retirementTx(ctx, tx, namespace, refs, `
+		WITH changed AS (
+			UPDATE typed_row_retirements SET reinstated_at = now()
+			WHERE namespace_id = $1 AND source_ref = ANY($2::text[]) AND reinstated_at IS NULL
+			RETURNING namespace_id, source_ref, reason, retired_by, reinstated_at)
+		INSERT INTO typed_row_retirement_log (namespace_id, source_ref, kind, reason, retired_by, at)
+		SELECT namespace_id, source_ref, 'reinstate', reason, retired_by, reinstated_at FROM changed`,
+		namespace, refs)
 	if err != nil {
 		return 0, fmt.Errorf("reinstate rows: %w", err)
 	}

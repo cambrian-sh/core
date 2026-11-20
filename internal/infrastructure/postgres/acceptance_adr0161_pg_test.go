@@ -4,8 +4,7 @@ package postgres
 // measurement context, migration) against real Postgres — written before the
 // feature code (M1-T1, ENG-2318). Pending tests skip naming their M1 ticket;
 // with CAMBRIAN_ACCEPTANCE_RED=1 they run on and fail on the missing behaviour.
-// U13 has a real body against today's store: it fails in RED mode because a
-// re-retirement overwrites the first retirement interval.
+// U13 runs against the append-only retirement log (M1-T3, ENG-2322).
 //
 // The file name sorts before migration_guard_test.go on purpose (that test drops
 // and recreates the public schema), like evidence_value_identity_pg_test.go,
@@ -23,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/objects"
 	"github.com/cambrian-sh/core/internal/testing/pgscratch"
 )
 
@@ -46,7 +46,6 @@ func m1RequireField(t *testing.T, v any, name string) {
 // intervals; the observed predicate "no retirement interval covers T" is
 // evaluated correctly at every boundary (D5) [F1].
 func TestPg_A1_U13_RetirementLogKeepsEveryInterval(t *testing.T) {
-	m1Pending(t, "ENG-2322 (M1-T3)", "typed_row_retirements is one row per source_ref, overwritten on re-retire (event_store.go RetireRows)")
 	f := newValueIdentityFixture(t)
 	const entity = "vi-l0/order-u13"
 	ev := f.evidenceRow(t, "SO-U13", "rev-a")
@@ -71,33 +70,90 @@ func TestPg_A1_U13_RetirementLogKeepsEveryInterval(t *testing.T) {
 	r2 := step("re-retire", func() (int, error) {
 		return f.events.RetireRows(f.ctx, "default", []string{ref}, domain.RetireSourceDeleted, "ev-tomb-u13")
 	})
+	// Idempotent calls append nothing: retiring a retired ref, reinstating
+	// nothing.
+	if n, err := f.events.RetireRows(f.ctx, "default", []string{ref}, domain.RetireSuperseded, "mapping_revision:3"); err != nil || n != 0 {
+		t.Fatalf("retiring a retired ref = %d, %v; want 0", n, err)
+	}
 
-	// Both retirement intervals must be recoverable: [r1, i1) and [r2, open).
-	// Today the store keeps ONE row per (namespace, source_ref) and the
-	// re-retire overwrites retired_at, so the first interval is lost. M1-T3
-	// replaces this read with the append-only log's (it must still find both).
-	rows, err := f.pool.Query(f.ctx, `SELECT retired_at FROM typed_row_retirements
-		WHERE namespace_id = 'default' AND source_ref = $1 ORDER BY retired_at`, ref)
+	// Both retirement intervals are recoverable from the append-only log:
+	// [r1, i1) and [r2, open). (Before M1-T3 the store kept one row per ref and
+	// the re-retire overwrote retired_at, losing the first interval.)
+	type entry struct {
+		kind, reason, by string
+		at               time.Time
+	}
+	rows, err := f.pool.Query(f.ctx, `SELECT kind, reason, retired_by, at FROM typed_row_retirement_log
+		WHERE namespace_id = 'default' AND source_ref = $1 ORDER BY at, id`, ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var starts []time.Time
+	var log []entry
 	for rows.Next() {
-		var at time.Time
-		if err := rows.Scan(&at); err != nil {
+		var e entry
+		if err := rows.Scan(&e.kind, &e.reason, &e.by, &e.at); err != nil {
 			t.Fatal(err)
 		}
-		starts = append(starts, at)
+		log = append(log, e)
 	}
 	rows.Close()
-	if len(starts) != 2 || starts[0].Before(r1) || !starts[0].Before(i1) || starts[1].Before(r2) {
-		t.Fatalf("retirement intervals recorded = %v; want two starting at/after %v and %v (first interval before reinstatement %v)",
-			starts, r1, r2, i1)
+	if len(log) != 3 ||
+		log[0].kind != "retire" || log[0].reason != domain.RetireSuperseded || log[0].by != "mapping_revision:2" ||
+		log[1].kind != "reinstate" || log[1].reason != domain.RetireSuperseded ||
+		log[2].kind != "retire" || log[2].reason != domain.RetireSourceDeleted || log[2].by != "ev-tomb-u13" ||
+		log[0].at.Before(r1) || !log[0].at.Before(i1) || log[1].at.Before(i1) || !log[1].at.Before(r2) || log[2].at.Before(r2) {
+		t.Fatalf("retirement log = %+v; want retire(superseded) at/after %v, reinstate at/after %v, retire(source_deleted) at/after %v",
+			log, r1, i1, r2)
 	}
-	// Boundary semantics (observed view, once T9's as-of read exists):
-	//   T just before r1 -> counted; T == retire time -> not counted (interval is
-	//   [retired, reinstated)); T == reinstate time -> counted again; T between
-	//   i1 and r2 -> counted; T == re-retire time and after -> not counted.
+	// The current state derived from the log: one live retirement.
+	if n := scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM typed_row_retirements
+		WHERE namespace_id = 'default' AND source_ref = '`+ref+`' AND reinstated_at IS NULL AND reason = 'source_deleted'`); n != 1 {
+		t.Fatalf("current retirement rows = %d, want the one live source_deleted retirement", n)
+	}
+
+	// The observed predicate at every boundary: intervals are [retire, reinstate).
+	counted := func(at time.Time) bool {
+		t.Helper()
+		var n int
+		if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM observations o
+			WHERE o.namespace_id = 'default' AND o.source_ref = $1`+objects.NotRetiredAt("o", "$2::timestamptz"),
+			ref, at).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	us := time.Microsecond // Postgres timestamp resolution
+	// Three separate transactions: their entries are apart by far more than
+	// the resolution, so "just before" lies inside the previous span.
+	if log[1].at.Sub(log[0].at) < 2*us || log[2].at.Sub(log[1].at) < 2*us {
+		t.Fatalf("log entries too close to probe boundaries: %+v", log)
+	}
+	for _, c := range []struct {
+		name string
+		at   time.Time
+		want bool
+	}{
+		{"just before the first retirement", log[0].at.Add(-us), true},
+		{"at the first retirement", log[0].at, false},
+		{"just before the reinstatement", log[1].at.Add(-us), false},
+		{"at the reinstatement", log[1].at, true},
+		{"just before the re-retirement", log[2].at.Add(-us), true},
+		{"at the re-retirement", log[2].at, false},
+		{"long after", log[2].at.Add(time.Hour), false},
+	} {
+		if got := counted(c.at); got != c.want {
+			t.Errorf("%s (%v): counted = %v, want %v", c.name, c.at, got, c.want)
+		}
+	}
+	// The predicate at now agrees with the derived current state (NotRetired).
+	var nowCounted int
+	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM observations o
+		WHERE o.namespace_id = 'default' AND o.source_ref = $1`+objects.NotRetired("o"), ref).Scan(&nowCounted); err != nil {
+		t.Fatal(err)
+	}
+	if nowCounted != 0 || counted(time.Now().Add(time.Minute)) {
+		t.Errorf("now: NotRetired counts %d, NotRetiredAt counts %v; both must say retired", nowCounted, counted(time.Now()))
+	}
 }
 
 // I3 Measurement context saved and filterable ("all by gauge G7") (D4).
@@ -116,9 +172,9 @@ func TestPg_A1_I3_MeasurementContextSavedAndFilterable(t *testing.T) {
 // @r<n> source refs parse; existing retirements become log entries; existing
 // declared numbers keep working sum/avg (D11) [F9, F10].
 //
-// M1-T2 (ENG-2319) owns the clocks part, which runs here. The retirement-log
-// part (M1-T3) and the aggregation part (M1-T4) are subtests still pending on
-// their tickets.
+// M1-T2 (ENG-2319) owns the clocks part, which runs here; the retirement-log
+// part (M1-T3, ENG-2322) is a subtest applying the real 0070. The aggregation
+// part (M1-T4) is a subtest still pending on its ticket.
 func TestPg_A1_I6_MigrationBackfillsClocksWithoutGuessing(t *testing.T) {
 	for _, f := range []string{"MappingRevision", "SourceRevision", "Unit", "LearnedAt", "AppliedAt", "SourceRecordedAt"} {
 		m1RequireField(t, domain.Observation{}, f)
@@ -291,8 +347,46 @@ func TestPg_A1_I6_MigrationBackfillsClocksWithoutGuessing(t *testing.T) {
 	}
 
 	t.Run("existing retirements become log entries (M1-T3)", func(t *testing.T) {
-		m1Pending(t, "ENG-2322 (M1-T3)", "no append-only retirement log yet")
-		t.Fatal("ADR-0161 I6: the reinstated ref must have log entries retire+reinstate and the retired ref retire")
+		ddl, err := os.ReadFile(filepath.Join("..", "..", "migrate", "migrations", "0070_typed_row_retirement_log.sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(ddl))
+		type entry struct {
+			kind, reason, by string
+			at               time.Time
+		}
+		logOf := func(ref string) []entry {
+			t.Helper()
+			rows, err := pool.Query(ctx, `SELECT kind, reason, retired_by, at FROM typed_row_retirement_log
+				WHERE namespace_id = 'default' AND source_ref = $1 ORDER BY at, id`, ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var out []entry
+			for rows.Next() {
+				var e entry
+				if err := rows.Scan(&e.kind, &e.reason, &e.by, &e.at); err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, e)
+			}
+			return out
+		}
+		is := func(e entry, kind, reason, by string, when time.Time) bool {
+			return e.kind == kind && e.reason == reason && e.by == by && e.at.Equal(when)
+		}
+		reinstated := logOf("x:K1:e:p@r3#rev-9")
+		if len(reinstated) != 2 ||
+			!is(reinstated[0], "retire", "superseded", "mapping_revision:4", at.Add(time.Hour)) ||
+			!is(reinstated[1], "reinstate", "superseded", "mapping_revision:4", at.Add(2*time.Hour)) {
+			t.Errorf("the reinstated ref's log = %+v, want retire at %v then reinstate at %v", reinstated, at.Add(time.Hour), at.Add(2*time.Hour))
+		}
+		retired := logOf("x:K2:e:p@r2")
+		if len(retired) != 1 || !is(retired[0], "retire", "source_deleted", "ev-tomb", at.Add(time.Hour)) {
+			t.Errorf("the retired ref's log = %+v, want one retire at %v", retired, at.Add(time.Hour))
+		}
 	})
 	t.Run("existing declared numbers stay additive (M1-T4)", func(t *testing.T) {
 		// A declaration stored before ADR-0161 (0040's table, no aggregation key):
