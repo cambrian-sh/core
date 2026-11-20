@@ -51,6 +51,9 @@ func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (domain
 	if err != nil {
 		return "", false, fmt.Errorf("event record: %w", err)
 	}
+	if err := domain.CheckTypedRowIdentity(ev.SourceRef, ev.TypedRowClocks); err != nil {
+		return "", false, fmt.Errorf("event record: %w", err)
+	}
 	// A DECLARED event type (KindSpec.EventTypes) must carry its declared roles;
 	// an undeclared type passes (ADR-0110 D2 monotonic adoption). The refusal
 	// names the constraint and wraps domain.ErrKindRefused.
@@ -77,12 +80,14 @@ func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (domain
 
 	var gotID string
 	err = tx.QueryRow(ctx, `
-		INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, source_ref, time_basis, decl_version, classification)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, source_ref, time_basis, decl_version, classification,
+			mapping_revision, source_revision, source_recorded_at, learned_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11::text, ''),$12,`+learnedAtExpr("$5::text")+`)
 		ON CONFLICT (namespace_id, source_ref) WHERE source_ref <> '' DO NOTHING
 		RETURNING id`,
 		string(id), ns, ev.Type, ev.OccurredAt.UTC(), evidenceID, ev.SourceRef, ev.TimeBasis,
 		declVersionOrNil(reg.Version()), rowClassificationArg(rowTags),
+		mappingRevisionArg(ev.MappingRevision), ev.SourceRevision, timeOrNil(ev.SourceRecordedAt),
 	).Scan(&gotID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.QueryRow(ctx,
@@ -124,6 +129,9 @@ func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observat
 	}
 	rowTags, err := domain.NormalizeRowClassification(ob.Classification)
 	if err != nil {
+		return false, fmt.Errorf("observation record: %w", err)
+	}
+	if err := domain.CheckTypedRowIdentity(ob.SourceRef, ob.TypedRowClocks); err != nil {
 		return false, fmt.Errorf("observation record: %w", err)
 	}
 	// An observation about an object of a declared kind (its entity's id stem
@@ -179,16 +187,19 @@ func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observat
 	tag, err := tx.Exec(ctx, objects.LockedInsertCTE("$17")+`
 		INSERT INTO observations (namespace_id, entity_id, predicate, value_type,
 			value_date, value_number, value_text, value_entity_id,
-			location, occurred_at, confidence, evidence_id, source_ref, time_basis, decl_version, classification)
+			location, occurred_at, confidence, evidence_id, source_ref, time_basis, decl_version, classification,
+			mapping_revision, source_revision, unit, source_recorded_at, learned_at)
 		SELECT $1::text, $2::text, $3::text, $4::text, $5::timestamptz, $6::double precision, $7::text, $8::text,
-			$9::text, $10::timestamptz, $11::double precision, $12::text, $13::text, $14::text, $15::bigint, $16::text[]
+			$9::text, $10::timestamptz, $11::double precision, $12::text, $13::text, $14::text, $15::bigint, $16::text[],
+			$18::integer, NULLIF($19::text, ''), $20::text, $21::timestamptz, `+learnedAtExpr("$12::text")+`
 		FROM l
 		ON CONFLICT (namespace_id, source_ref, occurred_at) WHERE source_ref <> '' DO NOTHING`,
 		ns, ob.EntityID, ob.Predicate, ob.Value.Type,
 		date, num, text, ent,
 		ob.Location, ob.OccurredAt.UTC(), conf, evidenceID, ob.SourceRef, ob.TimeBasis,
 		declVersionOrNil(reg.Version()), rowClassificationArg(rowTags),
-		objects.EntityLockKey(ns, ob.EntityID))
+		objects.EntityLockKey(ns, ob.EntityID),
+		mappingRevisionArg(ob.MappingRevision), ob.SourceRevision, ob.Unit, timeOrNil(ob.SourceRecordedAt))
 	if err != nil {
 		return false, err
 	}
@@ -207,7 +218,56 @@ func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observat
 
 const observationColumns = `namespace_id, entity_id, predicate, value_type,
 	value_date, value_number, value_text, value_entity_id,
-	location, occurred_at, confidence, evidence_id, source_ref, time_basis, classification`
+	location, occurred_at, confidence, evidence_id, source_ref, time_basis, classification,
+	mapping_revision, source_revision, unit, source_recorded_at, learned_at, created_at`
+
+// learnedAtExpr is the learned_at a typed-row insert writes (ADR-0161 D5): the
+// cited evidence row's receipt time (evidence.ingested_at, "when WE received
+// it", migration 0011), or the insert's own time when the row cites no evidence
+// row the store can find: then the write IS when Cambrian learned the value —
+// an upper bound, never a guess at an earlier time. Computed inside the insert
+// statement rather than passed by producers, so every producer path writes it
+// and no crash can leave a row without it (ADR-0161 X1). evidenceParam is the
+// statement's evidence-id parameter.
+func learnedAtExpr(evidenceParam string) string {
+	return `COALESCE((SELECT lev.ingested_at FROM evidence lev WHERE lev.id = ` + evidenceParam + `), now())`
+}
+
+// mappingRevisionArg stores "no mapping revision" (0) as NULL.
+func mappingRevisionArg(rev int) *int32 {
+	if rev <= 0 {
+		return nil
+	}
+	v := int32(rev)
+	return &v
+}
+
+// timeOrNil stores a zero time as NULL (unknown), never as year 1.
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
+
+// scanClocks fills the typed-row clocks from their nullable columns; NULL
+// (none or unknown) reads as the zero value.
+func scanClocks(c *domain.TypedRowClocks, rev *int32, srcRev *string, recorded, learned *time.Time, applied time.Time) {
+	if rev != nil {
+		c.MappingRevision = int(*rev)
+	}
+	if srcRev != nil {
+		c.SourceRevision = *srcRev
+	}
+	if recorded != nil {
+		c.SourceRecordedAt = *recorded
+	}
+	if learned != nil {
+		c.LearnedAt = *learned
+	}
+	c.AppliedAt = applied
+}
 
 // notRetired is the predicate every counted read of a typed row carries
 // (ADR-0147 D6): the row's source_ref has no live retirement. alias is the
@@ -260,12 +320,19 @@ func scanObservation(row pgx.Row) (*domain.Observation, error) {
 	var ob domain.Observation
 	var date *time.Time
 	var num *float64
-	var text, ent, evidenceID *string
+	var text, ent, evidenceID, srcRev, unit *string
+	var rev *int32
+	var recorded, learned *time.Time
+	var applied time.Time
 	if err := row.Scan(&ob.NamespaceID, &ob.EntityID, &ob.Predicate, &ob.Value.Type,
 		&date, &num, &text, &ent,
 		&ob.Location, &ob.OccurredAt, &ob.Confidence, &evidenceID, &ob.SourceRef, &ob.TimeBasis,
-		&ob.Classification); err != nil {
+		&ob.Classification, &rev, &srcRev, &unit, &recorded, &learned, &applied); err != nil {
 		return nil, err
+	}
+	scanClocks(&ob.TypedRowClocks, rev, srcRev, recorded, learned, applied)
+	if unit != nil {
+		ob.Unit = *unit
 	}
 	ob.Classification = rowClassificationRead(ob.Classification)
 	switch {
@@ -400,7 +467,9 @@ func (s *PgEventStore) EventsForEntities(ctx context.Context, namespace string, 
 // never scan different columns.
 func eventColumnsOn(alias string) string {
 	return alias + ".id, " + alias + ".namespace_id, " + alias + ".event_type, " + alias + ".occurred_at, " +
-		alias + ".evidence_id, " + alias + ".source_ref, " + alias + ".time_basis, " + alias + ".classification"
+		alias + ".evidence_id, " + alias + ".source_ref, " + alias + ".time_basis, " + alias + ".classification, " +
+		alias + ".mapping_revision, " + alias + ".source_revision, " + alias + ".source_recorded_at, " +
+		alias + ".learned_at, " + alias + ".created_at"
 }
 
 // scanTypedEvent scans eventColumnsOn, after any leading columns the caller selected
@@ -408,12 +477,16 @@ func eventColumnsOn(alias string) string {
 func scanTypedEvent(rows pgx.Rows, lead ...any) (domain.Event, error) {
 	var ev domain.Event
 	var id string
-	var evidenceID *string
+	var evidenceID, srcRev *string
+	var rev *int32
+	var recorded, learned *time.Time
+	var applied time.Time
 	dest := append(lead, &id, &ev.NamespaceID, &ev.Type, &ev.OccurredAt, &evidenceID, &ev.SourceRef, &ev.TimeBasis,
-		&ev.Classification)
+		&ev.Classification, &rev, &srcRev, &recorded, &learned, &applied)
 	if err := rows.Scan(dest...); err != nil {
 		return domain.Event{}, err
 	}
+	scanClocks(&ev.TypedRowClocks, rev, srcRev, recorded, learned, applied)
 	ev.Classification = rowClassificationRead(ev.Classification)
 	ev.ID = domain.EventID(id)
 	if evidenceID != nil {

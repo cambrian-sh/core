@@ -2,6 +2,8 @@ package domain
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -28,6 +30,8 @@ type Event struct {
 	// can only NARROW who sees the row, on top of what its evidence allows.
 	// nil ≡ empty. Write-once with the row; see NormalizeRowClassification.
 	Classification []string
+	// Typed-row clocks and identity columns (ADR-0161 D5) — see TypedRowClocks.
+	TypedRowClocks
 }
 
 // EventID identifies one event.
@@ -62,6 +66,105 @@ type Observation struct {
 	// can only NARROW who sees the row, on top of what its evidence allows.
 	// nil ≡ empty. Write-once with the row; see NormalizeRowClassification.
 	Classification []string
+	// Unit is the unit of the stored value (ADR-0161 D5): "" when the property
+	// declares no unit, and also on rows written before ADR-0161 (whose column
+	// is NULL — unknown). Written as given. Observations only: an event carries
+	// no value.
+	Unit string
+	// Typed-row clocks and identity columns (ADR-0161 D5) — see TypedRowClocks.
+	TypedRowClocks
+}
+
+// TypedRowClocks are the clocks and identity columns every typed row carries
+// (ADR-0161 D5, D11). A zero field means "none or unknown", never a guess:
+// rows written before ADR-0161 get theirs from a background backfill, which
+// leaves what it cannot know empty.
+type TypedRowClocks struct {
+	// MappingRevision is the ingress mapping revision that wrote the row; 0
+	// when the row came from no mapping or the revision is unknown. Written as
+	// given; when set and SourceRef is revision-qualified the two must agree
+	// (CheckTypedRowIdentity) or the write is refused.
+	MappingRevision int
+	// SourceRevision is the evidence revision the row was projected from; ""
+	// when unknown (a legacy `@r<n>` row). Written as given, and checked
+	// against a revision-qualified SourceRef like MappingRevision.
+	SourceRevision string
+	// SourceRecordedAt is when the SOURCE system itself recorded the value
+	// (ADR-0161 D5, revision 4): declared per mapping (a record's creation time
+	// for its first value, a change-log date for a later change); zero when the
+	// source gives none. Never filled from LearnedAt, the event time or a
+	// record-level change time. Written as given.
+	SourceRecordedAt time.Time
+	// LearnedAt is when Cambrian received the value: its evidence row's
+	// receipt time (evidence.ingested_at), or the write time for a row that
+	// cites no evidence. SET BY THE STORE inside the insert and ignored on
+	// input, so no producer path can omit it (ADR-0161 X1). Zero only on a
+	// pre-ADR-0161 row whose evidence row is gone (unknown).
+	LearnedAt time.Time
+	// AppliedAt is when the row was written: its insert time (created_at).
+	// Set by the store; ignored on input.
+	AppliedAt time.Time
+}
+
+// ParseRevisionQualifiedRef splits a typed-row identity written by an ingress
+// mapping (ADR-0112 §11, ADR-0147 D2): `<base>@r<mapping revision>#<source
+// revision>`, or the legacy `<base>@r<mapping revision>` written before
+// ADR-0147, whose source revision is unknown (""). ok is false for any other
+// ref (a direct writer's, an unqualified link ref). The clock backfill
+// (ADR-0161 D11) applies the same rule in SQL; TestParseRevisionQualifiedRef
+// and the backfill's Pg test pin the two to the same cases.
+func ParseRevisionQualifiedRef(ref string) (base string, mappingRevision int, sourceRevision string, ok bool) {
+	at := strings.LastIndex(ref, "@r")
+	if at <= 0 {
+		return "", 0, "", false
+	}
+	digits := ref[at+2:]
+	if hash := strings.IndexByte(digits, '#'); hash >= 0 {
+		digits, sourceRevision = digits[:hash], digits[hash+1:]
+		if sourceRevision == "" {
+			return "", 0, "", false
+		}
+	}
+	// At most 9 digits: always fits the INTEGER column.
+	if digits == "" || len(digits) > 9 {
+		return "", 0, "", false
+	}
+	n := 0
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return "", 0, "", false
+		}
+		n = n*10 + int(c-'0')
+	}
+	if n <= 0 {
+		return "", 0, "", false
+	}
+	return ref[:at], n, sourceRevision, true
+}
+
+// CheckTypedRowIdentity refuses typed-row identity columns that contradict the
+// row's revision-qualified source_ref (ADR-0161 D5). The ref is the row's
+// idempotency key; a typed column that disagreed with it would make the column
+// and the identity tell two stories. A row that sets no mapping revision, or
+// whose ref is not revision-qualified, passes.
+func CheckTypedRowIdentity(sourceRef string, c TypedRowClocks) error {
+	if c.MappingRevision < 0 {
+		return fmt.Errorf("mapping_revision %d is negative", c.MappingRevision)
+	}
+	if c.MappingRevision == 0 {
+		return nil
+	}
+	_, rev, srcRev, ok := ParseRevisionQualifiedRef(sourceRef)
+	if !ok {
+		return nil
+	}
+	if rev != c.MappingRevision {
+		return fmt.Errorf("mapping_revision %d contradicts source_ref %q (revision %d)", c.MappingRevision, sourceRef, rev)
+	}
+	if srcRev != c.SourceRevision {
+		return fmt.Errorf("source_revision %q contradicts source_ref %q (source revision %q)", c.SourceRevision, sourceRef, srcRev)
+	}
+	return nil
 }
 
 // Time bases (ADR-0147 D8). Which clock a typed row's occurred_at is.

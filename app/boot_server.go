@@ -434,6 +434,15 @@ func (b *kernelBuild) buildServer() error {
 		go consumer.Run(ctx)
 	}
 
+	// ADR-0161 D11: rows written before migration 0068 get their typed-row clocks
+	// (mapping/source revision, learned_at) from a resumable background backfill.
+	// Not behind a flag: it is the second half of that migration, and no read
+	// waits for it (an unfilled clock reads as unknown). Run returns when every
+	// table is done or the kernel stops.
+	if substrate != nil && substrate.ClockBackfill != nil {
+		go substrate.ClockBackfill.Run(ctx)
+	}
+
 	// ADR-0041: expose the kernel embedder for the agent Local Recurrent Workspace
 	// relevance ranking (the Embed RPC). Read-only; no authorization impact.
 	cambrianServer.Embedder = embedder
