@@ -240,3 +240,43 @@ func StampNewNumberAggregation(prev, next OntologyDoc) OntologyDoc {
 	}
 	return out
 }
+
+// PropertySpec returns the declaration that governs an observation of
+// predicate about entityID — the same lookup the typed writer validates with:
+// the entity's object kind (its id stem) when one is declared, otherwise the
+// reserved ObservationKind. false when neither declares the predicate (an open
+// kind's undeclared predicate included). Mapping-side unit conversion reads the
+// property's storage unit through it (ADR-0161 D2).
+func (r *KindRegistry) PropertySpec(entityID, predicate string) (ValueSpec, bool) {
+	if r == nil {
+		return ValueSpec{}, false
+	}
+	if obj, ok := r.ObjectKind(entityID); ok {
+		v, declared := obj.Predicates[predicate]
+		return v, declared
+	}
+	if spec, ok := r.kinds[ObservationKind]; ok {
+		v, declared := spec.Predicates[predicate]
+		return v, declared
+	}
+	return ValueSpec{}, false
+}
+
+// CheckObservationUnit refuses a typed row whose unit contradicts its
+// property's declared storage unit (ADR-0161 D2): a declared Quantity.Unit
+// means "values are stored in this unit", so a row in another unit was not
+// converted where it should have been — at the mapping, which owns the unit
+// catalogue (D13). Core cannot convert; it only refuses the contradiction.
+//
+// Allowed: a row with no unit ("" — none stated, as every row written before
+// ADR-0161), a row in the declared unit, and any unit on a property that
+// declares none — count-like values are stored in their source unit (D2 [F12]:
+// packaging conversions are never applied at ingest), so such a property
+// declares a quantity kind without a storage unit.
+func CheckObservationUnit(spec ValueSpec, unit string) error {
+	if unit == "" || spec.Quantity == nil || spec.Quantity.Unit == "" || unit == spec.Quantity.Unit {
+		return nil
+	}
+	return fmt.Errorf("unit %q, but the property stores %s in %q — convert at the mapping: %w",
+		unit, spec.Quantity.Kind, spec.Quantity.Unit, ErrKindRefused)
+}

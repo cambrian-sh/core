@@ -173,6 +173,13 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 			}
 		}
 	}
+	// The row's unit against the property's storage unit (ADR-0161 D2): the
+	// mapping converts, this refuses a row that was not converted.
+	if spec, declared := reg.PropertySpec(ob.EntityID, ob.Predicate); declared {
+		if err := domain.CheckObservationUnit(spec, ob.Unit); err != nil {
+			return false, fmt.Errorf("observation record %s/%s: %w", ob.EntityID, ob.Predicate, err)
+		}
+	}
 	date, num, text, ent, ok := typedValueColumns(ob.Value)
 	if !ok {
 		return false, fmt.Errorf("observation record: unknown value type %q", ob.Value.Type)
