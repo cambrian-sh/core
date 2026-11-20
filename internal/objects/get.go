@@ -134,7 +134,7 @@ func readObjectRow(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, s
 		op := domain.ObjectProperty{Property: p.Name, Value: v}
 		if raw, ok := vals[4+2*i].(map[string]any); ok {
 			pv := decodeProv(raw)
-			op.Source, op.At, op.EvidenceID = pv.Source, pv.at(), pv.Evidence
+			op.Source, op.At, op.EvidenceID, op.Measurement = pv.Source, pv.at(), pv.Evidence, pv.Measurement
 			if pv.Conflict {
 				conflicted[p.Name] = len(view.Properties)
 			}
@@ -188,6 +188,7 @@ func readExtras(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, spec
 		}
 		view.Extras = append(view.Extras, domain.ObjectProperty{
 			Property: key, Value: v, Source: pv.Source, At: pv.at(), EvidenceID: pv.Evidence, Conflict: pv.Conflict,
+			Measurement: pv.Measurement,
 		})
 	}
 	return rows.Err()

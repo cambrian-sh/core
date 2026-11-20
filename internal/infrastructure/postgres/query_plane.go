@@ -306,7 +306,22 @@ func obsRow(ob *domain.Observation) domain.QueryRow {
 	if ob.TimeBasis != "" {
 		row["time_basis"] = ob.TimeBasis
 	}
+	// How the value was measured (ADR-0161 D4), only when the row states it.
+	if ob.Measurement != nil {
+		row["measurement"] = ob.Measurement
+	}
 	return row
+}
+
+// instrumentCond is the measurement-instrument filter of a point/history read
+// (KnowledgeQuery.Instrument, ADR-0161 D4); "" when unset. It appends its
+// argument to args.
+func instrumentCond(q domain.KnowledgeQuery, alias string, args *[]any) string {
+	if q.Instrument == "" {
+		return ""
+	}
+	*args = append(*args, q.Instrument)
+	return fmt.Sprintf(" AND %s.measurement ->> 'instrument' = $%d", alias, len(*args))
 }
 
 // point — ENFORCED in SQL: the answer is the latest observation the caller may
@@ -319,7 +334,7 @@ func obsRow(ob *domain.Observation) domain.QueryRow {
 // T-20261107-substratelane-pointlookup-history). Only ScopeMaintenance, which
 // filters nothing, keeps the store's own PointLookup.
 func (p *PgQueryPlane) point(ctx context.Context, q domain.KnowledgeQuery, scope *domain.TagPredicate) ([]domain.QueryRow, error) {
-	if scope.Unfiltered() && !q.IncludeRetired {
+	if scope.Unfiltered() && !q.IncludeRetired && q.Instrument == "" {
 		ob, err := p.events.PointLookup(ctx, defaultNamespace, q.EntityID, q.Predicate)
 		if err != nil || ob == nil {
 			return nil, err
@@ -329,9 +344,10 @@ func (p *PgQueryPlane) point(ctx context.Context, q domain.KnowledgeQuery, scope
 	args := []any{defaultNamespace, q.EntityID, q.Predicate}
 	scopeCond, extra := sqlfence.TypedRowExists(scope, "observations.evidence_id", "observations.classification", len(args))
 	args = append(args, extra...)
+	instCond := instrumentCond(q, "observations", &args)
 	ob, err := scanObservation(p.pool.QueryRow(ctx, `
 		SELECT `+observationColumns+` FROM observations
-		WHERE namespace_id=$1 AND entity_id=$2 AND predicate=$3`+scopeCond+retiredCond(q, "observations")+`
+		WHERE namespace_id=$1 AND entity_id=$2 AND predicate=$3`+scopeCond+instCond+retiredCond(q, "observations")+`
 		ORDER BY occurred_at DESC, id DESC LIMIT 1`, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -409,11 +425,12 @@ func (p *PgQueryPlane) history(ctx context.Context, q domain.KnowledgeQuery, sco
 	args := []any{defaultNamespace, q.EntityID, q.Predicate, q.From.UTC(), q.To.UTC()}
 	scopeCond, extra := sqlfence.TypedRowExists(scope, "observations.evidence_id", "observations.classification", len(args))
 	args = append(args, extra...)
+	instCond := instrumentCond(q, "observations", &args)
 	args = append(args, limit)
 	sqlRows, err := p.pool.Query(ctx, `
 		SELECT `+observationColumns+` FROM observations
 		WHERE namespace_id=$1 AND entity_id=$2 AND predicate=$3
-		  AND occurred_at >= $4 AND occurred_at < $5`+scopeCond+retiredCond(q, "observations")+`
+		  AND occurred_at >= $4 AND occurred_at < $5`+scopeCond+instCond+retiredCond(q, "observations")+`
 		ORDER BY occurred_at, id LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, err

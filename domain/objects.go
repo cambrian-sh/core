@@ -178,6 +178,9 @@ type ObjectProperty struct {
 	EvidenceID   string
 	Conflict     bool
 	Alternatives []ObjectAlternative
+	// Measurement is how the current value was measured (ADR-0161 D4), when
+	// its observation stated it; nil otherwise.
+	Measurement *MeasurementContext
 }
 
 // ObjectAlternative is another source's current value for a property.

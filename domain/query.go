@@ -147,6 +147,12 @@ type KnowledgeQuery struct {
 	// plane reads as (authz.QueryKnowledgeFunc); Validate refuses it on every
 	// other shape.
 	IncludeRetired bool
+
+	// Instrument keeps only observations measured by this instrument (their
+	// MeasurementContext.Instrument, ADR-0161 D4: "all by gauge G7"); rows
+	// whose measurement names no instrument are left out. Point and history
+	// only; "" = no filter.
+	Instrument string
 }
 
 // ErrRetiredOperatorOnly refuses IncludeRetired for a principal that is not the
@@ -393,6 +399,10 @@ func (q KnowledgeQuery) Validate() error {
 	if q.Actor == ResolutionActorAll {
 		return cannot("actor %q names the cross-actor resolution rows, not an actor — "+
 			"leave actor empty and set the kind's policy to read them", ResolutionActorAll)
+	}
+	if q.Instrument != "" && q.Kind != QueryPoint && q.Kind != QueryHistory {
+		return cannot("instrument filters observations by their measurement context and is expressible "+
+			"only for point and history — not for kind %q", q.Kind)
 	}
 	if q.IncludeRetired && !q.SupportsIncludeRetired() {
 		return cannot("include_retired is expressible only for point, history and events, "+

@@ -71,6 +71,9 @@ type Observation struct {
 	// is NULL — unknown). Written as given. Observations only: an event carries
 	// no value.
 	Unit string
+	// Measurement is how the value was measured (ADR-0161 D4); nil = not
+	// stated. RecordObservation refuses an invalid one (MeasurementContext.Validate).
+	Measurement *MeasurementContext
 	// Typed-row clocks and identity columns (ADR-0161 D5) — see TypedRowClocks.
 	TypedRowClocks
 }

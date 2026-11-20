@@ -13,9 +13,12 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,13 +161,68 @@ func TestPg_A1_U13_RetirementLogKeepsEveryInterval(t *testing.T) {
 
 // I3 Measurement context saved and filterable ("all by gauge G7") (D4).
 func TestPg_A1_I3_MeasurementContextSavedAndFilterable(t *testing.T) {
-	m1Pending(t, "ENG-2325 (M1-T7)", "no measurement-context column on observations")
 	m1RequireField(t, domain.Observation{}, "Measurement")
-	// Intended: RecordObservation x3 with Measurement{Instrument: "gauge/G7", N: 5,
-	// Spread: 0.01, Statistic: "mean"} on two and gauge/G9 on one; read back via
-	// History -> each row's context equal to what was written; a history /
-	// series read filtered by instrument gauge/G7 returns exactly the two;
-	// an invalid context (N: 0) is refused by RecordObservation with the reason.
+	f := newValueIdentityFixture(t)
+	const entity = "vi-l0/part-i3"
+	ev := f.evidenceRow(t, "P-I3", "rev-a")
+	g7 := domain.MeasurementContext{Instrument: "gauge/G7", N: 5, Spread: 0.01, Statistic: "mean",
+		Window: time.Minute, Uncertainty: 0.004, UncertaintyKind: "expanded_k2"}
+	g9 := domain.MeasurementContext{Instrument: "gauge/G9", N: 1, InstrumentStatus: "calibration/CAL-9"}
+	write := func(i int, m *domain.MeasurementContext) error {
+		_, err := f.events.RecordObservation(f.ctx, domain.Observation{
+			NamespaceID: "default", EntityID: entity, Predicate: "diameter",
+			Value: domain.StatementValue{Type: "number", Number: 25 + float64(i)/100}, OccurredAt: f.at.Add(time.Duration(i) * time.Minute),
+			Confidence: 1, EvidenceID: ev, SourceRef: fmt.Sprintf("%s:P-I3:%s:diameter:%d", viPrefix, entity, i),
+			TimeBasis: domain.TimeBasisEvent, Measurement: m,
+		})
+		return err
+	}
+	for i, m := range []*domain.MeasurementContext{&g7, &g9, &g7} {
+		if err := write(i, m); err != nil {
+			t.Fatalf("observation %d: %v", i, err)
+		}
+	}
+	// An invalid context is refused with its reason, and nothing is stored.
+	if err := write(3, &domain.MeasurementContext{N: 0}); err == nil || !errors.Is(err, domain.ErrMeasurementInvalid) ||
+		!strings.Contains(err.Error(), "n must be > 0") {
+		t.Fatalf("N: 0 = %v, want the measurement refusal naming n", err)
+	}
+
+	hist, err := f.events.History(f.ctx, "default", entity, "diameter", f.at.Add(-time.Hour), f.at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.MeasurementContext{g7, g9, g7}
+	if len(hist) != len(want) {
+		t.Fatalf("history = %d rows, want %d (the refused row must not be stored)", len(hist), len(want))
+	}
+	for i, ob := range hist {
+		if ob.Measurement == nil || !reflect.DeepEqual(*ob.Measurement, want[i]) {
+			t.Errorf("row %d measurement = %+v, want %+v", i, ob.Measurement, want[i])
+		}
+	}
+
+	// The query plane's history filtered by instrument returns exactly the two
+	// gauge/G7 rows, each carrying its context.
+	rows := f.query(t, domain.KnowledgeQuery{Kind: domain.QueryHistory, EntityID: entity, Predicate: "diameter",
+		From: f.at.Add(-time.Hour), To: f.at.Add(time.Hour), Instrument: "gauge/G7"})
+	if len(rows) != 2 {
+		t.Fatalf("history by gauge/G7 = %d rows %v, want 2", len(rows), rows)
+	}
+	for _, r := range rows {
+		m, ok := r["measurement"].(*domain.MeasurementContext)
+		if !ok || m.Instrument != "gauge/G7" || m.N != 5 || m.Statistic != "mean" {
+			t.Errorf("row measurement = %#v, want gauge/G7 n=5 mean", r["measurement"])
+		}
+	}
+	if rows := f.query(t, domain.KnowledgeQuery{Kind: domain.QueryPoint, EntityID: entity, Predicate: "diameter",
+		Instrument: "gauge/G9"}); len(rows) != 1 || rows[0]["value_number"] != 25.01 {
+		t.Errorf("point by gauge/G9 = %v, want the one G9 reading 25.01", rows)
+	}
+	// Refused on a shape that reads no observations.
+	if err := (domain.KnowledgeQuery{Kind: domain.QueryEvents, EntityID: entity, Instrument: "gauge/G7"}).Validate(); err == nil {
+		t.Error("instrument on an events query must be refused")
+	}
 }
 
 // I6 Migration on a pre-migration database: existing rows get their clocks by
@@ -222,6 +280,13 @@ func TestPg_A1_I6_MigrationBackfillsClocksWithoutGuessing(t *testing.T) {
 		('x:K2:e:p@r2', 'source_deleted', 'ev-tomb', $1, NULL)`, at.Add(time.Hour), at.Add(2*time.Hour))
 
 	ddl, err := os.ReadFile(filepath.Join("..", "..", "migrate", "migrations", "0068_typed_row_clocks.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(string(ddl))
+	// 0071 (ADR-0161 D4) adds the measurement column the store's read columns
+	// name; it changes no existing row.
+	ddl, err = os.ReadFile(filepath.Join("..", "..", "migrate", "migrations", "0071_observation_measurement.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,6 +54,10 @@ type Candidate struct {
 	// item's value (items carry their own classification in Tags).
 	RowTags    []string
 	EvidenceID string
+	// Measurement is how an observation's value was measured (ADR-0161 D4),
+	// shown with the current value; nil when not stated and for items. It
+	// never ranks.
+	Measurement *domain.MeasurementContext
 }
 
 // Property is one property's current value: the winning candidate, and whether

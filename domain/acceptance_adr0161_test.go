@@ -18,7 +18,9 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 // m1RedEnv switches every pending acceptance test of this package from "skip"
@@ -89,20 +91,38 @@ func TestA1_U7_MinMaxRefusesSpecLimitsFlag(t *testing.T) {
 // U8 Measurement context validates (n > 0, spread >= 0, known statistic names,
 // uncertainty kind) (D4).
 func TestA1_U8_MeasurementContextValidates(t *testing.T) {
-	m1Pending(t, "ENG-2325 (M1-T7)", "D4 measurement context: no typed struct on Observation and no validator")
 	m1RequireField(t, Observation{}, "Measurement")
-	// Intended table, once D4 lands (Observation.Measurement *MeasurementContext,
-	// MeasurementContext.Validate() error):
-	//   {N: 0}                                   -> refused ("n must be > 0")
-	//   {N: 5, Spread: -0.1}                     -> refused ("spread must be >= 0")
-	//   {N: 5, Statistic: "median_of_means"}     -> refused (unknown statistic; known:
-	//                                               mean, median, min, max, last, sum, stddev)
-	//   {Uncertainty: 0.01, UncertaintyKind: "?"} -> refused (unknown uncertainty kind;
-	//                                               known: standard, expanded_k2, range)
-	//   {N: 60, Spread: 0.02, Statistic: "mean", Window: time.Minute,
-	//    Instrument: "gauge/G7", Uncertainty: 0.004, UncertaintyKind: "expanded_k2"} -> valid
-	//   nil context                              -> valid (optional at ingest)
+	for _, c := range []struct {
+		name string
+		m    *MeasurementContext
+		want string // "" = valid; else a substring of the refusal
+	}{
+		{"n zero", &MeasurementContext{N: 0}, "n must be > 0"},
+		{"negative spread", &MeasurementContext{N: 5, Spread: -0.1}, "spread must be >= 0"},
+		{"unknown statistic", &MeasurementContext{N: 5, Statistic: "median_of_means"}, "unknown statistic"},
+		{"unknown uncertainty kind", &MeasurementContext{N: 1, Uncertainty: 0.01, UncertaintyKind: "?"}, "unknown uncertainty kind"},
+		{"uncertainty without kind", &MeasurementContext{N: 1, Uncertainty: 0.01}, "unknown uncertainty kind"},
+		{"detection limits reversed", &MeasurementContext{N: 1, DetectionLow: ptrF(2), DetectionHigh: ptrF(1)}, "detection_low"},
+		{"valid full", &MeasurementContext{N: 60, Spread: 0.02, Statistic: "mean", Window: time.Minute,
+			Instrument: "gauge/G7", Uncertainty: 0.004, UncertaintyKind: "expanded_k2"}, ""},
+		{"nil context", nil, ""},
+	} {
+		err := c.m.Validate()
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: refused %v, want valid", c.name, err)
+		case c.want != "" && (err == nil || !errors.Is(err, ErrMeasurementInvalid) || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: Validate = %v, want a refusal containing %q", c.name, err, c.want)
+		}
+	}
+	// The unknown-statistic refusal names the known ones.
+	if err := (&MeasurementContext{N: 5, Statistic: "median_of_means"}).Validate(); err == nil ||
+		!strings.Contains(err.Error(), "known: last, max, mean, median, min, stddev, sum") {
+		t.Errorf("unknown statistic refusal = %v, want the known names listed", err)
+	}
 }
+
+func ptrF(f float64) *float64 { return &f }
 
 // U12 Ontology change classes: adding D1 fields to an unpopulated property is
 // non-breaking; changing temporal, quantity kind, unit or origin of a populated

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -146,6 +147,10 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 	if err := domain.CheckTypedRowIdentity(ob.SourceRef, ob.TypedRowClocks); err != nil {
 		return false, fmt.Errorf("observation record: %w", err)
 	}
+	measurement, err := measurementArg(ob.Measurement)
+	if err != nil {
+		return false, fmt.Errorf("observation record: %w", err)
+	}
 	// An observation about an object of a declared kind (its entity's id stem
 	// is the kind's prefix) validates against that kind (ADR-0149 D3): strict
 	// refuses an undeclared predicate, open keeps it. Any other observation
@@ -205,10 +210,10 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 		INSERT INTO observations (namespace_id, entity_id, predicate, value_type,
 			value_date, value_number, value_text, value_entity_id,
 			location, occurred_at, confidence, evidence_id, source_ref, time_basis, decl_version, classification,
-			mapping_revision, source_revision, unit, source_recorded_at, learned_at)
+			mapping_revision, source_revision, unit, source_recorded_at, learned_at, measurement)
 		SELECT $1::text, $2::text, $3::text, $4::text, $5::timestamptz, $6::double precision, $7::text, $8::text,
 			$9::text, $10::timestamptz, $11::double precision, $12::text, $13::text, $14::text, $15::bigint, $16::text[],
-			$18::integer, NULLIF($19::text, ''), $20::text, $21::timestamptz, `+learnedAtExpr("$12::text")+`
+			$18::integer, NULLIF($19::text, ''), $20::text, $21::timestamptz, `+learnedAtExpr("$12::text")+`, $22::jsonb
 		FROM l
 		ON CONFLICT (namespace_id, source_ref, occurred_at) WHERE source_ref <> '' DO NOTHING`,
 		ns, ob.EntityID, ob.Predicate, ob.Value.Type,
@@ -216,7 +221,7 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 		ob.Location, ob.OccurredAt.UTC(), conf, evidenceID, ob.SourceRef, ob.TimeBasis,
 		declVersionOrNil(reg.Version()), rowClassificationArg(rowTags),
 		objects.EntityLockKey(ns, ob.EntityID),
-		mappingRevisionArg(ob.MappingRevision), ob.SourceRevision, ob.Unit, timeOrNil(ob.SourceRecordedAt))
+		mappingRevisionArg(ob.MappingRevision), ob.SourceRevision, ob.Unit, timeOrNil(ob.SourceRecordedAt), measurement)
 	if err != nil {
 		return false, err
 	}
@@ -233,7 +238,7 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 const observationColumns = `namespace_id, entity_id, predicate, value_type,
 	value_date, value_number, value_text, value_entity_id,
 	location, occurred_at, confidence, evidence_id, source_ref, time_basis, classification,
-	mapping_revision, source_revision, unit, source_recorded_at, learned_at, created_at`
+	mapping_revision, source_revision, unit, source_recorded_at, learned_at, created_at, measurement`
 
 // learnedAtExpr is the learned_at a typed-row insert writes (ADR-0161 D5): the
 // cited evidence row's receipt time (evidence.ingested_at, "when WE received
@@ -245,6 +250,30 @@ const observationColumns = `namespace_id, entity_id, predicate, value_type,
 // statement's evidence-id parameter.
 func learnedAtExpr(evidenceParam string) string {
 	return `COALESCE((SELECT lev.ingested_at FROM evidence lev WHERE lev.id = ` + evidenceParam + `), now())`
+}
+
+// measurementArg validates an observation's measurement context (ADR-0161
+// D4) and renders it for the JSONB column; nil stores NULL (not stated).
+func measurementArg(m *domain.MeasurementContext) ([]byte, error) {
+	if m == nil {
+		return nil, nil
+	}
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	return json.Marshal(m)
+}
+
+// measurementRead decodes the stored measurement context; NULL = nil.
+func measurementRead(raw []byte) (*domain.MeasurementContext, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var m domain.MeasurementContext
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("observation measurement: %w", err)
+	}
+	return &m, nil
 }
 
 // mappingRevisionArg stores "no mapping revision" (0) as NULL.
@@ -338,12 +367,18 @@ func scanObservation(row pgx.Row) (*domain.Observation, error) {
 	var rev *int32
 	var recorded, learned *time.Time
 	var applied time.Time
+	var measurement []byte
 	if err := row.Scan(&ob.NamespaceID, &ob.EntityID, &ob.Predicate, &ob.Value.Type,
 		&date, &num, &text, &ent,
 		&ob.Location, &ob.OccurredAt, &ob.Confidence, &evidenceID, &ob.SourceRef, &ob.TimeBasis,
-		&ob.Classification, &rev, &srcRev, &unit, &recorded, &learned, &applied); err != nil {
+		&ob.Classification, &rev, &srcRev, &unit, &recorded, &learned, &applied, &measurement); err != nil {
 		return nil, err
 	}
+	m, err := measurementRead(measurement)
+	if err != nil {
+		return nil, err
+	}
+	ob.Measurement = m
 	scanClocks(&ob.TypedRowClocks, rev, srcRev, recorded, learned, applied)
 	if unit != nil {
 		ob.Unit = *unit

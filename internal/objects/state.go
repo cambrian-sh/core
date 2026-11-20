@@ -316,7 +316,8 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 	rows, err := tx.Query(ctx, `
 		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type)
 			o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id,
-			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE(o.evidence_id, ''), o.classification
+			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE(o.evidence_id, ''), o.classification,
+			o.measurement
 		FROM observations o
 		LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE o.namespace_id = $1 AND o.entity_id = $2`+NotRetired("o")+`
@@ -328,11 +329,20 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 		var c Candidate
 		var id int64
 		var tags, parties, rowTags []string
+		var measurement []byte
 		if err := scanValue(rows, &c, func(v ...any) []any {
-			return append([]any{&id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags)...)
+			return append([]any{&id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags, &measurement)...)
 		}); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if len(measurement) > 0 {
+			var m domain.MeasurementContext
+			if err := json.Unmarshal(measurement, &m); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("objects: measurement of observation %d: %w", id, err)
+			}
+			c.Measurement = &m
 		}
 		c.ID = fmt.Sprintf("o%020d", id)
 		c.Tags, c.Parties = tags, parties
@@ -438,11 +448,14 @@ type provenance struct {
 	// byte-identical to one written before row format 3.
 	RowTags  []string `json:"row_tags,omitempty"`
 	Conflict bool     `json:"conflict"`
+	// Measurement is the current value's measurement context (ADR-0161 D4).
+	// omitempty: a value without one is byte-identical to before.
+	Measurement *domain.MeasurementContext `json:"m,omitempty"`
 }
 
 func provOf(p Property) provenance {
 	return provenance{Source: p.Source, At: p.At.UTC().Format(time.RFC3339Nano), ID: p.ID,
-		Evidence: p.EvidenceID, Conflict: p.Conflict}
+		Evidence: p.EvidenceID, Conflict: p.Conflict, Measurement: p.Measurement}
 }
 
 // columnValue is a typed value as its column's parameter.
