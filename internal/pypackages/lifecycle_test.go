@@ -24,7 +24,9 @@ var dateutilLock = domain.PythonPackageLock{Entries: []domain.PythonLockEntry{
 // inside the window.
 func (h *harness) approveRuntime(agent string, pkg domain.PythonPackage) RequestResult {
 	h.t.Helper()
+	answered := make(chan struct{})
 	go func() {
+		defer close(answered)
 		for i := 0; i < 400; i++ {
 			for _, it := range h.pending() {
 				if strings.Contains(it.ToolName, pkg.Name) {
@@ -36,6 +38,9 @@ func (h *harness) approveRuntime(agent string, pkg domain.PythonPackage) Request
 		}
 	}()
 	r := h.request(agent, pkg, 10*time.Second)
+	// Join the approver first: the hub runs onApproved inside Answer, and its
+	// background install must be counted before the wait (ENG-2400).
+	<-answered
 	h.svc.wg.Wait()
 	return r
 }

@@ -99,7 +99,17 @@ type Service struct {
 	agentMu   map[string]*sync.Mutex
 	resolved  map[string]resolution // agent|pkg|base generation → resolution (one per process)
 
-	wg sync.WaitGroup // background installs started by approvals; Stop waits
+	// wg counts background installs started by approvals; Stop waits.
+	// bgMu orders every wg.Add against Stop: sync.WaitGroup forbids an Add
+	// from zero concurrent with Wait, and the hub runs onApproved whenever an
+	// Operator answers, shutdown included (ENG-2400). After Stop (stopped)
+	// an approval is still recorded but starts no install; the agent's next
+	// spawn installs the layer. A plain mutex around Wait was rejected: an
+	// approval arriving mid-shutdown would then start a goroutine that
+	// outlives Stop.
+	wg      sync.WaitGroup
+	bgMu    sync.Mutex
+	stopped bool
 
 	// gcMu keeps the env's GC from deleting a layer while a package check is
 	// choosing or building one (P5): every ensureLocked holds it shared, a GC
@@ -138,8 +148,14 @@ func New(store domain.PythonPackageStore, hub Hub, env Env, cfg Config) (*Servic
 	return s, nil
 }
 
-// Stop waits for background installs started by approvals.
-func (s *Service) Stop() { s.wg.Wait() }
+// Stop waits for background installs started by approvals; approvals
+// answered afterwards start none (see bgMu).
+func (s *Service) Stop() {
+	s.bgMu.Lock()
+	s.stopped = true
+	s.bgMu.Unlock()
+	s.wg.Wait()
+}
 
 func (s *Service) lockAgent(agent string) func() {
 	s.mu.Lock()
@@ -660,7 +676,14 @@ func (s *Service) onApproved(ctx context.Context, it domain.ApprovalItem) error 
 		return nil
 	}
 	agent := it.AgentID
+	s.bgMu.Lock()
+	if s.stopped {
+		s.bgMu.Unlock()
+		slog.InfoContext(ctx, "ADR-0157 D7: service stopping; the agent's next spawn installs the approved package", "agent", agent, "approval", it.ID)
+		return nil
+	}
 	s.wg.Add(1)
+	s.bgMu.Unlock()
 	go func() {
 		defer s.wg.Done()
 		bctx := context.WithoutCancel(ctx)

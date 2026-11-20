@@ -449,6 +449,48 @@ func TestApprovalInstallsInTheBackground(t *testing.T) {
 	}
 }
 
+// ENG-2400: an approval answered while the service is stopping is recorded
+// but starts no background install (sync.WaitGroup forbids an Add concurrent
+// with Stop's Wait); the agent's next spawn installs the layer.
+func TestApprovalAfterStop_RecordsButStartsNoInstall(t *testing.T) {
+	h := newHarness(t)
+	h.svc.cfg.Base = func() (pyenv.Interpreter, error) { return base1, nil }
+	h.svc.cfg.Declared = func(context.Context, string) []domain.PythonPackage { return []domain.PythonPackage{polars} }
+	_, _ = h.ensure("analyst", polars)
+	h.svc.Stop()
+	if err := h.answer(h.pending()[0].ID, true, domain.OperatorApprover("op-1")); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.Stop()
+	if _, builds := h.env.counts(); builds != 0 {
+		t.Fatalf("a stopped service must not start a background install, builds=%d", builds)
+	}
+	recs := h.store.filter(func(r domain.PythonPackageApproval) bool { return r.State == domain.PythonPackageApproved })
+	if len(recs) != 1 {
+		t.Fatalf("the approval is still recorded: %+v", recs)
+	}
+	if l, err := h.ensure("analyst", polars); err != nil || l.Dir == "" {
+		t.Fatalf("the next spawn installs the approved package: %+v %v", l, err)
+	}
+}
+
+// ENG-2400: Stop racing approvals never trips the WaitGroup (run with -race).
+func TestStopConcurrentWithApprovals_NoRace(t *testing.T) {
+	h := newHarness(t)
+	h.svc.cfg.Base = func() (pyenv.Interpreter, error) { return base1, nil }
+	h.svc.cfg.Declared = func(context.Context, string) []domain.PythonPackage { return []domain.PythonPackage{polars} }
+	_, _ = h.ensure("analyst", polars)
+	id := h.pending()[0].ID
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = h.answer(id, true, domain.OperatorApprover("op-1"))
+	}()
+	h.svc.Stop()
+	<-done
+	h.svc.Stop()
+}
+
 // Current refuses a layer checked on another base generation.
 func TestCurrentRefusesAnotherBase(t *testing.T) {
 	h := newHarness(t)
