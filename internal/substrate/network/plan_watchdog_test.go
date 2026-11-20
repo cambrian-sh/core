@@ -251,21 +251,33 @@ func requireCeilingTimeout(t *testing.T, resp *pb.Handoff, err error) string {
 
 // A plan whose steps keep making progress runs well past several idle windows (the
 // scaled stand-in for the old 120 s cap) and is not cut.
+//
+// Progress here is only the step boundaries, so the gap between two boundaries is
+// the step's own work plus the dispatch around it. A 300 ms window over 100 ms
+// steps still flaked under -race on a loaded machine — "plan idle for 336ms, limit
+// 300ms" (T-20261120-testexecute, ENG-2395; before it 158 ms of 150 ms,
+// T-20261108-testexecute): the dispatch around a step, not the step, ate the
+// slack. The window is now 15x the step's work, leaving 700 ms per boundary for
+// scheduler and race-detector stalls (the ENG-761 ratio rule of the unit test
+// above), and the plan is made long enough to outlive three such windows; the
+// assertion stays about progress, not timing.
 func TestExecute_PlanThatKeepsMakingProgressOutlivesTheIdleWindow(t *testing.T) {
 	t.Parallel()
+	const (
+		stepWork = 50 * time.Millisecond
+		idle     = 15 * stepWork // 750 ms
+		windows  = 3
+		steps    = windows*int(idle/stepWork) + 5 // 50 steps: at least 2.5 s of work
+	)
 	caller := callerFunc(func(ctx context.Context, agentID string, _ *domain.Handoff, _ string) (*domain.Handoff, error) {
-		// Each step: 1/3 of an idle window of work. It was 100 ms of a 150 ms window,
-		// which a loaded machine (the whole tree under `go test`, Windows) stretched
-		// past the window — "plan idle for 158ms, limit 150ms" (T-20261108-testexecute).
-		// 200 ms of slack per step keeps the assertion about progress, not timing.
 		select {
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(stepWork):
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 		return okHandoff(agentID), nil
 	})
-	s := watchdogServer(t, 10, config.PlanConfig{PlanIdleTimeoutMs: 300, PlanMaxDurationMs: 60000}, caller, nil)
+	s := watchdogServer(t, steps, config.PlanConfig{PlanIdleTimeoutMs: int(idle / time.Millisecond), PlanMaxDurationMs: 60000}, caller, nil)
 	start := time.Now()
 	resp, err := s.Execute(t.Context(), &pb.Handoff{Payload: &pb.Object{Data: []byte("go")}})
 	if err != nil {
@@ -274,8 +286,8 @@ func TestExecute_PlanThatKeepsMakingProgressOutlivesTheIdleWindow(t *testing.T) 
 	if resp.Metadata[PlanTimedOutKey] == "true" || resp.Metadata["_partial_plan"] == "true" {
 		t.Fatalf("plan was cut: %v", resp.Metadata)
 	}
-	if took := time.Since(start); took < 900*time.Millisecond {
-		t.Fatalf("plan took %s; the test needs it to outlive 3 idle windows", took)
+	if took := time.Since(start); took < windows*idle {
+		t.Fatalf("plan took %s; the test needs it to outlive %d idle windows (%s)", took, windows, windows*idle)
 	}
 }
 
