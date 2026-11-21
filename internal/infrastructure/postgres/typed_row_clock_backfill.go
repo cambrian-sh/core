@@ -31,9 +31,10 @@ import (
 //
 // Migration 0079 (ADR-0147 D17, ENG-2475) finishes whatever it has not reached
 // and marks both tables done before 0080 drops source_ref, so on a database at
-// 0080 Step only reads its finished progress row: the batch statement below,
-// which parses source_ref, runs only on a schema older than 0080 (its tests'
-// scratch schemas).
+// 0080 Step only reads its finished progress row. Should that row be missing,
+// Step finds no pending row and finishes at once: the batch statement below,
+// which parses source_ref, runs only while pending rows exist, which happens
+// only on a schema older than 0080 (its tests' scratch schemas).
 type PgTypedRowClockBackfill struct {
 	pool *pgxpool.Pool
 	// BatchSize is how many rows one transaction walks; <= 0 means
@@ -112,6 +113,22 @@ func (b *PgTypedRowClockBackfill) Step(ctx context.Context, table string) (Clock
 		if doneAt != nil {
 			step.Done = true
 			return nil
+		}
+		// No pending row left means nothing is owed: finish without the batch
+		// statement. On a schema at 0080 or later this is always the case (0079
+		// filled every clock and no new row is ever pending), so a missing or
+		// unfinished progress row never makes the kernel parse the dropped
+		// source_ref (ENG-2580).
+		var anyPending bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+table+`
+			WHERE clocks_backfill_pending)`).Scan(&anyPending); err != nil {
+			return err
+		}
+		if !anyPending {
+			step.Done, step.Finished = true, true
+			_, err := tx.Exec(ctx, `UPDATE typed_row_clock_backfill
+				SET done_at = now(), updated_at = now() WHERE table_name = $1`, table)
+			return err
 		}
 		// The first batch starts before every key: '' for text ids, 0 for the
 		// identity ids (which start at 1).
