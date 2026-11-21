@@ -51,8 +51,23 @@ func viewPredicate(a, t, view string) string {
 		return " AND " + a + ".created_at <= " + t + " AND " + learnedExpr(a) + " <= " + t +
 			" AND (" + neverRetired(a) + " OR TRUE" + NotRetiredAt(a, t) + ")"
 	case domain.ObjectViewReconstructed:
-		return " AND " + learnedExpr(a) + " <= " + t +
-			` AND NOT EXISTS (SELECT 1 FROM typed_row_retirements rt
+		return " AND " + learnedExpr(a) + " <= " + t + currentRevisionRetirements(a, t)
+	case viewKnownExclude, viewKnownEstimate, viewKnownAdmit:
+		return " AND " + knownCountsFrom(a, view) + " <= " + t + currentRevisionRetirements(a, t)
+	default:
+		return NotRetired(a)
+	}
+}
+
+// currentRevisionRetirements is the retirement part of the reconstructed and
+// known views: a's identity is not retired as 'superseded' now, and no
+// 'source_deleted' interval covers t, a deletion counting from its
+// tombstone's learned time. In the known view that is the tombstone's
+// known-at too: an evidence row carries no recording time of its own
+// (ADR-0161 D6 revision 7, "a source_deleted retirement applies when its
+// tombstone's known-at ≤ T").
+func currentRevisionRetirements(a, t string) string {
+	return ` AND NOT EXISTS (SELECT 1 FROM typed_row_retirements rt
 			WHERE ` + RetirementMatches("rt", a) + `
 			  AND rt.reinstated_at IS NULL AND rt.reason = '` + domain.RetireSuperseded + `')
 		  AND (` + neverRetired(a) + ` OR NOT EXISTS (SELECT 1 FROM (SELECT rl.kind, rl.reason FROM typed_row_retirement_log rl
@@ -61,9 +76,110 @@ func viewPredicate(a, t, view string) string {
 			  AND COALESCE(tomb.ingested_at, rl.at) <= ` + t + `
 			ORDER BY COALESCE(tomb.ingested_at, rl.at) DESC, rl.id DESC LIMIT 1) last_rl
 			WHERE last_rl.kind = 'retire' AND last_rl.reason = '` + domain.RetireSourceDeleted + `'))`
-	default:
-		return NotRetired(a)
+}
+
+// The known view (ADR-0161 D6 revision 7) as internal history views: the
+// public view "known" with its `unrecorded` option folded in, so every
+// history read that takes a view takes the option with it.
+const (
+	viewKnownExclude  = domain.ObjectViewKnown
+	viewKnownEstimate = domain.ObjectViewKnown + ":" + domain.ObjectUnrecordedEstimate
+	viewKnownAdmit    = domain.ObjectViewKnown + ":" + domain.ObjectUnrecordedAdmit
+)
+
+// historyView validates a public (view, unrecorded) pair and returns the
+// internal history view.
+func historyView(view, unrecorded string) (string, error) {
+	switch view {
+	case domain.ObjectViewObserved, domain.ObjectViewReconstructed:
+		if unrecorded != "" {
+			return "", invalid("unrecorded %q applies to the %q view only", unrecorded, domain.ObjectViewKnown)
+		}
+		return view, nil
+	case domain.ObjectViewKnown:
+		switch unrecorded {
+		case "", domain.ObjectUnrecordedExclude:
+			return viewKnownExclude, nil
+		case domain.ObjectUnrecordedEstimate:
+			return viewKnownEstimate, nil
+		case domain.ObjectUnrecordedAdmit:
+			return viewKnownAdmit, nil
+		}
+		return "", invalid("unrecorded %q is not %q, %q or %q", unrecorded,
+			domain.ObjectUnrecordedExclude, domain.ObjectUnrecordedEstimate, domain.ObjectUnrecordedAdmit)
 	}
+	return "", invalid("view %q is not %q, %q or %q", view, domain.ObjectViewObserved, domain.ObjectViewReconstructed, domain.ObjectViewKnown)
+}
+
+// publicView splits an internal history view into the answer's view and
+// unrecorded option ("" outside the known view).
+func publicView(view string) (string, string) {
+	switch view {
+	case viewKnownExclude:
+		return domain.ObjectViewKnown, domain.ObjectUnrecordedExclude
+	case viewKnownEstimate:
+		return domain.ObjectViewKnown, domain.ObjectUnrecordedEstimate
+	case viewKnownAdmit:
+		return domain.ObjectViewKnown, domain.ObjectUnrecordedAdmit
+	}
+	return view, ""
+}
+
+func isKnownView(view string) bool {
+	return view == viewKnownExclude || view == viewKnownEstimate || view == viewKnownAdmit
+}
+
+// knownCountsFrom renders the time the typed row aliased a counts from in a
+// known view: its recording time when it has one, else — by the option —
+// its learned time (exclude), its event time but never later than its
+// learned time (estimate), or always (admit).
+func knownCountsFrom(a, view string) string {
+	rec := a + ".source_recorded_at"
+	switch view {
+	case viewKnownEstimate:
+		return "COALESCE(" + rec + ", LEAST(" + a + ".occurred_at, " + learnedExpr(a) + "))"
+	case viewKnownAdmit:
+		return "COALESCE(" + rec + ", '-infinity'::timestamptz)"
+	}
+	return "COALESCE(" + rec + ", " + learnedExpr(a) + ")"
+}
+
+// knownAtExpr renders the known_at a counted row aliased a reports at the T
+// expression t: its recording time, else its learned time when that is by T,
+// else (estimate) its event time capped by the learned time, else (admit)
+// its learned time. The freshness clock of a known view (D9) measures from it.
+func knownAtExpr(a, t, view string) string {
+	learned := learnedExpr(a)
+	fallback := learned
+	if view == viewKnownEstimate {
+		fallback = "CASE WHEN " + learned + " <= " + t + " THEN " + learned + " ELSE LEAST(" + a + ".occurred_at, " + learned + ") END"
+	}
+	return "COALESCE(" + a + ".source_recorded_at, " + fallback + ")"
+}
+
+// knownOf is the known-view report of a counted candidate at T: its known_at
+// and basis (domain.KnownBasis*), the same rule as knownAtExpr.
+func knownOf(c Candidate, at time.Time, view string) (*time.Time, string) {
+	if c.SourceRecordedAt != nil {
+		t := c.SourceRecordedAt.UTC()
+		return &t, domain.KnownBasisRecorded
+	}
+	learned := c.AppliedAt
+	if c.LearnedAt != nil {
+		learned = *c.LearnedAt
+	}
+	learned = learned.UTC()
+	if !learned.After(at) {
+		return &learned, domain.KnownBasisLearned
+	}
+	if view == viewKnownEstimate {
+		t := c.At.UTC()
+		if learned.Before(t) {
+			t = learned
+		}
+		return &t, domain.KnownBasisEstimated
+	}
+	return &learned, domain.KnownBasisUnrecorded
 }
 
 // neverRetired renders "the row's identity was never retired": no
@@ -91,7 +207,23 @@ func ResolutionAsOf(a, t string) string {
 // had before (links.prior_state, migration 0073; a row retracted before that
 // column existed has none and is not counted: fail-closed).
 func LinkConfirmedAsOf(a, t string) string {
-	return a + ".recorded_at <= " + t +
+	return linkConfirmedAt(a, t, a+".recorded_at <= "+t)
+}
+
+// linkConfirmedAsOfIn is LinkConfirmedAsOf in a history view. In a known
+// view (ADR-0161 D6 revision 7) a confirmed link also counts when the
+// observation rows of its evidence count at t: a history fill records the
+// link long after the source knew it.
+func linkConfirmedAsOfIn(a, t, view string) string {
+	if !isKnownView(view) {
+		return LinkConfirmedAsOf(a, t)
+	}
+	return linkConfirmedAt(a, t, "("+a+".recorded_at <= "+t+" OR EXISTS (SELECT 1 FROM observations lo WHERE lo.evidence_id = "+
+		a+".evidence_id AND lo.namespace_id = "+a+".namespace_id AND "+knownCountsFrom("lo", view)+" <= "+t+"))")
+}
+
+func linkConfirmedAt(a, t, recorded string) string {
+	return recorded +
 		" AND (" + a + ".retracted_at IS NULL OR " + a + ".retracted_at > " + t + ")" +
 		" AND (" + a + ".state = '" + domain.LinkStateConfirmed + "' OR (" + a + ".state = '" + domain.LinkStateRetracted +
 		"' AND " + a + ".prior_state = '" + domain.LinkStateConfirmed + "'))" +
@@ -166,7 +298,7 @@ func readHistory(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg
 			return nil, fmt.Errorf("objects: as-of mints: %w", err)
 		}
 		if o.Links {
-			if err := readLinksAsOf(ctx, tx, scope, ns, chunk, out[start:end]); err != nil {
+			if err := readLinksAsOf(ctx, tx, scope, ns, chunk, o.View, out[start:end]); err != nil {
 				return nil, fmt.Errorf("objects: as-of links: %w", err)
 			}
 		}
@@ -193,7 +325,7 @@ func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 		SELECT DISTINCT ON (p.ord, o.predicate, COALESCE(e.source_id, ''), o.value_type)
 			p.ord, o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
 			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE('ev_' || o.evidence_id::text, ''), o.classification,
-			o.learned_at, o.created_at, COALESCE(o.mapping_revision, 0), o.measurement, COALESCE(o.unit, '')
+			o.learned_at, o.created_at, COALESCE(o.mapping_revision, 0), o.measurement, COALESCE(o.unit, ''), o.source_recorded_at
 		FROM p JOIN observations o ON o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = p.entity
 		LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE TRUE` + viewPredicate("o", "p.t", o.View)
@@ -214,9 +346,10 @@ func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 		var learned *time.Time
 		var mrev int32
 		var measurement []byte
+		var recorded *time.Time
 		if err := scanValue(rows, &c, func(v ...any) []any {
 			return append([]any{&ord, &id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags,
-				&learned, &c.AppliedAt, &mrev, &measurement, &c.Unit)...)
+				&learned, &c.AppliedAt, &mrev, &measurement, &c.Unit, &recorded)...)
 		}); err != nil {
 			return err
 		}
@@ -239,6 +372,10 @@ func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 		if learned != nil {
 			l := learned.UTC()
 			c.LearnedAt = &l
+		}
+		if recorded != nil {
+			r := recorded.UTC()
+			c.SourceRecordedAt = &r
 		}
 		c.MappingRevision = int(mrev)
 		out[ord-1].Cands = append(out[ord-1].Cands, c)
@@ -332,12 +469,12 @@ func readMints(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns st
 // readLinksAsOf reads each pair's links that were confirmed at T
 // (LinkConfirmedAsOf) and that the reader may read (sqlfence.LinkExists),
 // newest first, at most getMaxLinks per pair (GetObject's bound).
-func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, pairs []histPair, out []histRaw) error {
+func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, pairs []histPair, view string, out []histRaw) error {
 	b := &sqlb{scope: scope}
 	nsArg := b.arg(ns)
 	sel := `SELECT p.ord, l.id, l.relation, l.family, l.from_ref, l.to_ref, COALESCE('ev_' || l.evidence_id::text, ''), l.asserted_at, l.valid_from, l.valid_to
 		FROM p JOIN links l ON l.namespace_id = ` + nsArg + ` AND `
-	cond := ` WHERE ` + LinkConfirmedAsOf("l", "p.t") + b.linkVisible("l")
+	cond := ` WHERE ` + linkConfirmedAsOfIn("l", "p.t", view) + b.linkVisible("l")
 	sql := b.pairsCTE(pairs) + `
 		SELECT * FROM (` + sel + `l.from_ref = '` + domain.RefPrefixEntity + `' || p.entity` + cond + `
 		UNION ` + sel + `l.to_ref = '` + domain.RefPrefixEntity + `' || p.entity` + cond + `) x
@@ -414,8 +551,14 @@ func overwrittenSince(ctx context.Context, tx pgx.Tx, kind string) (map[string]t
 func readConfirmationsAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, pairs []histPair, view string, out []histRaw) error {
 	b := &sqlb{scope: scope}
 	nsArg := b.arg(ns)
+	// The freshness clock: learned times, or in a known view the known_at the
+	// counted rows report (D9 "measures from known_at", D6 revision 7).
+	clock := learnedExpr("o")
+	if isKnownView(view) {
+		clock = knownAtExpr("o", "p.t", view)
+	}
 	sql := b.pairsCTE(pairs) + `
-		SELECT p.ord, COALESCE(e.source_id, ''), max(` + learnedExpr("o") + `)
+		SELECT p.ord, COALESCE(e.source_id, ''), max(` + clock + `)
 		FROM p JOIN observations o ON o.namespace_id = ` + nsArg + ` AND o.entity_id = p.entity
 		LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE TRUE` + viewPredicate("o", "p.t", view) + b.typedRowVisible("o.evidence_id", "o.classification") + `

@@ -42,6 +42,9 @@ func readErasedInputs(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate
 // read (BatchAsOf) and the as-of list use it, so their reports equal the
 // point read's by construction (ENG-2438).
 func readErasedInputsPairs(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, pairs []histPair, view string) ([][]domain.ObjectErasedInput, error) {
+	// The known view reads erasures by their learned time too: a trace keeps no
+	// recording time (ADR-0161 D12 traces predate revision 7), so an erased
+	// history row counts from when it was learned — conservative, never early.
 	cond := "e.learned_at <= p.t"
 	if view == domain.ObjectViewObserved {
 		cond = "e.applied_at <= p.t AND e.learned_at <= p.t"

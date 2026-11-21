@@ -25,6 +25,33 @@ const (
 	// `superseded` retirements apply as of now, `source_deleted` retirements
 	// by their time ≤ T.
 	ObjectViewReconstructed = "reconstructed"
+	// ObjectViewKnown: rows of the current mapping revisions KNOWN by T (ADR-0161
+	// D6 revision 7) — a row counts once its known-at (its source_recorded_at,
+	// the time the source itself recorded the value, else its learned_at) is at
+	// or before T. Dataset building (ADR-0165 D1) reads it; ObjectAsOf.Unrecorded
+	// says what happens to rows without a recording time.
+	ObjectViewKnown = "known"
+)
+
+// The `known` view's options for rows without a recording time (ADR-0161 D6
+// revision 7): the three cases of ADR-0165 D1.
+const (
+	// ObjectUnrecordedExclude (the default, also for ""): such a row counts by
+	// its learned_at, so a history row learned after T is absent.
+	ObjectUnrecordedExclude = "exclude"
+	// ObjectUnrecordedEstimate: such a row counts from its event time (never
+	// later than its learned_at), its value labelled estimated.
+	ObjectUnrecordedEstimate = "estimate"
+	// ObjectUnrecordedAdmit: such a row counts whatever T, labelled unrecorded.
+	ObjectUnrecordedAdmit = "admit"
+)
+
+// The basis of a value's known_at in the `known` view (ADR-0161 D6 revision 7).
+const (
+	KnownBasisRecorded   = "recorded"   // known_at = source_recorded_at
+	KnownBasisLearned    = "learned"    // known_at = learned_at (no recording time)
+	KnownBasisEstimated  = "estimated"  // known_at = the event time (unrecorded=estimate)
+	KnownBasisUnrecorded = "unrecorded" // admitted whatever T (unrecorded=admit); known_at = learned_at
 )
 
 // The bounds an as-of list resolves through (ADR-0161 D6, owner decision: an
@@ -83,6 +110,10 @@ func (w ObjectTimeWindow) Contains(t time.Time) bool {
 type ObjectAsOf struct {
 	At   time.Time
 	View string
+	// Unrecorded is the `known` view's option for rows without a recording
+	// time: ObjectUnrecordedExclude ("" = exclude), Estimate or Admit. Refused
+	// on the other views.
+	Unrecorded string
 	// EventWindow (optional) restricts values to those whose event time falls
 	// in the window ("the value on 1 May as known at T"). On a list it is also
 	// a bound.
@@ -95,8 +126,11 @@ type ObjectAsOf struct {
 // ObjectAsOfAnswer states the view and bound an as-of answer was computed
 // under (every as-of answer carries one).
 type ObjectAsOfAnswer struct {
-	At          time.Time
-	View        string
+	At   time.Time
+	View string
+	// Unrecorded is the `known` view's option the answer was computed under
+	// ("" on the other views).
+	Unrecorded  string
 	Bound       string
 	EventWindow *ObjectTimeWindow
 }
@@ -191,7 +225,9 @@ type ObjectSeriesSpec struct {
 type ObjectsBatchRequest struct {
 	Namespace string
 	View      string
-	Pairs     []ObjectAsOfPair
+	// Unrecorded: as ObjectAsOf.Unrecorded (the `known` view only).
+	Unrecorded string
+	Pairs      []ObjectAsOfPair
 	// EventWindow (optional) returns the events each entity took part in with
 	// event time in (T − EventWindow, T], grouped by role.
 	EventWindow time.Duration
@@ -236,6 +272,8 @@ type ObjectsBatchItem struct {
 // ObjectsBatchResult answers one page of a batch, items in pair order.
 type ObjectsBatchResult struct {
 	View string
+	// Unrecorded is the `known` view's option ("" on the other views).
+	Unrecorded string
 	// DeclVersion is the namespace's current declarations version; each
 	// item states the version in force at its own T.
 	DeclVersion   int64

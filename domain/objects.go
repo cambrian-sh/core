@@ -150,6 +150,11 @@ type ObjectValue struct {
 	// (no storage unit, values kept in their source unit) shows its unit on
 	// GetObject only.
 	Unit string
+	// SourceRecordedAt, KnownAt and KnownBasis: as on ObjectProperty, set by
+	// an as-of list in the `known` view (ADR-0161 D6 revision 7).
+	SourceRecordedAt *time.Time
+	KnownAt          *time.Time
+	KnownBasis       string
 }
 
 // ObjectRow is one listed object: its visible values among the requested fields.
@@ -217,6 +222,12 @@ type ObjectProperty struct {
 	LearnedAt       *time.Time
 	AppliedAt       *time.Time
 	MappingRevision int
+	// SourceRecordedAt, KnownAt and KnownBasis are set on `known` view answers
+	// (ADR-0161 D6 revision 7): the winning row's recording time (nil when it
+	// has none), the time it counts from and why (KnownBasis*).
+	SourceRecordedAt *time.Time
+	KnownAt          *time.Time
+	KnownBasis       string
 	// PreConnectionLastValue marks, on an event-window read, a value of a
 	// property whose source history coverage is `overwritten` with an event
 	// time before the source's connection date: the last value the source

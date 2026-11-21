@@ -182,7 +182,8 @@ func runI8(t *testing.T, objectsN, pairsN int) {
 		pairs[i] = domain.ObjectAsOfPair{EntityID: ent, At: bounds[0].Add(time.Duration(rng.Int64N(int64(span) + 1)))}
 	}
 	series := []domain.ObjectSeriesSpec{{Property: "temp", Window: domain.ObjectSeriesWindow{LastN: 3}}, {Property: "temp", Window: domain.ObjectSeriesWindow{LastDuration: 2 * time.Hour}}}
-	for _, view := range []string{domain.ObjectViewObserved, domain.ObjectViewReconstructed} {
+	// All three views (ADR-0161 revision 7 extends I8 to `known`).
+	for _, view := range []string{domain.ObjectViewObserved, domain.ObjectViewReconstructed, domain.ObjectViewKnown} {
 		req := domain.ObjectsBatchRequest{Namespace: ns, View: view, Pairs: pairs, EventWindow: 30 * 24 * time.Hour, Series: series}
 		var items []domain.ObjectsBatchItem
 		pages := 0
@@ -198,7 +199,8 @@ func runI8(t *testing.T, objectsN, pairsN int) {
 			}
 			if pages == 1 { // a token is bound to the request: another view is refused
 				other := req
-				other.View = map[string]string{domain.ObjectViewObserved: domain.ObjectViewReconstructed, domain.ObjectViewReconstructed: domain.ObjectViewObserved}[view]
+				other.View = map[string]string{domain.ObjectViewObserved: domain.ObjectViewReconstructed, domain.ObjectViewReconstructed: domain.ObjectViewKnown,
+					domain.ObjectViewKnown: domain.ObjectViewObserved}[view]
 				other.PageToken = res.NextPageToken
 				if _, err := e.reader.Batch(e.ctx, aoReader, other); !errors.Is(err, domain.ErrObjectsInvalid) {
 					t.Fatalf("a page token minted under view %s must be refused under another: %v", view, err)

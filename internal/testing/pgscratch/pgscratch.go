@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -144,7 +145,11 @@ func Pool(t testing.TB, schema string, opt Options) (*pgxpool.Pool, context.Cont
 		if err != nil {
 			t.Fatalf("pgscratch: read migration %s: %v", name, err)
 		}
-		if _, err := pool.Exec(ctx, string(ddl)); err != nil {
+		sql := string(ddl)
+		if opt.Shadow {
+			sql = withoutPublicAlters(sql)
+		}
+		if _, err := pool.Exec(ctx, sql); err != nil {
 			t.Fatalf("pgscratch: apply migration %s into %s: %v", name, schema, err)
 		}
 	}
@@ -160,4 +165,36 @@ func migrationsDir(t testing.TB) string {
 		t.Fatal("pgscratch: cannot locate the migrations directory")
 	}
 	return filepath.Join(filepath.Dir(file), "..", "..", "migrate", "migrations")
+}
+
+// withoutPublicAlters drops a shadowed migration's single-line ALTER TABLE
+// statements on tables the migration does not create itself. Those tables
+// resolve to public (search_path "<scratch>, public"), which is already
+// migrated to HEAD, so the statement can only be a no-op there — yet even
+// ALTER TABLE … ADD COLUMN IF NOT EXISTS takes an ACCESS EXCLUSIVE lock on
+// the public table. Taken table by table while parallel tests read those
+// tables in repeatable-read transactions, it deadlocked them (the as-of
+// suites in internal/objects/asofpg, ENG-2603's commit gate).
+func withoutPublicAlters(ddl string) string {
+	created := map[string]bool{}
+	lines := strings.Split(ddl, "\n")
+	for _, l := range lines {
+		f := strings.Fields(strings.ToUpper(strings.TrimSpace(l)))
+		if len(f) >= 3 && f[0] == "CREATE" && f[1] == "TABLE" {
+			name := f[2]
+			if len(f) >= 6 && f[2] == "IF" && f[3] == "NOT" && f[4] == "EXISTS" {
+				name = f[5]
+			}
+			created[strings.TrimSuffix(name, "(")] = true
+		}
+	}
+	out := lines[:0:0]
+	for _, l := range lines {
+		f := strings.Fields(strings.ToUpper(strings.TrimSpace(l)))
+		if len(f) >= 3 && f[0] == "ALTER" && f[1] == "TABLE" && strings.HasSuffix(strings.TrimSpace(l), ";") && !created[f[2]] {
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
 }

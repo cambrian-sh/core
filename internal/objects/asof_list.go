@@ -92,8 +92,11 @@ func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q dom
 			row := domain.ObjectRow{EntityID: v.EntityID}
 			for _, f := range c.Fields {
 				if val, ok := propValue(v, f.Name); ok {
-					row.Values = append(row.Values, domain.ObjectValue{Property: f.Name, Value: val,
-						Unit: unitOr("", c.Spec, f.Name)})
+					ov := domain.ObjectValue{Property: f.Name, Value: val, Unit: unitOr("", c.Spec, f.Name)}
+					if p, ok := propOf(v, f.Name); ok { // the known view's clocks (D6 revision 7)
+						ov.SourceRecordedAt, ov.KnownAt, ov.KnownBasis = p.SourceRecordedAt, p.KnownAt, p.KnownBasis
+					}
+					row.Values = append(row.Values, ov)
 				}
 			}
 			out.Rows = append(out.Rows, row)
@@ -353,7 +356,7 @@ func linksOfRelation(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate,
 		}
 		sql += ` AND l.to_ref = ANY(` + b.arg(refs) + `::text[])`
 	}
-	sql += ` AND ` + LinkConfirmedAsOf("l", t) + b.linkVisible("l") + ` LIMIT ` + fmt.Sprint(domain.ObjectsAsOfMaxResolved+1)
+	sql += ` AND ` + linkConfirmedAsOfIn("l", t, a.View) + b.linkVisible("l") + ` LIMIT ` + fmt.Sprint(domain.ObjectsAsOfMaxResolved+1)
 	rows, err := tx.Query(ctx, sql, b.args...)
 	if err != nil {
 		return nil, err
@@ -377,6 +380,16 @@ func linksOfRelation(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate,
 }
 
 // propValue is the view's value of a declared property.
+// propOf returns the view's property name.
+func propOf(v domain.ObjectView, name string) (domain.ObjectProperty, bool) {
+	for _, p := range v.Properties {
+		if p.Property == name {
+			return p, true
+		}
+	}
+	return domain.ObjectProperty{}, false
+}
+
 func propValue(v domain.ObjectView, name string) (domain.StatementValue, bool) {
 	for _, p := range v.Properties {
 		if p.Property == name {

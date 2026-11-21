@@ -71,6 +71,10 @@ type Candidate struct {
 	LearnedAt       *time.Time
 	AppliedAt       time.Time
 	MappingRevision int
+	// SourceRecordedAt is when the source itself recorded the value (D5; nil
+	// = it gave none), read by the known view (D6 revision 7): the row counts
+	// from it and the answer reports it. Never ranks.
+	SourceRecordedAt *time.Time
 }
 
 // Property is one property's current value: the winning candidate, and whether

@@ -45,10 +45,8 @@ func batchHash(req domain.ObjectsBatchRequest) string {
 
 // checkBatch validates a batch request; it returns the page's offset and size.
 func checkBatch(req domain.ObjectsBatchRequest) (int, int, error) {
-	switch req.View {
-	case domain.ObjectViewObserved, domain.ObjectViewReconstructed:
-	default:
-		return 0, 0, invalid("view %q is not %q or %q", req.View, domain.ObjectViewObserved, domain.ObjectViewReconstructed)
+	if _, err := historyView(req.View, req.Unrecorded); err != nil {
+		return 0, 0, err
 	}
 	if len(req.Pairs) == 0 {
 		return 0, 0, invalid("pairs: at least one (entity, T) pair")
@@ -107,10 +105,12 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 	if err != nil {
 		return domain.ObjectsBatchResult{}, err
 	}
+	view, _ := historyView(req.View, req.Unrecorded) // checked by checkBatch
+	pubView, unrecorded := publicView(view)
 	ns := orDefault(req.Namespace)
 	end := min(off+size, len(req.Pairs))
 	page := req.Pairs[off:end]
-	out := domain.ObjectsBatchResult{View: req.View, DeclVersion: r.kinds.KindsFor(ns).Version(), Items: make([]domain.ObjectsBatchItem, len(page))}
+	out := domain.ObjectsBatchResult{View: pubView, Unrecorded: unrecorded, DeclVersion: r.kinds.KindsFor(ns).Version(), Items: make([]domain.ObjectsBatchItem, len(page))}
 	if end < len(req.Pairs) {
 		raw, _ := json.Marshal(batchToken{Hash: batchHash(req), Offset: end}) // plain data
 		out.NextPageToken = base64.RawURLEncoding.EncodeToString(raw)
@@ -160,13 +160,13 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 			for j, rf := range refs {
 				pairs[j] = histPair{Entity: page[rf.i].EntityID, At: page[rf.i].At.UTC()}
 			}
-			raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: req.View, Links: true, Conf: hasFreshness(spec)})
+			raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: view, Links: true, Conf: hasFreshness(spec)})
 			if err != nil {
 				return err
 			}
 			var events [][]domain.ObjectBatchEvent
 			if req.EventWindow > 0 {
-				if events, err = readEventsByRole(ctx, tx, scope, ns, pairs, req.View, req.EventWindow); err != nil {
+				if events, err = readEventsByRole(ctx, tx, scope, ns, pairs, view, req.EventWindow); err != nil {
 					return err
 				}
 			}
@@ -176,7 +176,7 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 				if !ok || vs.EffectiveTemporal() != domain.TemporalSeries {
 					continue // not a series property of this kind: no window for its pairs
 				}
-				pts, err := readSeriesPoints(ctx, tx, scope, ns, pairs, req.View, s.Property, vs.Type, s.Window)
+				pts, err := readSeriesPoints(ctx, tx, scope, ns, pairs, view, s.Property, vs.Type, s.Window)
 				if err != nil {
 					return err
 				}
@@ -185,12 +185,12 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 				}
 			}
 			// ADR-0161 D12: each pair's erased inputs, as the point read reports them.
-			erased, err := readErasedInputsPairs(ctx, tx, scope, ns, pairs, req.View)
+			erased, err := readErasedInputsPairs(ctx, tx, scope, ns, pairs, view)
 			if err != nil {
 				return err
 			}
 			for j, rf := range refs {
-				st := assemble(spec, reg, rels, ns, pairs[j].Entity, raws[j], asOfSpec{At: pairs[j].At, View: req.View}, nil)
+				st := assemble(spec, reg, rels, ns, pairs[j].Entity, raws[j], asOfSpec{At: pairs[j].At, View: view}, nil)
 				it := &out.Items[rf.i]
 				if !st.Exists {
 					if len(erased[j]) > 0 {

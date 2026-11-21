@@ -47,12 +47,13 @@ func checkAsOf(a domain.ObjectAsOf) (asOfSpec, error) {
 	if a.At.IsZero() {
 		return asOfSpec{}, invalid("as_of: a time is required")
 	}
-	switch a.View {
-	case domain.ObjectViewObserved, domain.ObjectViewReconstructed:
-	default:
-		return asOfSpec{}, invalid("as_of: view %q is not %q or %q", a.View, domain.ObjectViewObserved, domain.ObjectViewReconstructed)
+	view, err := historyView(a.View, a.Unrecorded)
+	if err != nil {
+		return asOfSpec{}, fmt.Errorf("as_of: %w", err)
 	}
-	s := asOfSpec{At: a.At.UTC(), View: a.View}
+	// View is the internal history view: the known view carries its
+	// unrecorded option (publicView splits them for the answer).
+	s := asOfSpec{At: a.At.UTC(), View: view}
 	if w := a.EventWindow; w != nil {
 		if w.From.IsZero() || w.To.IsZero() || !w.From.Before(w.To) {
 			return asOfSpec{}, invalid("as_of: event_window needs from < to")
@@ -102,7 +103,8 @@ func dedupeKeepOrder(ids []string) []string {
 }
 
 func (a asOfSpec) answer(bound string) *domain.ObjectAsOfAnswer {
-	return &domain.ObjectAsOfAnswer{At: a.At, View: a.View, Bound: bound, EventWindow: a.Window}
+	view, unrecorded := publicView(a.View)
+	return &domain.ObjectAsOfAnswer{At: a.At, View: view, Unrecorded: unrecorded, Bound: bound, EventWindow: a.Window}
 }
 
 // seriesPreds lists spec's series properties (never candidates of Current).
@@ -150,6 +152,13 @@ func assemble(spec domain.KindSpec, reg *domain.KindRegistry, rels *domain.Relat
 		}
 		op := objectProperty(p.Name, w)
 		op.Stale, op.Age = w.Stale, w.Age
+		if isKnownView(a.View) { // ADR-0161 D6 revision 7: when it was known, and why
+			op.KnownAt, op.KnownBasis = knownOf(w.Candidate, a.At, a.View)
+			if w.SourceRecordedAt != nil {
+				r := *w.SourceRecordedAt
+				op.SourceRecordedAt = &r
+			}
+		}
 		if a.Window != nil {
 			if since, ok := overwritten[w.Source+"\x00"+p.Name]; ok && w.At.Before(since) {
 				op.PreConnectionLastValue = true
@@ -222,6 +231,12 @@ func assemble(spec domain.KindSpec, reg *domain.KindRegistry, rels *domain.Relat
 		v.CreatedAt, v.FirstSeenEvidence = &t, raw.FirstSeen
 	}
 	minted := !raw.HasHandle || raw.Minted
+	if isKnownView(a.View) {
+		// Known view (D6 revision 7): a history fill mints entities long after
+		// T, so an entity exists at T when it has a counted row (a value, a
+		// series point or a confirmed link counted at T), whenever it was minted.
+		minted = minted || len(raw.Cands) > 0 || len(raw.Links) > 0
+	}
 	// A readable value of a series property is a value too (D12 "one of its
 	// values"): the candidates carry each series predicate's latest admitted
 	// row per source, which Current never projects.
