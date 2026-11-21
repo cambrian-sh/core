@@ -98,6 +98,22 @@ func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q dom
 			}
 			out.Rows = append(out.Rows, row)
 		}
+		// ADR-0161 D12: each listed row's erased inputs, as GetObjectAsOf
+		// reports them (ENG-2438).
+		if len(out.Rows) == 0 {
+			return nil
+		}
+		pairs := make([]histPair, len(out.Rows))
+		for i, row := range out.Rows {
+			pairs[i] = histPair{Entity: row.EntityID, At: a.At}
+		}
+		erased, err := readErasedInputsPairs(ctx, tx, scope, ns, pairs, a.View)
+		if err != nil {
+			return err
+		}
+		for i := range out.Rows {
+			out.Rows[i].ErasedInputs = erased[i]
+		}
 		return nil
 	})
 	if err != nil {

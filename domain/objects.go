@@ -156,6 +156,11 @@ type ObjectValue struct {
 type ObjectRow struct {
 	EntityID string
 	Values   []ObjectValue
+	// ErasedInputs (as-of lists only) are the inputs the view admitted at T
+	// for this row's object that have since been erased (ADR-0161 D12),
+	// fenced like GetObjectAsOf's. The list is exact except there: an erased
+	// input may have changed whether or where the row is listed.
+	ErasedInputs []ObjectErasedInput
 }
 
 // ObjectGroup is one bucket: its key (one value per GroupBy property, absent =

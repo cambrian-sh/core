@@ -136,6 +136,7 @@ func runR1Erasure(rt *rapid.T, e *aoEnv, ns string, round int) {
 	for _, j := range samples {
 		for _, view := range []string{domain.ObjectViewObserved, domain.ObjectViewReconstructed} {
 			at := m.bounds[j]
+			wantE, wantFound := map[string][]string{}, map[string]bool{}
 			for _, ent := range r1Entities {
 				want := objects.Current(spec, survivors.cands(view, j, ent))
 				var wantErased []string
@@ -145,6 +146,7 @@ func runR1Erasure(rt *rapid.T, e *aoEnv, ns string, round int) {
 					}
 				}
 				sort.Strings(wantErased)
+				wantE[ent], wantFound[ent] = wantErased, len(want.Props) > 0 || len(wantErased) > 0
 				jobs = append(jobs, func() string {
 					v, err := e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, ns, ent, domain.ObjectAsOf{At: at, View: view})
 					if len(want.Props) == 0 && len(wantErased) == 0 {
@@ -181,9 +183,52 @@ func runR1Erasure(rt *rapid.T, e *aoEnv, ns string, round int) {
 					return ""
 				})
 			}
+			// ENG-2438: the batched read (BatchAsOf) and the bounded as-of
+			// list report the same erased inputs as the point read; a pair
+			// whose every input was erased is found with only the report.
+			jobs = append(jobs, func() string {
+				pairs := make([]domain.ObjectAsOfPair, len(r1Entities))
+				for i, ent := range r1Entities {
+					pairs[i] = domain.ObjectAsOfPair{EntityID: ent, At: at}
+				}
+				res, err := e.reader.Batch(e.ctx, domain.ScopeMaintenance, domain.ObjectsBatchRequest{Namespace: ns, View: view, Pairs: pairs})
+				if err != nil {
+					return fmt.Sprintf("%s @%d batch: %v", view, j, err)
+				}
+				for _, it := range res.Items {
+					if it.Found != wantFound[it.EntityID] {
+						return fmt.Sprintf("%s @%d %s: batch found %v, want %v", view, j, it.EntityID, it.Found, wantFound[it.EntityID])
+					}
+					if got := erasedKeys(it.ErasedInputs); !reflect.DeepEqual(got, wantE[it.EntityID]) {
+						return fmt.Sprintf("%s @%d %s: batch erased inputs %v, want %v", view, j, it.EntityID, got, wantE[it.EntityID])
+					}
+				}
+				list, err := e.reader.List(e.ctx, domain.ScopeMaintenance, domain.ObjectsQuery{Namespace: ns, Kind: aoOrder,
+					AsOf: &domain.ObjectAsOf{At: at, View: view, Entities: r1Entities}})
+				if err != nil {
+					return fmt.Sprintf("%s @%d list: %v", view, j, err)
+				}
+				for _, row := range list.Rows {
+					if got := erasedKeys(row.ErasedInputs); !reflect.DeepEqual(got, wantE[row.EntityID]) {
+						return fmt.Sprintf("%s @%d %s: list row erased inputs %v, want %v", view, j, row.EntityID, got, wantE[row.EntityID])
+					}
+				}
+				return ""
+			})
 		}
 	}
 	if msg := parallel(jobs); msg != "" {
 		rt.Fatal(msg)
 	}
+}
+
+// erasedKeys renders erased inputs as sorted "kind|property|source" keys (nil
+// for none), the form runR1Erasure's model predicts.
+func erasedKeys(ins []domain.ObjectErasedInput) []string {
+	var out []string
+	for _, in := range ins {
+		out = append(out, in.Kind+"|"+in.Property+"|"+in.Source)
+	}
+	sort.Strings(out)
+	return out
 }

@@ -226,6 +226,11 @@ type ObjectsBatchItem struct {
 	Links       []ObjectLink
 	Events      []ObjectBatchEvent
 	Series      []ObjectSeries
+	// ErasedInputs are the inputs the view admitted at T that have since been
+	// erased (ADR-0161 D12), fenced like the point read's
+	// (ObjectView.ErasedInputs). A pair whose every readable input was erased
+	// is Found with only this report, as the point read answers it.
+	ErasedInputs []ObjectErasedInput
 }
 
 // ObjectsBatchResult answers one page of a batch, items in pair order.

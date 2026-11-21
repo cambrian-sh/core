@@ -184,13 +184,24 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 					series[j] = append(series[j], seriesOf(s.Property, s.Window, pts[j], additiveProp(vs), false))
 				}
 			}
+			// ADR-0161 D12: each pair's erased inputs, as the point read reports them.
+			erased, err := readErasedInputsPairs(ctx, tx, scope, ns, pairs, req.View)
+			if err != nil {
+				return err
+			}
 			for j, rf := range refs {
 				st := assemble(spec, reg, rels, ns, pairs[j].Entity, raws[j], asOfSpec{At: pairs[j].At, View: req.View}, nil)
+				it := &out.Items[rf.i]
 				if !st.Exists {
+					if len(erased[j]) > 0 {
+						// Everything the reader could have seen at T was erased:
+						// the report, not "never existed" (GetAsOf's answer).
+						it.Found, it.Kind, it.ErasedInputs = true, spec.Kind, erased[j]
+					}
 					continue
 				}
-				it := &out.Items[rf.i]
 				it.Found, it.Kind = true, spec.Kind
+				it.ErasedInputs = erased[j]
 				it.Properties = st.View.Properties
 				it.Links = append(append([]domain.ObjectLink{}, st.View.Aliases...), st.View.Links...)
 				if events != nil {
