@@ -465,3 +465,47 @@ func TestPg_IngestManyRollsBackWhole(t *testing.T) {
 		t.Fatalf("orphan outbox items: %d (%v)", n, err)
 	}
 }
+
+// TestPg_IngestManyPutsAPageInOneBatch
+// (T-20261121-a-history-fill-s-first-rows-wait-on-per-record): over a content
+// store that batches, IngestMany puts the page's bodies with ONE PutMany and no
+// per-record Put, and still answers and writes what per-delivery Ingest does.
+func TestPg_IngestManyPutsAPageInOneBatch(t *testing.T) {
+	h := newBatchPg(t)
+	blobs, calls := evidence.NewTestBatchBlobs()
+	ing, err := evidence.NewIngestor(blobs, h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var steps []step
+	for _, s := range scenario() {
+		if s.parent == 0 {
+			steps = append(steps, s)
+		}
+	}
+	ctx := domain.WithIngestOrigin(h.ctx, time.Now().Add(-time.Hour))
+	h.erase(t, "one:k4")
+	h.erase(t, "pm:k4")
+	srcOne := "batchpg:" + h.nonce + ":one"
+	_, oneOut, err := run(ctx, "one:", srcOne, steps, h.store.LatestBySourceKey, h.ingest.Ingest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcPM := "batchpg:" + h.nonce + ":pm"
+	var pmOut []outcome
+	if err := ing.IngestBatch(ctx, func(ctx context.Context, b domain.EvidenceBatch) error {
+		pmOut, err = runMany(ctx, b, "pm:", srcPM, steps)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(oneOut, pmOut) {
+		t.Fatalf("outcomes differ\n per delivery: %+v\n PutMany:      %+v", oneOut, pmOut)
+	}
+	if one, pm := h.archive(t, srcOne, "one:"), h.archive(t, srcPM, "pm:"); !reflect.DeepEqual(one, pm) {
+		t.Fatalf("archives differ\n per delivery: %+v\n PutMany:      %+v", one, pm)
+	}
+	if putMany, put := calls(); putMany != 1 || put != 0 {
+		t.Fatalf("PutMany calls %d (want 1), Put calls %d (want 0)", putMany, put)
+	}
+}

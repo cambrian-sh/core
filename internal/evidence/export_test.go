@@ -20,3 +20,10 @@ func NewTestBlobs() domain.ContentStore { return newFakeBlobs() }
 
 // ExactJitter makes the outbox backoff its upper bound for the test.
 func ExactJitter(t *testing.T) { exactJitter(t) }
+
+// NewTestBatchBlobs is NewTestBlobs with domain.ContentBatchPutter; calls
+// reports its PutMany and Put call counts.
+func NewTestBatchBlobs() (domain.ContentStore, func() (putMany, put int)) {
+	b := &batchBlobs{fakeBlobs: newFakeBlobs()}
+	return b, func() (int, int) { return b.putManyCalls, b.putCalls }
+}

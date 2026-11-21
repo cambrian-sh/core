@@ -139,31 +139,50 @@ func evidenceRow(raw Raw, cid domain.CID) domain.Evidence {
 func (i *Ingestor) prepare(ctx context.Context, raw Raw, erased *bool,
 	get func(ctx context.Context, id domain.EvidenceID) (*domain.Evidence, error),
 ) (domain.Evidence, error) {
-	if len(raw.Bytes) == 0 {
-		return domain.Evidence{}, fmt.Errorf("evidence ingest: delivery carries no bytes")
-	}
-	if raw.SourceID == "" || raw.SourceKey == "" {
-		return domain.Evidence{}, fmt.Errorf("evidence ingest: source_id and source_key are required")
-	}
-	if erased == nil && i.fence != nil {
-		e, err := i.fence.SourceErased(ctx, raw.SourceKey)
-		if err != nil {
-			return domain.Evidence{}, fmt.Errorf("evidence ingest: erasure fence: %w", err)
-		}
-		erased = &e
-	}
-	if erased != nil && *erased {
-		return domain.Evidence{}, fmt.Errorf("evidence ingest: source %s: %w", raw.SourceKey, domain.ErrSourceErased)
-	}
-	if raw.DerivedFrom != "" {
-		if err := inheritFromParent(ctx, get, &raw); err != nil {
-			return domain.Evidence{}, err
-		}
+	raw, err := i.check(ctx, raw, erased, get)
+	if err != nil {
+		return domain.Evidence{}, err
 	}
 	cid, err := i.blobs.Put(ctx, raw.Bytes, contentNodeType, nil, snippet(raw.Bytes))
 	if err != nil {
 		return domain.Evidence{}, fmt.Errorf("evidence ingest: store bytes: %w", err)
 	}
+	return i.verified(ctx, raw, cid)
+}
+
+// check is prepare's steps before the bytes: validation, the early erasure
+// answer (unless erased is already known), derived inheritance. It returns
+// the delivery with its inherited labels.
+func (i *Ingestor) check(ctx context.Context, raw Raw, erased *bool,
+	get func(ctx context.Context, id domain.EvidenceID) (*domain.Evidence, error),
+) (Raw, error) {
+	if len(raw.Bytes) == 0 {
+		return raw, fmt.Errorf("evidence ingest: delivery carries no bytes")
+	}
+	if raw.SourceID == "" || raw.SourceKey == "" {
+		return raw, fmt.Errorf("evidence ingest: source_id and source_key are required")
+	}
+	if erased == nil && i.fence != nil {
+		e, err := i.fence.SourceErased(ctx, raw.SourceKey)
+		if err != nil {
+			return raw, fmt.Errorf("evidence ingest: erasure fence: %w", err)
+		}
+		erased = &e
+	}
+	if erased != nil && *erased {
+		return raw, fmt.Errorf("evidence ingest: source %s: %w", raw.SourceKey, domain.ErrSourceErased)
+	}
+	if raw.DerivedFrom != "" {
+		if err := inheritFromParent(ctx, get, &raw); err != nil {
+			return raw, err
+		}
+	}
+	return raw, nil
+}
+
+// verified is prepare's last step: the pointer must resolve before anything
+// references it; then the row.
+func (i *Ingestor) verified(ctx context.Context, raw Raw, cid domain.CID) (domain.Evidence, error) {
 	ok, err := i.blobs.Has(ctx, cid)
 	if err != nil {
 		return domain.Evidence{}, fmt.Errorf("evidence ingest: verify content %s: %w", cid, err)
@@ -274,7 +293,7 @@ func (b *batch) IngestMany(ctx context.Context, raws []Raw) ([]domain.EvidenceIn
 			return nil, fmt.Errorf("evidence ingest: erasure fence: %w", err)
 		}
 	}
-	rows := make([]domain.Evidence, 0, len(raws))
+	checked := make([]Raw, 0, len(raws))
 	at := make([]int, 0, len(raws))
 	for n, raw := range raws {
 		var known *bool
@@ -282,14 +301,62 @@ func (b *batch) IngestMany(ctx context.Context, raws []Raw) ([]domain.EvidenceIn
 			e := erased[raw.SourceKey]
 			known = &e
 		}
-		ev, err := b.i.prepare(ctx, raw, known, b.tx.Get)
+		c, err := b.i.check(ctx, raw, known, b.tx.Get)
 		if err != nil {
 			out[n].Err = err
 			continue
 		}
-		rows = append(rows, ev)
+		checked = append(checked, c)
 		at = append(at, n)
 	}
+	// Bytes first: the page's bodies in one PutMany when the content store
+	// batches (one read transaction when every body is already durable — the
+	// fill staged them, ENG-2480 — instead of a read transaction and a log line
+	// per record; T-20261121-a-history-fill-s-first-rows-wait-on-per-record),
+	// else Put per record. Put's semantics per item either way; each pointer is
+	// then verified before any row is written.
+	cids := make([]domain.CID, len(checked))
+	var putErr []error
+	if bp, ok := b.i.blobs.(domain.ContentBatchPutter); ok && len(checked) > 0 {
+		items := make([]domain.ContentPut, len(checked))
+		for k, c := range checked {
+			items[k] = domain.ContentPut{Data: c.Bytes, NodeType: contentNodeType, Snippet: snippet(c.Bytes)}
+		}
+		got, err := bp.PutMany(ctx, items)
+		if err != nil {
+			putErr = make([]error, len(checked))
+			for k := range putErr {
+				putErr[k] = fmt.Errorf("evidence ingest: store bytes: %w", err)
+			}
+		} else {
+			cids = got
+		}
+	} else {
+		putErr = make([]error, len(checked))
+		for k, c := range checked {
+			cid, err := b.i.blobs.Put(ctx, c.Bytes, contentNodeType, nil, snippet(c.Bytes))
+			if err != nil {
+				putErr[k] = fmt.Errorf("evidence ingest: store bytes: %w", err)
+			}
+			cids[k] = cid
+		}
+	}
+	rows := make([]domain.Evidence, 0, len(checked))
+	keep := at[:0:0]
+	for k, c := range checked {
+		if putErr != nil && putErr[k] != nil {
+			out[at[k]].Err = putErr[k]
+			continue
+		}
+		ev, err := b.i.verified(ctx, c, cids[k])
+		if err != nil {
+			out[at[k]].Err = err
+			continue
+		}
+		rows = append(rows, ev)
+		keep = append(keep, at[k])
+	}
+	at = keep
 	if len(rows) == 0 {
 		return out, nil
 	}
