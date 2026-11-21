@@ -15,32 +15,16 @@ package domain
 // and B2 as harness entries in cambrian-benchmarks
 // src/cambrian_bench/opsbrain_acceptance_a9.py.
 //
-// A pending test skips naming the M8 ticket that turns it green; with
-// CAMBRIAN_ACCEPTANCE_RED=1 it runs on and fails: U5 is a real assertion over
-// today's ActionState table. U1 runs (ENG-2527 built the declaration type).
+// U1 runs since ENG-2527 built the declaration type; U5 runs since ENG-2528
+// built the D5 state set.
 
 import (
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
 )
-
-const (
-	a9T2 = "ENG-2527 (M8-T2 core action-type declaration)"
-	a9T3 = "ENG-2528 (M8-T3 extended ActionRecord lifecycle in core)"
-)
-
-func a9Pending(t *testing.T, ticket, missing string) {
-	t.Helper()
-	if os.Getenv("CAMBRIAN_ACCEPTANCE_RED") == "1" {
-		t.Logf("RED mode: running pending acceptance test (%s): %s", ticket, missing)
-		return
-	}
-	t.Skipf("pending %s: %s", ticket, missing)
-}
 
 // U1 An action type declaration validates: intended outcome, connector
 // operation(s), affected kinds, cost model, required permissions, expected
@@ -135,13 +119,11 @@ func TestA9_U1_ActionTypeDeclarationValidates(t *testing.T) {
 // accepted → confirmed | applied_with_changes | not_confirmed |
 // partially_applied; any non-terminal → cancelled before dispatch (proposed,
 // approved); confirmed | applied_with_changes | partially_applied →
-// compensation_needed | superseded. Two of today's transitions are not in D5
-// and are therefore refused here: proposed → dispatched and dispatched →
-// not_confirmed (owner question on ENG-2526 for the first: a standing
-// authorization would then pass through approved). Staying in the same state
-// stays allowed (ADR-0154 idempotent re-write).
+// compensation_needed | superseded. Two ADR-0154 transitions are not in D5
+// and are refused: proposed → dispatched and dispatched → not_confirmed (owner
+// decision on ENG-2526: a standing authorization passes through approved).
+// Staying in the same state stays allowed (ADR-0154 idempotent re-write).
 func TestA9_U5_ActionLifecycleOnlyD5Transitions(t *testing.T) {
-	a9Pending(t, a9T3, "ActionState has the ADR-0154 D3 set only")
 	allowed := map[ActionState][]ActionState{
 		"proposed":             {"approved", "rejected", "expired", "cancelled"},
 		"approved":             {"dispatched", "cancelled"},

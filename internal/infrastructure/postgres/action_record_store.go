@@ -95,7 +95,7 @@ func (s *PgActionRecordStore) Record(ctx context.Context, rec domain.DurableActi
 			return nil
 		}
 		inserted = true
-		return emitActionChange(ctx, tx, rec.Key, rec.State)
+		return emitActionChange(ctx, tx, rec.Key, rec.State, "")
 	})
 	if err != nil {
 		return domain.DurableAction{}, false, fmt.Errorf("action record %s: insert: %w", rec.Key, err)
@@ -109,12 +109,20 @@ func (s *PgActionRecordStore) Record(ctx context.Context, rec domain.DurableActi
 
 // emitActionChange writes the ontology change event of an action record
 // entering state, in the transaction of the write (ADR-0168 D1): object = the
-// action key, kind "action", logical source "actions". Keyed by (key, state):
-// the lifecycle is forward-only, so a record enters each state at most once.
-func emitActionChange(ctx context.Context, tx pgx.Tx, key string, state domain.ActionState) error {
+// action key, kind "action", logical source "actions". Keyed by (key, state,
+// cycle): the lifecycle is forward-only, so a record enters most states at most
+// once; the one loop of ADR-0169 D5 (dispatched → ambiguous → reconciling →
+// dispatched) re-enters its states, so an entry into one of them carries cycle,
+// the record's previous updated_at (the write it moves on from), and each pass
+// gets its own event.
+func emitActionChange(ctx context.Context, tx pgx.Tx, key string, state domain.ActionState, cycle string) error {
 	now := time.Now().UTC()
+	parts := []string{"action", key, string(state)}
+	if cycle != "" {
+		parts = append(parts, cycle)
+	}
 	return insertOntologyEvents(ctx, tx, []domain.OntologyChangeEvent{{
-		Key:               domain.OntologyEventKey("action", key, string(state)),
+		Key:               domain.OntologyEventKey(parts...),
 		ObjectID:          key,
 		Kind:              domain.OntologyKindAction,
 		ChangedProperties: []string{"state"},
@@ -154,7 +162,11 @@ func (s *PgActionRecordStore) Advance(ctx context.Context, key string, to domain
 			// (a re-dispatch): no transition, no event.
 			return nil
 		}
-		return emitActionChange(ctx, tx, key, to)
+		cycle := ""
+		if to.OutcomeUnknown() {
+			cycle = cur.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		}
+		return emitActionChange(ctx, tx, key, to, cycle)
 	})
 	if err != nil {
 		return domain.DurableAction{}, fmt.Errorf("action record %s: advance: %w", key, err)

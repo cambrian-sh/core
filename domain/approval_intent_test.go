@@ -139,8 +139,8 @@ func TestOrphanApprove_RecoveryFails_ApproverIsTold(t *testing.T) {
 		t.Fatalf("a failed recovery must not answer ok: %v", err)
 	}
 	ar, _ := actions.Get(context.Background(), RecoveryActionKey(it.ID))
-	if ar.State != ActionStateDispatched || ar.Error == "" {
-		t.Fatalf("an unknown outcome stays dispatched with its error: %+v", ar)
+	if ar.State != ActionStateAmbiguous || ar.Error == "" {
+		t.Fatalf("an unknown outcome is ambiguous with its error (ADR-0169 D5): %+v", ar)
 	}
 
 	h.RecoverWith(ApprovalIntentSchedule, &fakeRecoverer{runErr: errors.Join(ErrRecoveryRefused, errors.New("limit"))})
@@ -149,8 +149,8 @@ func TestOrphanApprove_RecoveryFails_ApproverIsTold(t *testing.T) {
 	if !errors.Is(err, ErrApprovalNotCarriedOut) || !strings.Contains(err.Error(), "was not carried out") {
 		t.Fatalf("a refused recovery: %v", err)
 	}
-	if ar, _ := actions.Get(context.Background(), RecoveryActionKey(it5.ID)); ar.State != ActionStateNotConfirmed {
-		t.Fatalf("a refusal settles not_confirmed: %+v", ar)
+	if ar, _ := actions.Get(context.Background(), RecoveryActionKey(it5.ID)); ar.State != ActionStateFailed {
+		t.Fatalf("a refusal is failed (ADR-0169 D5): %+v", ar)
 	}
 }
 

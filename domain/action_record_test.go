@@ -7,14 +7,16 @@ import (
 	"time"
 )
 
-// ADR-0154 (owner decision 2026-11-14, ENG-812 + ENG-1428): the lifecycle is
-// forward only, Record is idempotent on the deterministic key.
+// ADR-0154 (owner decision 2026-11-14, ENG-812 + ENG-1428), with the ADR-0169
+// D5 state set: the lifecycle is forward only, Record is idempotent on the
+// deterministic key. The full D5 table is TestA9_U5_ActionLifecycleOnlyD5Transitions.
 func TestActionState_ForwardOnly(t *testing.T) {
 	ok := [][2]ActionState{
-		{ActionStateProposed, ActionStateApproved}, {ActionStateProposed, ActionStateDispatched},
-		{ActionStateApproved, ActionStateDispatched}, {ActionStateDispatched, ActionStateAccepted},
-		{ActionStateDispatched, ActionStateNotConfirmed}, {ActionStateAccepted, ActionStateConfirmed},
-		{ActionStateAccepted, ActionStateNotConfirmed}, {ActionStateDispatched, ActionStateDispatched},
+		{ActionStateProposed, ActionStateApproved}, {ActionStateApproved, ActionStateDispatched},
+		{ActionStateDispatched, ActionStateAccepted}, {ActionStateDispatched, ActionStateAmbiguous},
+		{ActionStateAmbiguous, ActionStateReconciling}, {ActionStateReconciling, ActionStateDispatched},
+		{ActionStateAccepted, ActionStateConfirmed}, {ActionStateAccepted, ActionStateNotConfirmed},
+		{ActionStateDispatched, ActionStateDispatched},
 	}
 	for _, p := range ok {
 		if !p[0].CanAdvanceTo(p[1]) {
@@ -24,11 +26,24 @@ func TestActionState_ForwardOnly(t *testing.T) {
 	bad := [][2]ActionState{
 		{ActionStateAccepted, ActionStateDispatched}, {ActionStateConfirmed, ActionStateNotConfirmed},
 		{ActionStateApproved, ActionStateProposed}, {ActionStateProposed, ActionStateAccepted},
-		{ActionStateNotConfirmed, ActionStateDispatched},
+		{ActionStateNotConfirmed, ActionStateDispatched}, {ActionStateProposed, ActionStateDispatched},
+		{ActionStateDispatched, ActionStateNotConfirmed}, {ActionStateAmbiguous, ActionStateDispatched},
+		{"bogus", "bogus"},
 	}
 	for _, p := range bad {
 		if p[0].CanAdvanceTo(p[1]) {
 			t.Errorf("%s → %s allowed", p[0], p[1])
+		}
+	}
+	for _, s := range []ActionState{ActionStateAccepted, ActionStateConfirmed, ActionStateAppliedWithChanges, ActionStatePartiallyApplied,
+		ActionStateCompensationNeeded, ActionStateSuperseded} {
+		if !s.ReusesResult() {
+			t.Errorf("%s does not reuse its result", s)
+		}
+	}
+	for _, s := range []ActionState{ActionStateNotConfirmed, ActionStateFailed, ActionStateAmbiguous, ActionStateDispatched, ActionStateApproved} {
+		if s.ReusesResult() {
+			t.Errorf("%s reuses a result", s)
 		}
 	}
 }
@@ -46,6 +61,12 @@ func TestMemActionRecordStore_RecordIsIdempotentAndAdvanceChecksTheLifecycle(t *
 	}
 	if _, err := s.Advance(ctx, "k1", ActionStateAccepted, ActionUpdate{}); !errors.Is(err, ErrActionTransition) {
 		t.Fatalf("proposed → accepted: err = %v, want ErrActionTransition", err)
+	}
+	if _, err := s.Advance(ctx, "k1", ActionStateDispatched, ActionUpdate{}); !errors.Is(err, ErrActionTransition) {
+		t.Fatalf("proposed → dispatched: err = %v, want ErrActionTransition (ADR-0169 D5)", err)
+	}
+	if _, err := s.Advance(ctx, "k1", ActionStateApproved, ActionUpdate{}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := s.Advance(ctx, "k1", ActionStateDispatched, ActionUpdate{Error: "timeout"}); err != nil {
 		t.Fatal(err)
@@ -69,7 +90,8 @@ func TestMemActionRecordStore_RecordIsIdempotentAndAdvanceChecksTheLifecycle(t *
 
 // ADR-0154 stage 2: with a durable store, a side-effecting call's success
 // survives a "restart" (a fresh cache over the same store) and the retry is
-// answered from the record; a failed call stays dispatched and may run again.
+// answered from the record; a failed call is ambiguous (ADR-0169 D5) and an
+// identical retry runs it again through reconciling.
 func TestDurableIdempotencyCache_SurvivesARestart(t *testing.T) {
 	ctx := context.Background()
 	store := NewMemActionRecordStore()
@@ -99,13 +121,16 @@ func TestDurableIdempotencyCache_SurvivesARestart(t *testing.T) {
 	failed.Key = IdempotencyKey("run-1", 1, "erp.create_order", []byte(`{"qty":4}`))
 	_, _, finish = c2.BeginAction(ctx, failed)
 	finish(ToolCallResponse{Error: "upstream timeout"}, false)
-	if rec, _ := store.Get(ctx, failed.Key); rec.State != ActionStateDispatched || rec.Error != "upstream timeout" {
-		t.Fatalf("failed call record = %+v; want dispatched with the error", rec)
+	if rec, _ := store.Get(ctx, failed.Key); rec.State != ActionStateAmbiguous || rec.Error != "upstream timeout" {
+		t.Fatalf("failed call record = %+v; want ambiguous with the error", rec)
 	}
 	c3 := NewDurableIdempotencyCache(time.Hour, store)
 	if _, found, finish := c3.BeginAction(ctx, failed); found {
 		t.Fatal("a failed call was answered from the record; it must run again")
 	} else {
+		if rec, _ := store.Get(ctx, failed.Key); rec.State != ActionStateDispatched {
+			t.Fatalf("the retry runs with the record %s; want dispatched again (through reconciling)", rec.State)
+		}
 		finish(ToolCallResponse{ResultJSON: []byte(`{}`)}, true)
 	}
 	if rec, _ := store.Get(ctx, failed.Key); rec.State != ActionStateAccepted || rec.Error != "" {

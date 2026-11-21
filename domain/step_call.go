@@ -129,17 +129,20 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 			// is answered from it; otherwise the call is recorded as dispatched
 			// before it runs. Record I/O fails OPEN — durability is an addition,
 			// and a database hiccup must not block the write (it is logged).
-			if rec, err := c.durable.Get(ctx, key); err == nil && rec.Result != nil &&
-				(rec.State == ActionStateAccepted || rec.State == ActionStateConfirmed) {
+			rec, err := c.durable.Get(ctx, key)
+			if err == nil && rec.Result != nil && rec.State.ReusesResult() {
 				release(*rec.Result, true)
 				return *rec.Result, true, nil
 			} else if err != nil && !errors.Is(err, ErrActionRecordNotFound) {
 				slog.WarnContext(ctx, "ADR-0154: action record unreadable; the call runs without its durable record", "key", key, "err", err)
 			}
-			meta.State = ActionStateProposed
+			// The call's grant (or the approval that released it) is a standing
+			// authorization, so the record starts approved (ADR-0169 D5: no
+			// proposed → dispatched; owner decision on ENG-2526).
+			meta.State = ActionStateApproved
 			if _, _, err := c.durable.Record(ctx, meta); err != nil {
 				slog.WarnContext(ctx, "ADR-0154: action record not written", "key", key, "err", err)
-			} else if _, err := c.durable.Advance(ctx, key, ActionStateDispatched, ActionUpdate{}); err != nil {
+			} else if err := c.redispatch(ctx, key); err != nil {
 				slog.WarnContext(ctx, "ADR-0154: action record not marked dispatched", "key", key, "err", err)
 			}
 			return ToolCallResponse{}, false, func(resp ToolCallResponse, ok bool) {
@@ -149,13 +152,15 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 					r := resp
 					_, err = c.durable.Advance(dctx, key, ActionStateAccepted, ActionUpdate{Result: &r})
 				} else {
-					// Failed, refused or ambiguous: the record stays dispatched with
-					// the error, so a retry re-dispatches it (ADR-0154 D3).
+					// A generic tool call cannot tell a refusal from a timeout after
+					// the target committed, so the outcome is ambiguous, never failed
+					// (ADR-0169 D5), with the error kept. A retry re-dispatches it
+					// through reconciling (redispatch).
 					msg := resp.Error
 					if msg == "" {
 						msg = resp.DenyReason
 					}
-					_, err = c.durable.Advance(dctx, key, ActionStateDispatched, ActionUpdate{Error: msg})
+					_, err = c.durable.Advance(dctx, key, ActionStateAmbiguous, ActionUpdate{Error: msg})
 				}
 				if err != nil {
 					slog.WarnContext(dctx, "ADR-0154: action record outcome not written", "key", key, "ok", ok, "err", err)
@@ -170,6 +175,32 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 			return ToolCallResponse{Error: "cancelled while an identical call was in flight: " + ctx.Err().Error()}, true, nil
 		}
 	}
+}
+
+// redispatch moves key's record to dispatched before the call runs. A record
+// left ambiguous by an earlier failed run walks ambiguous → reconciling →
+// dispatched (ADR-0169 D5: every retry from ambiguous passes through
+// reconciling). For a generic tool call the re-run IS the reconciliation: the
+// action key travels to the target in the MCP request _meta (ADR-0154 D4), so a
+// target that knows it de-duplicates — the behaviour of a retry before D5.
+func (c *IdempotencyCache) redispatch(ctx context.Context, key string) error {
+	rec, err := c.durable.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	switch rec.State {
+	case ActionStateAmbiguous:
+		if _, err := c.durable.Advance(ctx, key, ActionStateReconciling, ActionUpdate{Error: rec.Error}); err != nil {
+			return err
+		}
+	case ActionStateProposed:
+		// A record an older binary left proposed (it crashed before dispatch).
+		if _, err := c.durable.Advance(ctx, key, ActionStateApproved, ActionUpdate{}); err != nil {
+			return err
+		}
+	}
+	_, err = c.durable.Advance(ctx, key, ActionStateDispatched, ActionUpdate{})
+	return err
 }
 
 // Lookup returns the stored response for key without claiming it: the
@@ -197,7 +228,7 @@ func (c *IdempotencyCache) Lookup(ctx context.Context, key string) (ToolCallResp
 		}
 		return ToolCallResponse{}, false
 	}
-	if rec.Result == nil || (rec.State != ActionStateAccepted && rec.State != ActionStateConfirmed) {
+	if rec.Result == nil || !rec.State.ReusesResult() {
 		return ToolCallResponse{}, false
 	}
 	return *rec.Result, true

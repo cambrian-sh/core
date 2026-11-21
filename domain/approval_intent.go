@@ -254,12 +254,14 @@ func (h *AddressedHub) runRecovery(ctx context.Context, rec ApprovalRecoverer, i
 	}
 	if !created {
 		switch {
-		case stored.State.Settled() && stored.Result != nil:
+		case stored.State.ReusesResult() && stored.Result != nil:
 			return "approved and carried out: " + storedRecoverySummary(it.Intent.Tool, stored.Result), nil
-		case stored.State == ActionStateNotConfirmed:
+		case stored.State == ActionStateNotConfirmed || stored.State == ActionStateFailed:
+			// failed: the recoverer refused it (ADR-0169 D5); not_confirmed: a
+			// record of an older binary, which used it for the same.
 			d := "approved, but it was not carried out: " + stored.Error
 			return d, fmt.Errorf("%w: %s", ErrApprovalNotCarriedOut, d)
-		case stored.State == ActionStateDispatched:
+		case stored.State.OutcomeUnknown():
 			// An earlier run sent it and stopped before recording the outcome:
 			// running it again could do it twice.
 			d := "approved; carrying it out was interrupted and its outcome is unknown — check before asking again"
@@ -269,6 +271,14 @@ func (h *AddressedHub) runRecovery(ctx context.Context, rec ApprovalRecoverer, i
 			return d, fmt.Errorf("%w: %s", ErrApprovalNotCarriedOut, d)
 		}
 		// proposed / approved: recorded but never dispatched — safe to run.
+		// Recovery records approved; a proposed record passes through approved
+		// first (ADR-0169 D5: no proposed → dispatched).
+		if stored.State == ActionStateProposed {
+			if _, err := h.actions.Advance(ctx, key, ActionStateApproved, ActionUpdate{}); err != nil {
+				d := "approved, but it was not carried out: its action record could not be advanced (" + err.Error() + ")"
+				return d, fmt.Errorf("%w: %s", ErrApprovalNotCarriedOut, d)
+			}
+		}
 	}
 	if _, err := h.actions.Advance(ctx, key, ActionStateDispatched, ActionUpdate{}); err != nil {
 		d := "approved, but it was not carried out: its action record could not be advanced (" + err.Error() + ")"
@@ -278,10 +288,12 @@ func (h *AddressedHub) runRecovery(ctx context.Context, rec ApprovalRecoverer, i
 		"approval", it.ID, "executor", it.Intent.Executor, "tool", it.Intent.Tool, "person", it.Intent.Person())
 	summary, rerr := rec.Recover(ctx, it)
 	if rerr != nil {
-		to := ActionStateDispatched // outcome unknown: stays dispatched with the error (ADR-0154 D3)
+		// The outcome is unknown: ambiguous with the error, never failed (ADR-0169
+		// D5). A refusal by the recoverer means nothing was done: failed.
+		to := ActionStateAmbiguous
 		d := "approved, but carrying it out failed: " + rerr.Error()
 		if errors.Is(rerr, ErrRecoveryRefused) {
-			to = ActionStateNotConfirmed
+			to = ActionStateFailed
 			d = "approved, but it was not carried out: " + rerr.Error()
 		}
 		if _, aerr := h.actions.Advance(ctx, key, to, ActionUpdate{Error: rerr.Error()}); aerr != nil {

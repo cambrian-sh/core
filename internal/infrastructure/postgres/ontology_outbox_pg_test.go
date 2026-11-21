@@ -253,10 +253,12 @@ func TestPg_A8_I1_ActionRecordTransitionsEmitOnePerState(t *testing.T) {
 	if !st.Ready(ctx) {
 		t.Skip("action_records missing")
 	}
-	if _, _, err := st.Record(ctx, domain.DurableAction{Key: key, Tool: "erp.update"}); err != nil {
+	// Recorded approved (ADR-0169 D5: a standing authorization passes through
+	// approved; there is no proposed → dispatched).
+	if _, _, err := st.Record(ctx, domain.DurableAction{Key: key, Tool: "erp.update", State: domain.ActionStateApproved}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.Record(ctx, domain.DurableAction{Key: key, Tool: "erp.update"}); err != nil { // replay
+	if _, _, err := st.Record(ctx, domain.DurableAction{Key: key, Tool: "erp.update", State: domain.ActionStateApproved}); err != nil { // replay
 		t.Fatal(err)
 	}
 	if _, err := st.Advance(ctx, key, domain.ActionStateDispatched, domain.ActionUpdate{}); err != nil {
@@ -267,7 +269,7 @@ func TestPg_A8_I1_ActionRecordTransitionsEmitOnePerState(t *testing.T) {
 	}
 	got := oceRows(t, pool, key)
 	if len(got) != 2 {
-		t.Fatalf("action record: %d events, want 2 (proposed, dispatched): %+v", len(got), got)
+		t.Fatalf("action record: %d events, want 2 (approved, dispatched): %+v", len(got), got)
 	}
 	for _, e := range got {
 		if e.Kind != domain.OntologyKindAction || e.LogicalSource != domain.OntologySourceActions || e.ObjectID != key {
@@ -314,7 +316,9 @@ func TestPg_A8_I1_RelayDeliversTheOutboxInOrderAndDrainsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := NewPgActionRecordStore(pool)
-	if _, _, err := st.Record(ctx, domain.DurableAction{Key: key, Tool: "erp.update"}); err != nil {
+	// Recorded approved (ADR-0169 D5: no proposed → dispatched).
+	approved, _, err := st.Record(ctx, domain.DurableAction{Key: key, Tool: "erp.update", State: domain.ActionStateApproved})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Advance(ctx, key, domain.ActionStateDispatched, domain.ActionUpdate{}); err != nil {
@@ -344,9 +348,11 @@ func TestPg_A8_I1_RelayDeliversTheOutboxInOrderAndDrainsIt(t *testing.T) {
 	if rec.got[0].Payload[domain.OntologyPayloadObject] != key {
 		t.Errorf("payload = %v", rec.got[0].Payload)
 	}
-	// Order: proposed before dispatched (the keys are per state).
-	if rec.got[0].Payload[domain.OntologyPayloadKey] != domain.OntologyEventKey("action", key, "proposed") ||
-		rec.got[1].Payload[domain.OntologyPayloadKey] != domain.OntologyEventKey("action", key, "dispatched") {
+	// Order: approved before dispatched (the keys are per state; an entry into
+	// the ADR-0169 D5 loop states also carries the previous updated_at).
+	if rec.got[0].Payload[domain.OntologyPayloadKey] != domain.OntologyEventKey("action", key, "approved") ||
+		rec.got[1].Payload[domain.OntologyPayloadKey] != domain.OntologyEventKey("action", key, "dispatched",
+			approved.UpdatedAt.UTC().Format(time.RFC3339Nano)) {
 		t.Errorf("delivery order = %v then %v", rec.got[0].Payload[domain.OntologyPayloadKey], rec.got[1].Payload[domain.OntologyPayloadKey])
 	}
 }

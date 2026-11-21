@@ -20,50 +20,94 @@ import (
 // retried action; one that does not ignores it.
 const ActionKeyMetaKey = "sh.cambrian/action-key"
 
-// ActionState is a step of the action lifecycle (ADR-0154 D3).
+// ActionState is a step of the action lifecycle (ADR-0169 D5, which amends
+// ADR-0154 D3: the explicit failed and ambiguous states replace "a failed or
+// ambiguous dispatch stays dispatched"; key, one record per action and forward
+// movement are unchanged).
 type ActionState string
 
 const (
 	// ActionStateProposed: the action is known but has not been released to run.
 	ActionStateProposed ActionState = "proposed"
-	// ActionStateApproved: an approver released it.
+	// ActionStateApproved: an approver released it. A standing authorization
+	// (a grant, an approved plan) passes through here too: there is no
+	// proposed → dispatched (owner decision on ENG-2526).
 	ActionStateApproved ActionState = "approved"
-	// ActionStateDispatched: sent to the target. A failed or ambiguous dispatch
-	// (timeout, transport error) STAYS here with the error recorded: the outcome
-	// is unknown, a retry re-dispatches the same record, and confirmation can
-	// query the target before retrying.
+	// ActionStateRejected: an approver refused it. Terminal.
+	ActionStateRejected ActionState = "rejected"
+	// ActionStateExpired: it was not approved in time. Terminal.
+	ActionStateExpired ActionState = "expired"
+	// ActionStateCancelled: withdrawn before dispatch. Terminal.
+	ActionStateCancelled ActionState = "cancelled"
+	// ActionStateDispatched: sent to the target; the outcome is not known yet.
 	ActionStateDispatched ActionState = "dispatched"
-	// ActionStateAccepted: the target answered success (2xx) — accepted, not yet
+	// ActionStateFailed: the target refused it, or it is established that it had
+	// no effect. Terminal.
+	ActionStateFailed ActionState = "failed"
+	// ActionStateAmbiguous: the outcome is unknown — a timeout or transport error
+	// after the target may have committed. Never recorded as failed (D5).
+	ActionStateAmbiguous ActionState = "ambiguous"
+	// ActionStateReconciling: an ambiguous action is being checked against the
+	// target; every retry from ambiguous passes through here.
+	ActionStateReconciling ActionState = "reconciling"
+	// ActionStateAccepted: the target answered success — accepted, not yet
 	// confirmed to have taken effect.
 	ActionStateAccepted ActionState = "accepted"
 	// ActionStateConfirmed: write-back confirmation found the effect in the target.
 	ActionStateConfirmed ActionState = "confirmed"
-	// ActionStateNotConfirmed: confirmation established the effect did not happen.
+	// ActionStateAppliedWithChanges: the effect is in the target with different
+	// values than sent.
+	ActionStateAppliedWithChanges ActionState = "applied_with_changes"
+	// ActionStatePartiallyApplied: only part of the effect is in the target.
+	ActionStatePartiallyApplied ActionState = "partially_applied"
+	// ActionStateNotConfirmed: confirmation established the effect did not
+	// happen. Terminal.
 	ActionStateNotConfirmed ActionState = "not_confirmed"
+	// ActionStateCompensationNeeded: an applied action must be undone by a
+	// compensating action. Terminal for this record.
+	ActionStateCompensationNeeded ActionState = "compensation_needed"
+	// ActionStateSuperseded: a later action replaced the applied one. Terminal.
+	ActionStateSuperseded ActionState = "superseded"
 )
 
-// actionNext lists the states each state may move to. Forward only.
+// actionNext lists the states each state may move to (ADR-0169 D5, read
+// literally). Forward only; a state not listed is terminal.
 var actionNext = map[ActionState][]ActionState{
-	ActionStateProposed:   {ActionStateApproved, ActionStateDispatched},
-	ActionStateApproved:   {ActionStateDispatched},
-	ActionStateDispatched: {ActionStateAccepted, ActionStateNotConfirmed},
-	ActionStateAccepted:   {ActionStateConfirmed, ActionStateNotConfirmed},
+	ActionStateProposed:           {ActionStateApproved, ActionStateRejected, ActionStateExpired, ActionStateCancelled},
+	ActionStateApproved:           {ActionStateDispatched, ActionStateCancelled},
+	ActionStateDispatched:         {ActionStateAccepted, ActionStateFailed, ActionStateAmbiguous},
+	ActionStateAmbiguous:          {ActionStateReconciling},
+	ActionStateReconciling:        {ActionStateAccepted, ActionStateFailed, ActionStateDispatched},
+	ActionStateAccepted:           {ActionStateConfirmed, ActionStateAppliedWithChanges, ActionStateNotConfirmed, ActionStatePartiallyApplied},
+	ActionStateConfirmed:          {ActionStateCompensationNeeded, ActionStateSuperseded},
+	ActionStateAppliedWithChanges: {ActionStateCompensationNeeded, ActionStateSuperseded},
+	ActionStatePartiallyApplied:   {ActionStateCompensationNeeded, ActionStateSuperseded},
+}
+
+// ActionStates is every state, in lifecycle order (the stored CHECK of
+// migration 0088 lists the same set).
+var ActionStates = []ActionState{
+	ActionStateProposed, ActionStateApproved, ActionStateRejected, ActionStateExpired, ActionStateCancelled,
+	ActionStateDispatched, ActionStateFailed, ActionStateAmbiguous, ActionStateReconciling, ActionStateAccepted,
+	ActionStateConfirmed, ActionStateAppliedWithChanges, ActionStatePartiallyApplied, ActionStateNotConfirmed,
+	ActionStateCompensationNeeded, ActionStateSuperseded,
 }
 
 // Valid reports whether s is a known state.
 func (s ActionState) Valid() bool {
-	switch s {
-	case ActionStateProposed, ActionStateApproved, ActionStateDispatched, ActionStateAccepted, ActionStateConfirmed, ActionStateNotConfirmed:
-		return true
+	for _, k := range ActionStates {
+		if s == k {
+			return true
+		}
 	}
 	return false
 }
 
 // CanAdvanceTo reports whether the lifecycle allows s → to. Staying in the same
-// state is allowed (an idempotent re-write, e.g. a re-dispatch).
+// state is allowed (an idempotent re-write, ADR-0154).
 func (s ActionState) CanAdvanceTo(to ActionState) bool {
 	if s == to {
-		return true
+		return s.Valid()
 	}
 	for _, n := range actionNext[s] {
 		if n == to {
@@ -73,10 +117,29 @@ func (s ActionState) CanAdvanceTo(to ActionState) bool {
 	return false
 }
 
-// Settled reports whether the action has an answer a retry may reuse instead of
-// running again: the target accepted it (or confirmation settled it).
+// Settled reports whether the target accepted the action: accepted, or any
+// state confirmation or compensation moved it to from there.
 func (s ActionState) Settled() bool {
-	return s == ActionStateAccepted || s == ActionStateConfirmed || s == ActionStateNotConfirmed
+	switch s {
+	case ActionStateAccepted, ActionStateConfirmed, ActionStateAppliedWithChanges, ActionStatePartiallyApplied,
+		ActionStateNotConfirmed, ActionStateCompensationNeeded, ActionStateSuperseded:
+		return true
+	}
+	return false
+}
+
+// ReusesResult reports whether a retry is answered from the stored result
+// instead of running again: the target accepted the action and confirmation
+// did not establish that the effect is missing.
+func (s ActionState) ReusesResult() bool {
+	return s.Settled() && s != ActionStateNotConfirmed
+}
+
+// OutcomeUnknown reports whether the action was sent and nobody knows yet
+// whether it took effect (dispatched, ambiguous or being reconciled): running
+// it again could do it twice.
+func (s ActionState) OutcomeUnknown() bool {
+	return s == ActionStateDispatched || s == ActionStateAmbiguous || s == ActionStateReconciling
 }
 
 // DurableAction is one side-effecting action.
@@ -97,7 +160,7 @@ type DurableAction struct {
 	// Result is the tool's response once the target accepted the action, kept
 	// so a retry after a restart is answered without running again.
 	Result *ToolCallResponse
-	// Error is the last dispatch error (the action stays dispatched).
+	// Error is the last dispatch error (kept on a failed or ambiguous record).
 	Error     string
 	CreatedAt time.Time
 	UpdatedAt time.Time
