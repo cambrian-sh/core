@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 
 	"github.com/cambrian-sh/core/domain"
 	"github.com/cambrian-sh/core/internal/knowledgecommit"
@@ -52,3 +54,33 @@ type KnowledgeBridge interface {
 
 // The boot-built service is the seam.
 var _ KnowledgeBridge = (*knowledgecommit.Service)(nil)
+
+// NewKnowledgeBridge builds the knowledge-commit bridge exactly as boot does
+// (newKnowledgeBridge) and registers its knowledge_commit handler on hub. It is
+// exported for premium's tests, which cannot boot a kernel; a plugin in a
+// running kernel uses KernelServices.KnowledgeBridge, never a second bridge
+// (one hub has one knowledge_commit handler). evidence may be nil: every
+// citation is then refused (fail closed).
+func NewKnowledgeBridge(store domain.KnowledgeStore, kinds domain.KindSource, a domain.Authorizer, hub *domain.AddressedHub,
+	evidence domain.EvidenceStore) (KnowledgeBridge, error) {
+	if hub == nil {
+		return nil, errors.New("app.NewKnowledgeBridge: an approval hub is required")
+	}
+	var ev knowledgecommit.EvidenceReader
+	if evidence != nil {
+		ev = evidence
+	}
+	return newKnowledgeBridge(store, kinds, a, hub, nil, ev)
+}
+
+// newKnowledgeBridge is the one construction of the bridge (boot and
+// NewKnowledgeBridge). A nil evidence reader leaves the bridge refusing every
+// citation; callers pass nil, never a typed-nil store.
+func newKnowledgeBridge(store domain.KnowledgeStore, kinds domain.KindSource, a domain.Authorizer, hub knowledgecommit.Hub,
+	links knowledgecommit.LinkWriter, evidence knowledgecommit.EvidenceReader) (*knowledgecommit.Service, error) {
+	var opts []knowledgecommit.Option
+	if evidence != nil {
+		opts = append(opts, knowledgecommit.WithEvidence(evidence))
+	}
+	return knowledgecommit.New(store, kinds, a, hub, links, slog.Default(), opts...)
+}

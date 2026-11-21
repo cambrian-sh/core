@@ -149,11 +149,11 @@ func (b *kernelBuild) buildPluginSeams() error {
 	// evidence store it refuses EVERY citation, so the store is wired whenever it
 	// exists; a nil *PgEvidenceStore must not be wrapped in the interface (it would
 	// panic on Get) (T-20261107-propose-knowledge-link-proposals-do-not-check).
-	var kbOpts []knowledgecommit.Option
+	var kbEvidence knowledgecommit.EvidenceReader
 	if evStore != nil {
-		kbOpts = append(kbOpts, knowledgecommit.WithEvidence(evStore))
+		kbEvidence = evStore
 	}
-	knowledgeBridge, kbErr := knowledgecommit.New(knowledgeStore, onto, authorizer, toolApproval, linkStore, slog.Default(), kbOpts...)
+	knowledgeBridge, kbErr := newKnowledgeBridge(knowledgeStore, onto, authorizer, toolApproval, linkStore, kbEvidence)
 	if kbErr != nil {
 		return fmt.Errorf("knowledge commit bridge: %w", kbErr)
 	}

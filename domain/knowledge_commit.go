@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // The knowledge commit bridge (T-20261107-knowledge-substrate-extensions-for-case;
@@ -87,6 +88,33 @@ type KnowledgeCommitDecision struct {
 	Action    KnowledgeCommitAction `json:"action"`
 	Values    []StatementValue      `json:"values,omitempty"`
 	Citations []Citation            `json:"citations,omitempty"`
+	// Set are values the commit writes over the committed item's values
+	// (replacing a value of the same predicate), for any action: the state a
+	// kept or fixed candidate commits as, an annotation (ADR-0166 D3: a fix is
+	// recorded as "fixed"). A reject that carries Set is committed too, as a
+	// recorded rejection (its source ref ends ":rejected"); a reject without Set
+	// commits nothing. What the values mean is the kind's data, not the bridge's.
+	Set []StatementValue `json:"set,omitempty"`
+}
+
+// OverlayValues is base with every value of set written over it: a value of
+// set replaces base's value of the same predicate in place, the others are
+// appended in set's order.
+func OverlayValues(base, set []StatementValue) []StatementValue {
+	out := append([]StatementValue(nil), base...)
+	for _, v := range set {
+		replaced := false
+		for i := range out {
+			if out[i].Predicate == v.Predicate {
+				out[i], replaced = v, true
+				break
+			}
+		}
+		if !replaced {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // Batch states.
@@ -134,6 +162,34 @@ func (e *KnowledgeBatchPendingError) Error() string {
 
 func (e *KnowledgeBatchPendingError) Unwrap() error { return ErrKnowledgeBatchPending }
 
+// ErrKnowledgeSetReviewed refuses a review of a candidate an applied review of
+// the same set already decided: nothing is committed twice.
+var ErrKnowledgeSetReviewed = errors.New("this knowledge set was already reviewed")
+
+// KnowledgeSetReviewedError names the applied review that decided Candidate,
+// and who answered it when (from its approval; empty when unknown).
+type KnowledgeSetReviewedError struct {
+	Candidate  KnowledgeItemID
+	Batch      KnowledgeCommitBatch
+	ReviewedBy string
+	ReviewedAt time.Time
+}
+
+func (e *KnowledgeSetReviewedError) Error() string {
+	who := e.ReviewedBy
+	if who == "" {
+		who = "an approver"
+	}
+	when := ""
+	if !e.ReviewedAt.IsZero() {
+		when = " at " + e.ReviewedAt.UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf("%v: set %q, candidate %s, reviewed by %s%s (approval %s)",
+		ErrKnowledgeSetReviewed, e.Batch.SetID, e.Candidate, who, when, e.Batch.ApprovalID)
+}
+
+func (e *KnowledgeSetReviewedError) Unwrap() error { return ErrKnowledgeSetReviewed }
+
 // KnowledgeBatchStore is what the knowledge-commit bridge needs to commit a
 // batch: the batch records and an all-or-nothing write of several items.
 type KnowledgeBatchStore interface {
@@ -147,6 +203,9 @@ type KnowledgeBatchStore interface {
 	GetBatch(ctx context.Context, id string) (*KnowledgeCommitBatch, error)
 	// CloseBatch ends a pending batch as applied or failed (detail says why).
 	CloseBatch(ctx context.Context, id, state, detail string) error
+	// AppliedBatchFor returns the latest applied batch of the set that decided
+	// candidate; nil (and no error) when none did.
+	AppliedBatchFor(ctx context.Context, namespaceID, setID string, candidate KnowledgeItemID) (*KnowledgeCommitBatch, error)
 	// PutItems writes items as PutItem would, in ONE transaction: every item
 	// or none. Replays (an item whose source ref is stored) write nothing.
 	PutItems(ctx context.Context, items []KnowledgeItem) ([]KnowledgeItemID, error)

@@ -30,7 +30,14 @@ import (
 //     leaves the candidates proposed, so nothing is lost and the set can be
 //     reviewed again.
 //
-// Rejected candidates are recorded in the batch and committed nowhere.
+// Rejected candidates are recorded in the batch; a reject commits nothing
+// unless it carries Set values, which make it a recorded rejection. A
+// decision's Set values are written over the committed item's values for any
+// action (the state the kind's lifecycle commits it as, an annotation).
+//
+// A candidate an applied review of the same set already decided is refused
+// with a *domain.KnowledgeSetReviewedError naming that review and who answered
+// it when, so nothing is committed twice.
 
 // BatchReview is one review of one knowledge set.
 type BatchReview struct {
@@ -78,6 +85,14 @@ func (s *Service) RequestBatchCommit(ctx context.Context, by, forPerson domain.P
 		if err != nil {
 			return domain.ApprovalItem{}, err
 		}
+		if err := s.notReviewed(ctx, ns, r.SetID, d.Candidate); err != nil {
+			return domain.ApprovalItem{}, err
+		}
+		for _, v := range d.Set {
+			if strings.TrimSpace(v.Predicate) == "" {
+				return domain.ApprovalItem{}, fmt.Errorf("%w: a set value of %s names no predicate", ErrNotProposable, d.Candidate)
+			}
+		}
 		if nsOf(cand.NamespaceID) != ns {
 			return domain.ApprovalItem{}, fmt.Errorf("%w: candidate %s is not in namespace %q", ErrNotProposable, d.Candidate, ns)
 		}
@@ -94,7 +109,7 @@ func (s *Service) RequestBatchCommit(ctx context.Context, by, forPerson domain.P
 			if len(d.Values) == 0 {
 				return domain.ApprovalItem{}, fmt.Errorf("%w: a fix of %s carries no amended values", ErrNotProposable, d.Candidate)
 			}
-			if err := s.kinds.KindsFor(cand.NamespaceID).ValidateValues(cand.Kind, d.Values); err != nil {
+			if err := s.kinds.KindsFor(cand.NamespaceID).ValidateValues(cand.Kind, domain.OverlayValues(d.Values, d.Set)); err != nil {
 				return domain.ApprovalItem{}, fmt.Errorf("knowledge batch: fix of %s: %w", d.Candidate, err)
 			}
 			for _, cit := range d.Citations {
@@ -107,6 +122,10 @@ func (s *Service) RequestBatchCommit(ctx context.Context, by, forPerson domain.P
 			}
 		} else if len(d.Values) > 0 || len(d.Citations) > 0 {
 			return domain.ApprovalItem{}, fmt.Errorf("%w: only a fix carries amended values (%s is %s)", ErrNotProposable, d.Candidate, d.Action)
+		} else if len(d.Set) > 0 {
+			if err := s.kinds.KindsFor(cand.NamespaceID).ValidateValues(cand.Kind, domain.OverlayValues(cand.Values, d.Set)); err != nil {
+				return domain.ApprovalItem{}, fmt.Errorf("knowledge batch: %s of %s: %w", d.Action, d.Candidate, err)
+			}
 		}
 	}
 	b := domain.KnowledgeCommitBatch{ID: batchID(ns, by, r), NamespaceID: ns, SetID: r.SetID, Decisions: r.Decisions,
@@ -161,6 +180,25 @@ func (s *Service) openBatch(ctx context.Context, b domain.KnowledgeCommitBatch) 
 		return cerr
 	}
 	return s.batches.OpenBatch(ctx, b)
+}
+
+// notReviewed refuses a candidate an applied review of the set already
+// decided, naming who answered that review and when.
+func (s *Service) notReviewed(ctx context.Context, ns, set string, cand domain.KnowledgeItemID) error {
+	prev, err := s.batches.AppliedBatchFor(ctx, ns, set, cand)
+	if err != nil {
+		return fmt.Errorf("knowledge batch: earlier reviews of set %q: %w", set, err)
+	}
+	if prev == nil {
+		return nil
+	}
+	e := &domain.KnowledgeSetReviewedError{Candidate: cand, Batch: *prev}
+	if prev.ApprovalID != "" {
+		if ap, gerr := s.hub.Get(ctx, prev.ApprovalID); gerr == nil {
+			e.ReviewedBy, e.ReviewedAt = domain.ApproverActor(ap.ResolvedBy), ap.ResolvedAt
+		}
+	}
+	return e
 }
 
 // reviewable reads a candidate for a review: readable by the requester and the
@@ -230,7 +268,9 @@ func (s *Service) applyBatch(ctx context.Context, it domain.ApprovalItem) error 
 	for _, d := range b.Decisions {
 		if d.Action == domain.KnowledgeCommitReject {
 			rejected++
-			continue
+			if len(d.Set) == 0 {
+				continue // recorded in the batch, committed nowhere
+			}
 		}
 		cand, err := s.store.GetItem(ctx, d.Candidate)
 		if err != nil {
@@ -266,9 +306,12 @@ func (s *Service) applyBatch(ctx context.Context, it domain.ApprovalItem) error 
 			}
 			committed.SourceRef += ":fixed"
 			fixed++
+		} else if d.Action == domain.KnowledgeCommitReject {
+			committed.SourceRef += ":rejected"
 		} else {
 			kept++
 		}
+		committed.Values = domain.OverlayValues(committed.Values, d.Set)
 		if !spec.Designated.Eligible(committed) {
 			return fail(fmt.Errorf("approver %s is not a designated actor of kind %q and the kind does not admit approved commits",
 				approver, cand.Kind))

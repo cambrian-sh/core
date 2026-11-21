@@ -997,6 +997,21 @@ func (s *PgKnowledgeStore) CloseBatch(ctx context.Context, id, state, detail str
 	return err
 }
 
+// AppliedBatchFor returns the latest applied batch of the set whose decisions
+// name candidate (jsonb containment over the decisions); nil when none.
+func (s *PgKnowledgeStore) AppliedBatchFor(ctx context.Context, namespaceID, setID string, candidate domain.KnowledgeItemID) (*domain.KnowledgeCommitBatch, error) {
+	b, err := scanBatch(s.pool.QueryRow(ctx, batchSelect+` WHERE namespace_id = $1 AND set_id = $2 AND state = 'applied'
+		AND decisions @> jsonb_build_array(jsonb_build_object('candidate', $3::text))
+		ORDER BY updated_at DESC LIMIT 1`, orDefaultNamespace(namespaceID), setID, string(candidate)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("knowledge batches of set %q: %w", setID, err)
+	}
+	return b, nil
+}
+
 const batchSelect = `SELECT id, namespace_id, set_id, decisions, classification_floor, requested_by, approval_id, state, detail
 	FROM knowledge_commit_batches`
 

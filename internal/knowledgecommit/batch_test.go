@@ -93,6 +93,23 @@ func (m *memBatchStore) CloseBatch(_ context.Context, id, state, detail string) 
 	return nil
 }
 
+func (m *memBatchStore) AppliedBatchFor(_ context.Context, ns, set string, candidate domain.KnowledgeItemID) (*domain.KnowledgeCommitBatch, error) {
+	m.bmu.Lock()
+	defer m.bmu.Unlock()
+	for _, b := range m.batches {
+		if b.NamespaceID != ns || b.SetID != set || b.State != domain.KnowledgeBatchApplied {
+			continue
+		}
+		for _, d := range b.Decisions {
+			if d.Candidate == candidate {
+				cp := *b
+				return &cp, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
 // countingHub counts raised approvals.
 type countingHub struct {
 	*domain.AddressedHub
@@ -265,4 +282,52 @@ func commitsBy(cs []domain.KnowledgeItem) map[string]domain.KnowledgeItem {
 
 func refSuffix(c domain.KnowledgeItem, approval string) string {
 	return strings.TrimPrefix(c.SourceRef, domain.KnowledgeCommitSourceRefPrefix+approval+":")
+}
+
+// ENG-2389 (ADR-0166 D3): Set values are written over every committed item,
+// a reject that carries them is committed as a recorded rejection, and a
+// candidate an applied review already decided is refused, naming who answered
+// it and when.
+func TestBatch_SetValuesAndAlreadyReviewed(t *testing.T) {
+	f := newBatchFixture(t)
+	ctx := context.Background()
+	ids := f.proposeSet(t, 3)
+	closed := []domain.StatementValue{{Predicate: "status", Type: "text", Text: "closed"}}
+	r := BatchReview{SetID: "fmea-s", Decisions: []domain.KnowledgeCommitDecision{
+		{Candidate: ids[0], Action: keep, Set: closed},
+		{Candidate: ids[1], Action: reject, Set: closed},
+		{Candidate: ids[2], Action: reject},
+	}}
+	bad := r
+	bad.Decisions = []domain.KnowledgeCommitDecision{{Candidate: ids[0], Action: keep, Set: []domain.StatementValue{{Predicate: "status", Type: "text", Text: "maybe"}}}}
+	if _, err := f.svc.RequestBatchCommit(ctx, scout, alice, bad, ""); !errors.Is(err, domain.ErrKindRefused) {
+		t.Fatalf("a set value outside the enum: %v", err)
+	}
+	ap, err := f.svc.RequestBatchCommit(ctx, scout, alice, r, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.hub.Answer(ctx, ap.ID, domain.ApprovalAnswer{Approved: true, By: domain.Approver{Principal: alice}}); err != nil {
+		t.Fatal(err)
+	}
+	cs := commitsBy(f.store.commits())
+	if len(cs) != 2 {
+		t.Fatalf("committed %d items, want the kept one and the recorded rejection", len(cs))
+	}
+	if c := cs["case/1"]; c.Values[0].Text != "closed" || refSuffix(c, ap.ID) != string(ids[0]) {
+		t.Fatalf("kept item = %+v", c)
+	}
+	if c := cs["case/2"]; c.Values[0].Text != "closed" || refSuffix(c, ap.ID) != string(ids[1])+":rejected" {
+		t.Fatalf("recorded rejection = %+v", c)
+	}
+	// Another review of a decided candidate: told who reviewed it and when.
+	_, err = f.svc.RequestBatchCommit(ctx, scout, alice, BatchReview{SetID: "fmea-s",
+		Decisions: []domain.KnowledgeCommitDecision{{Candidate: ids[0], Action: reject}}}, "")
+	var re *domain.KnowledgeSetReviewedError
+	if !errors.As(err, &re) || re.ReviewedBy != "user:alice" || !re.ReviewedAt.Equal(*f.now) || re.Batch.ApprovalID != ap.ID {
+		t.Fatalf("a second review of a decided candidate: %v", err)
+	}
+	if n := len(f.store.commits()); n != 2 {
+		t.Fatalf("a refused review committed something: %d", n)
+	}
 }

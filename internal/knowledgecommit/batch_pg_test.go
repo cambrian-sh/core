@@ -148,6 +148,19 @@ func TestPg_A6_BatchCommitThroughTheStore(t *testing.T) {
 	if err != nil || b.State != domain.KnowledgeBatchApplied || b.ApprovalID != ap.ID {
 		t.Fatalf("batch record = %+v %v", b, err)
 	}
+	// ENG-2389: the applied review is found by its candidates; a second review
+	// of a decided candidate is refused and told who answered and when.
+	if got, err := store.AppliedBatchFor(ctx, ns, "pfmea-1", c3); err != nil || got == nil || got.ID != b.ID {
+		t.Fatalf("applied batch for a rejected candidate = %+v %v", got, err)
+	}
+	if got, err := store.AppliedBatchFor(ctx, ns, "pfmea-other", c1); err != nil || got != nil {
+		t.Fatalf("applied batch of another set = %+v %v", got, err)
+	}
+	var reviewed *domain.KnowledgeSetReviewedError
+	if _, err := svc.RequestBatchCommit(ctx, scout, alice, BatchReview{NamespaceID: ns, SetID: "pfmea-1",
+		Decisions: []domain.KnowledgeCommitDecision{{Candidate: c1, Action: reject}}}, ""); !errors.As(err, &reviewed) || reviewed.ReviewedBy != "user:alice" {
+		t.Fatalf("a second review of a decided candidate: %v", err)
+	}
 
 	// Atomic: the fix of the 2nd item cites evidence the store refuses — the
 	// 1st item, written first in the same transaction, is rolled back too.
