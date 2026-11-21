@@ -301,6 +301,10 @@ func obsRow(ob *domain.Observation) domain.QueryRow {
 	case domain.ValueTypeDecimal:
 		// Exact decimal text (ADR-0161 D2), never a float.
 		row["value_decimal"] = ob.Value.Decimal
+	case domain.ValueTypeCleared:
+		// A typed absence (ADR-0161 D6): history shows "cleared at T", with
+		// no value slot. Point reads never return one (latestValueSQL).
+		row["cleared"] = true
 	}
 	if ob.Location != "" {
 		row["location"] = ob.Location
@@ -345,14 +349,15 @@ func (p *PgQueryPlane) point(ctx context.Context, q domain.KnowledgeQuery, scope
 		}
 		return []domain.QueryRow{obsRow(ob)}, nil
 	}
+	// The latest VALUE the caller may read (ADR-0161 D6): per source, its
+	// latest readable row; a source whose latest is a clear holds none.
+	// An instrument filter keeps only that instrument's readings, and a clear
+	// carries no measurement, so it takes no part in an instrument read.
 	args := []any{defaultNamespace, q.EntityID, q.Predicate}
 	scopeCond, extra := sqlfence.TypedRowExists(scope, "observations.evidence_id", "observations.classification", len(args))
 	args = append(args, extra...)
 	instCond := instrumentCond(q, "observations", &args)
-	ob, err := scanObservation(p.pool.QueryRow(ctx, `
-		SELECT `+observationColumns+` FROM observations
-		WHERE namespace_id=$1 AND entity_id=$2 AND predicate=$3`+scopeCond+instCond+retiredCond(q, "observations")+`
-		ORDER BY occurred_at DESC, id DESC LIMIT 1`, args...))
+	ob, err := scanObservation(p.pool.QueryRow(ctx, latestValueSQL(scopeCond+instCond+retiredCond(q, "observations")), args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -855,7 +860,7 @@ func (p *PgQueryPlane) aggregate(ctx context.Context, q domain.KnowledgeQuery, s
 	// The function set is CLOSED and mapped here — never interpolated from the
 	// request, which is what keeps this an AST and not SQL smuggling.
 	fns := map[string]string{
-		"count": "count(*)",
+		"count": "count(*)", // values only: cleared rows are skipped below
 		"avg":   "avg(value_number)",
 		"min":   "min(value_number)",
 		"max":   "max(value_number)",
@@ -878,7 +883,8 @@ func (p *PgQueryPlane) aggregate(ctx context.Context, q domain.KnowledgeQuery, s
 	err := p.pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT %s::float8 FROM observations
 		WHERE namespace_id=$1 AND entity_id=$2 AND predicate=$3
-		  AND occurred_at >= $4 AND occurred_at < $5%s%s`, fns[q.Aggregate], scopeCond, notRetired("observations")),
+		  AND occurred_at >= $4 AND occurred_at < $5
+		  AND value_type <> '%s'%s%s`, fns[q.Aggregate], domain.ValueTypeCleared, scopeCond, notRetired("observations")),
 		args...).Scan(&value)
 	if err != nil {
 		return nil, err

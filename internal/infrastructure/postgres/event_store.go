@@ -362,19 +362,38 @@ func scanObservation(row pgx.Row) (*domain.Observation, error) {
 	return &ob, nil
 }
 
-// PointLookup: the exact latest STORED observation; nil when none — an answer,
-// not an error.
+// PointLookup: the latest STORED value of the property; nil when none — an
+// answer, not an error. A source whose latest row is a clear holds no value
+// (ADR-0161 D6, latestValueSQL), so a cleared property answers nil.
 func (s *PgEventStore) PointLookup(ctx context.Context, namespace, entityID, predicate string) (*domain.Observation, error) {
 	namespace = orDefaultNamespace(namespace)
-	ob, err := scanObservation(s.pool.QueryRow(ctx, `
-		SELECT `+observationColumns+` FROM observations
-		WHERE namespace_id=$1 AND entity_id=$2 AND predicate=$3`+notRetired("observations")+`
-		ORDER BY occurred_at DESC, id DESC LIMIT 1`,
+	ob, err := scanObservation(s.pool.QueryRow(ctx, latestValueSQL(notRetired("observations")),
 		namespace, entityID, predicate))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	return ob, err
+}
+
+// latestValueSQL is the point read of one entity's property under the
+// typed-absence rule (ADR-0161 revision 5, D6; ENG-2574): each source's
+// latest row by event time (then id) — a source is the cited evidence's
+// source_id, as objects.Current takes it — stands for that source; a source
+// whose latest row is a `cleared` row holds no value; the answer is the latest
+// of the remaining sources' rows, or none. filter narrows the rows first
+// (retirement, the caller's fence, an instrument): a row the caller may not
+// read takes no part, so a hidden clear removes nothing, exactly as a hidden
+// value adds nothing. Parameters $1..$3 are namespace, entity, predicate;
+// filter conditions name the table `observations`.
+func latestValueSQL(filter string) string {
+	return `WITH c AS (
+		SELECT observations.*, row_number() OVER (PARTITION BY COALESCE(e.source_id, '')
+			ORDER BY observations.occurred_at DESC, observations.id DESC) AS source_rank
+		FROM observations LEFT JOIN evidence e ON e.id = observations.evidence_id
+		WHERE observations.namespace_id=$1 AND observations.entity_id=$2 AND observations.predicate=$3` + filter + `)
+		SELECT ` + observationColumns + ` FROM c
+		WHERE source_rank = 1 AND value_type <> '` + domain.ValueTypeCleared + `'
+		ORDER BY occurred_at DESC, id DESC LIMIT 1`
 }
 
 // History: exact range scan, oldest first.
