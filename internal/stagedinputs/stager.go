@@ -14,6 +14,18 @@
 //     the ToolExecutor as the same caller (grant, resource policy, scope, the
 //     person's own per-user file server, a ledger record of the read).
 //
+// Two ADR-0165 rules (datasets on the run ledger, M4-T2):
+//
+//   - an entry carrying the platform-only mark (domain.LedgerTagPlatformOnly:
+//     held-back evaluation parts and labels, D5) is never staged — every call
+//     through the stager is one an agent can parameterise; the refusal is logged
+//     and nothing reaches the disk;
+//   - a dataset part (kind dataset_part) is staged by a read-only LINK to its
+//     stored body (domain.LedgerBodyLinker), never read into memory (D2). Linked
+//     parts count toward Config.MaxDatasetBytes (execution.datasets.
+//     max_staged_bytes), not MaxTotalBytes; a store that cannot link falls back to
+//     a copy within MaxTotalBytes, and a larger part is then refused.
+//
 // Any input that does not resolve refuses the WHOLE call and leaves nothing on
 // disk. The folder (inputs/ and an empty outputs/) reaches the tool server in the
 // request's _meta; the server mounts inputs/ read-only and outputs/ writable for
@@ -25,8 +37,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"os"
 	"path"
@@ -49,6 +63,9 @@ const (
 	DefaultTextReader     = "mcp:filesystem/read_text_file"
 	DefaultBinaryReader   = "mcp:filesystem/read_media_file"
 	DefaultReaderArgument = "path"
+	// DefaultMaxDatasetBytes is the default cap on the dataset parts one call
+	// stages by link (execution.datasets.max_staged_bytes).
+	DefaultMaxDatasetBytes = 10 << 30
 )
 
 // DefaultBinaryExtensions are read with the binary reader (base64 content).
@@ -65,10 +82,14 @@ type Reader struct {
 
 // Config is execution.tools.staged_inputs resolved (zero fields ⇒ defaults).
 type Config struct {
-	Root             string
-	Argument         string
-	MaxFiles         int
-	MaxTotalBytes    int64
+	Root          string
+	Argument      string
+	MaxFiles      int
+	MaxTotalBytes int64
+	// MaxDatasetBytes caps the dataset parts one call stages by read-only link
+	// (execution.datasets.max_staged_bytes, ADR-0165 D2); they do not count
+	// toward MaxTotalBytes, which bounds what the stager copies.
+	MaxDatasetBytes  int64
 	MaxOutputFiles   int
 	MaxOutputBytes   int64
 	TextReader       Reader
@@ -88,6 +109,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxTotalBytes <= 0 {
 		c.MaxTotalBytes = DefaultMaxTotalBytes
+	}
+	if c.MaxDatasetBytes <= 0 {
+		c.MaxDatasetBytes = DefaultMaxDatasetBytes
 	}
 	if c.MaxOutputFiles <= 0 {
 		c.MaxOutputFiles = DefaultMaxOutputFiles
@@ -140,6 +164,10 @@ type resolved struct {
 	name   string
 	data   []byte
 	source string // the ledger id it came from, "" when unknown
+	// link is the ledger id of a dataset part staged by a read-only link to its
+	// stored body (data is nil then); size is its size.
+	link string
+	size int64
 }
 
 // Stage implements domain.ToolInputStager.
@@ -148,8 +176,9 @@ func (s *Stager) Stage(ctx context.Context, in domain.StageRequest) (domain.Stag
 		return nil, fmt.Errorf("%d inputs requested; at most %d per call", len(in.Inputs), s.cfg.MaxFiles)
 	}
 	var (
-		items []resolved
-		total int64
+		items    []resolved
+		total    int64
+		datasets int64
 	)
 	seen := map[string]bool{}
 	for _, ref := range in.Inputs {
@@ -169,13 +198,21 @@ func (s *Stager) Stage(ctx context.Context, in domain.StageRequest) (domain.Stag
 		if err != nil {
 			return nil, err
 		}
+		if r.link != "" {
+			datasets += r.size
+			if datasets > s.cfg.MaxDatasetBytes {
+				return nil, fmt.Errorf("dataset parts exceed %d bytes (execution.datasets.max_staged_bytes)", s.cfg.MaxDatasetBytes)
+			}
+			items = append(items, r)
+			continue
+		}
 		total += int64(len(r.data))
 		if total > s.cfg.MaxTotalBytes {
 			return nil, fmt.Errorf("inputs exceed %d bytes", s.cfg.MaxTotalBytes)
 		}
 		items = append(items, r)
 	}
-	return s.write(items)
+	return s.write(ctx, items, total)
 }
 
 // fromLedger reads a ledger entry under the caller's predicate (on ctx).
@@ -183,13 +220,45 @@ func (s *Stager) fromLedger(ctx context.Context, id string) (resolved, error) {
 	if s.ledger == nil {
 		return resolved{}, fmt.Errorf("%s: ledger ids cannot be staged, the run ledger is off", id)
 	}
-	ent, err := s.ledger.Get(ctx, id)
+	// Look before loading: a dataset part is linked, never read into memory.
+	linker, canLink := s.ledger.(domain.LedgerBodyLinker)
+	var (
+		ent *domain.LedgerEntry
+		err error
+	)
+	if canLink {
+		ent, err = linker.GetMeta(ctx, id)
+	} else {
+		ent, err = s.ledger.Get(ctx, id)
+	}
 	if err != nil {
 		return resolved{}, fmt.Errorf("%s: %w", id, err)
 	}
 	if ent == nil {
 		// Absent and forbidden are the same answer by design (EnforcingLedger).
 		return resolved{}, fmt.Errorf("%s: no such ledger entry readable by this caller", id)
+	}
+	if domain.LedgerEntryPlatformOnly(*ent) {
+		// ADR-0165 D5 (X2's staging case): held-back evaluation data reaches only
+		// the platform scoring run. Refused and logged; nothing is written.
+		slog.WarnContext(ctx, "staged inputs: platform-only ledger entry refused for an agent run",
+			"event", "staging_platform_only_refused", "entry", id, "kind", string(ent.Kind))
+		return resolved{}, fmt.Errorf("%s: held-back evaluation data (platform-only) is never staged into a run an agent can parameterise (ADR-0165 D5)", id)
+	}
+	if canLink && ent.Kind == domain.LedgerDatasetPart {
+		name := nameFromArgs(ent.Args)
+		if name == "" {
+			name = ent.ID + ".parquet"
+		}
+		return resolved{ref: id, name: name, source: ent.ID, link: ent.ID, size: ent.SizeBytes}, nil
+	}
+	if canLink {
+		if ent, err = s.ledger.Get(ctx, id); err != nil {
+			return resolved{}, fmt.Errorf("%s: %w", id, err)
+		}
+		if ent == nil {
+			return resolved{}, fmt.Errorf("%s: no such ledger entry readable by this caller", id)
+		}
 	}
 	if ent.Truncated {
 		return resolved{}, fmt.Errorf("%s: the ledger kept only %d of its %d bytes; stage the file by its path instead", id, len(ent.Body), ent.SizeBytes)
@@ -257,8 +326,10 @@ func (s *Stager) fromPath(ctx context.Context, in domain.StageRequest, p string)
 	return resolved{ref: p, name: safeName(path.Base(filepath.ToSlash(p))), data: data, source: src}, nil
 }
 
-// write creates the per-run folder with exactly the resolved inputs.
-func (s *Stager) write(items []resolved) (domain.StagedCall, error) {
+// write creates the per-run folder with exactly the resolved inputs. copied is
+// the bytes already counted against MaxTotalBytes (a part that cannot be linked
+// falls back to a copy within what is left of it).
+func (s *Stager) write(ctx context.Context, items []resolved, copied int64) (domain.StagedCall, error) {
 	if err := os.MkdirAll(s.cfg.Root, 0o700); err != nil {
 		return nil, fmt.Errorf("staging root: %w", err)
 	}
@@ -280,7 +351,14 @@ func (s *Stager) write(items []resolved) (domain.StagedCall, error) {
 	used := map[string]bool{}
 	for _, it := range items {
 		name := uniqueName(it.name, used)
-		if err := os.WriteFile(filepath.Join(c.inputs, name), it.data, 0o600); err != nil {
+		dst := filepath.Join(c.inputs, name)
+		if it.link != "" {
+			n, err := s.linkPart(ctx, it, dst, copied)
+			if err != nil {
+				return fail(err)
+			}
+			copied += n
+		} else if err := os.WriteFile(dst, it.data, 0o600); err != nil {
 			return fail(fmt.Errorf("staging %s: %w", it.ref, err))
 		}
 		c.files[it.ref] = name
@@ -289,6 +367,35 @@ func (s *Stager) write(items []resolved) (domain.StagedCall, error) {
 		}
 	}
 	return c, nil
+}
+
+// linkPart stages one dataset part at dst by a read-only link to its stored body
+// (ADR-0165 D2). The link is made through the enforced reader, which fences the
+// entry again. A store that cannot link falls back to a copy when the part fits
+// in what is left of MaxTotalBytes (a dataset under the staged-input cap is staged
+// as files, D2); otherwise the call is refused. It returns the bytes copied.
+func (s *Stager) linkPart(ctx context.Context, it resolved, dst string, copied int64) (int64, error) {
+	linker, _ := s.ledger.(domain.LedgerBodyLinker)
+	ent, err := linker.LinkBody(ctx, it.link, dst)
+	switch {
+	case err == nil && ent == nil:
+		return 0, fmt.Errorf("%s: no such ledger entry readable by this caller", it.ref)
+	case err == nil:
+		return 0, nil
+	case !errors.Is(err, domain.ErrLedgerLinkUnsupported):
+		return 0, fmt.Errorf("staging %s: %w", it.ref, err)
+	}
+	if copied+it.size > s.cfg.MaxTotalBytes {
+		return 0, fmt.Errorf("%s: the dataset part cannot be linked (%v) and is over the %d-byte copy cap", it.ref, err, s.cfg.MaxTotalBytes)
+	}
+	full, gerr := s.ledger.Get(ctx, it.link)
+	if gerr != nil || full == nil || full.Truncated {
+		return 0, fmt.Errorf("%s: the dataset part cannot be linked or read back", it.ref)
+	}
+	if werr := os.WriteFile(dst, full.Body, 0o400); werr != nil {
+		return 0, fmt.Errorf("staging %s: %w", it.ref, werr)
+	}
+	return int64(len(full.Body)), nil
 }
 
 // call is one staged call's folders.

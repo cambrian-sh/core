@@ -339,9 +339,15 @@ func (b *kernelBuild) buildKernelServices() {
 		// ADR-0163 D8: recorded decisions go to the run ledger, bound with the
 		// tool plane (buildToolExecutor → wireLedger) after plugin Build.
 		RunLedger: b.runLedger,
-		Events:    eventStore,
-		Entities:  entityStore,
-		Links:     linkStore,
+		// ADR-0165 D2/D5: the operator's execution.datasets values the premium
+		// datasets and models packages apply.
+		Datasets: DatasetsSettings{
+			MaxStagedBytes:              cfg.Execution.Datasets.StagedCap(),
+			EventsPerParameterThreshold: cfg.Execution.Datasets.EventsPerParameter(),
+		},
+		Events:   eventStore,
+		Entities: entityStore,
+		Links:    linkStore,
 		// The identity producers' scan port (ENG-1393): retirements and scope
 		// applied inside, so premium never scans substrate tables with raw SQL.
 		IdentityScans: identityScans,

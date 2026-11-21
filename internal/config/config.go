@@ -2460,6 +2460,11 @@ type ExecutionConfig struct {
 	// Erasure is ADR-0137: the principal-initiated forget — the enforcing eraser, the
 	// async erasure worker and their limits (erasure.go). Default off.
 	Erasure ErasureConfig `json:"erasure"`
+
+	// Datasets is ADR-0165: operations-brain datasets and models on the run
+	// ledger — the dataset staging cap, the evaluation-design threshold and the
+	// retention class of the dataset and model ledger kinds (datasets.go).
+	Datasets DatasetsConfig `json:"datasets"`
 }
 
 // Hook kinds accepted in execution.hooks.entries[].kind (ADR-0139 D11).
@@ -5028,6 +5033,7 @@ func (c *ExecutionConfig) Validate() *ConfigError {
 	errs = append(errs, c.Schedules.validate()...)
 	errs = append(errs, c.Ledger.validate()...)
 	errs = append(errs, c.Erasure.validate()...)
+	errs = append(errs, c.Datasets.validate()...)
 	errs = append(errs, c.Content.validate()...)
 	errs = append(errs, c.Chat.validateGrounding(c.Ledger.Enabled)...)
 	errs = append(errs, c.Workers.validate(c.Ledger.Enabled)...)

@@ -150,7 +150,7 @@ func TestE2E_ArtifactsLeaveOnlyThroughTheKernel(t *testing.T) {
 	var bootLog bytes.Buffer
 	prevLog := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&bootLog, nil)))
-	sw := wireLedger(ctx, exec.Ledger, exec.Content, pool, av, legacy, az, false, srvImpl,
+	sw := wireLedger(ctx, exec.Ledger, exec.Content, exec.Datasets, pool, av, legacy, az, false, srvImpl,
 		network.NewTurnDelegations(), nil, nil)
 	slog.SetDefault(prevLog)
 	if sw == nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -198,6 +199,69 @@ func (s *PgLedgerStore) Get(ctx context.Context, id string) (*domain.LedgerEntry
 		e.Body = body
 	}
 	return &e, nil
+}
+
+var _ domain.LedgerBodyLinker = (*PgLedgerStore)(nil)
+
+// LedgerBodyFiles is the part of the vault byte store that names the file holding
+// a body (satisfied by *vault.ArtifactVault), so a body can be linked rather than
+// loaded (ADR-0165 D2 read-only link staging).
+type LedgerBodyFiles interface {
+	Path(hash string) (string, error)
+}
+
+// GetMeta reads one entry WITHOUT its body; nil when absent or expired.
+func (s *PgLedgerStore) GetMeta(ctx context.Context, id string) (*domain.LedgerEntry, error) {
+	e, err := scanLedgerEntry(s.pool.QueryRow(ctx,
+		`SELECT `+runLedgerCols+` FROM ledger_entries WHERE id = $1 AND expires_at > now()`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("ledger get meta: %w", err)
+	}
+	one := []domain.LedgerEntry{e}
+	if err := s.fillCitedRevisions(ctx, one); err != nil {
+		return nil, fmt.Errorf("ledger get meta: %w", err)
+	}
+	return &one[0], nil
+}
+
+// LinkBody creates dst as a link to the vault file holding the entry's body: a
+// hard link first (it resolves inside a container that mounts only the staging
+// folder, and the vault's bytes are immutable), a symbolic link when the two
+// paths are on different volumes; never a copy through memory. nil when the
+// entry is absent or expired. domain.ErrLedgerLinkUnsupported when the vault keeps
+// no files or neither link can be made.
+func (s *PgLedgerStore) LinkBody(ctx context.Context, id, dst string) (*domain.LedgerEntry, error) {
+	e, err := s.GetMeta(ctx, id)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	files, ok := s.bodies.(LedgerBodyFiles)
+	if !ok || e.BodyHash == "" {
+		return nil, fmt.Errorf("%w: %s has no file-backed body", domain.ErrLedgerLinkUnsupported, id)
+	}
+	src, err := files.Path(e.BodyHash)
+	if err != nil {
+		return nil, fmt.Errorf("ledger link body %s: %w", id, err)
+	}
+	if err := linkFile(src, dst); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", domain.ErrLedgerLinkUnsupported, id, err)
+	}
+	return e, nil
+}
+
+// linkFile links dst to src: a hard link, else a symbolic link.
+func linkFile(src, dst string) error {
+	herr := os.Link(src, dst)
+	if herr == nil {
+		return nil
+	}
+	if serr := os.Symlink(src, dst); serr != nil {
+		return fmt.Errorf("hard link: %v; symbolic link: %v", herr, serr)
+	}
+	return nil
 }
 
 // Find lists entries (metadata only, no body) in creation order. It requires a

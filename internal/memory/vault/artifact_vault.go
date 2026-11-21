@@ -81,6 +81,21 @@ func (v *ArtifactVault) Delete(ctx context.Context, hash string) error {
 	return nil
 }
 
+// Path is the file that holds the bytes stored under hash, for a caller that
+// links the body instead of loading it (read-only link staging of dataset parts,
+// ADR-0165 D2). A hash that is not a plain hex name is refused, so no path can
+// escape the vault directory; a missing file is an error.
+func (v *ArtifactVault) Path(hash string) (string, error) {
+	if hash == "" || strings.ContainsAny(hash, `/\.:`) {
+		return "", fmt.Errorf("vault path: invalid hash %q", hash)
+	}
+	p := filepath.Join(v.VaultPath, hash)
+	if _, err := os.Stat(p); err != nil {
+		return "", fmt.Errorf("vault path: %w", err)
+	}
+	return p, nil
+}
+
 // Verify re-hashes the stored file and compares to the provided hash.
 // Returns true if the content matches. On mismatch, the file was mutated.
 func (v *ArtifactVault) Verify(hash string) (bool, error) {

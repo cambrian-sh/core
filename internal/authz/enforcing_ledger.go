@@ -73,6 +73,48 @@ func (l *EnforcingLedger) Get(ctx context.Context, id string) (*domain.LedgerEnt
 	return e, nil
 }
 
+var _ domain.LedgerBodyLinker = (*EnforcingLedger)(nil)
+
+// GetMeta — ENFORCED, like Get, without the body (ADR-0165 D2: a dataset part is
+// looked at before it is linked, never loaded). Over a raw store that cannot read
+// metadata alone it falls back to Get and drops the body.
+func (l *EnforcingLedger) GetMeta(ctx context.Context, id string) (*domain.LedgerEntry, error) {
+	eff, err := l.predicate(ctx, "LedgerGetMeta")
+	if err != nil {
+		return nil, err
+	}
+	var e *domain.LedgerEntry
+	if lk, ok := l.inner.(domain.LedgerBodyLinker); ok {
+		e, err = lk.GetMeta(ctx, id)
+	} else {
+		e, err = l.inner.Get(ctx, id)
+	}
+	if err != nil || e == nil {
+		return nil, err
+	}
+	if !ledgerReadable(eff, *e) {
+		l.logger.DebugContext(ctx, "authz: filtered ledger read",
+			slog.String("event", "authz_filtered"), slog.String("op", "LedgerGetMeta"))
+		return nil, nil
+	}
+	e.Body = nil
+	return e, nil
+}
+
+// LinkBody — ENFORCED. The entry is fenced on its metadata first; only a readable
+// entry's body is linked at dst. A forbidden entry is absent (nil, no link).
+func (l *EnforcingLedger) LinkBody(ctx context.Context, id, dst string) (*domain.LedgerEntry, error) {
+	lk, ok := l.inner.(domain.LedgerBodyLinker)
+	if !ok {
+		return nil, domain.ErrLedgerLinkUnsupported
+	}
+	e, err := l.GetMeta(ctx, id)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	return lk.LinkBody(ctx, id, dst)
+}
+
 // ledgerReadable is the decorator's row test: the reader's predicate
 // (domain.LedgerEntryReadable), or — for an entry of a run the predicate's
 // run-scope grant names (TagPredicate.LedgerRuns, ADR-0145 D11) — the run's own

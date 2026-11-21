@@ -2,11 +2,9 @@ package stagedinputs_test
 
 // Acceptance tests of ADR-0165 (datasets and model lifecycle, revision 2,
 // accepted rev 2302) owned by the staging path — written before the feature code
-// (M4-T1, ENG-2374). Each test's name carries its acceptance-test ID. A pending
-// test skips naming the M4 ticket that turns it green; with
-// CAMBRIAN_ACCEPTANCE_RED=1 it runs on and fails on the missing behaviour (real
-// assertions against today's stager through the real executor and the enforced
-// ledger reader).
+// (M4-T1, ENG-2374). Each test's name carries its acceptance-test ID. Implemented
+// by M4-T2 (ENG-2376); real assertions against the stager through the real
+// executor and the enforced ledger reader.
 //
 // Names of new things (the "dataset_part" kind, the platform-only tag value, the
 // stager's dataset cap field) are proposals M4-T2 may change; the assertions are
@@ -15,7 +13,6 @@ package stagedinputs_test
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -25,20 +22,9 @@ import (
 	"github.com/cambrian-sh/core/internal/stagedinputs"
 )
 
-const a5T2 = "ENG-2376 (M4-T2 core ledger kinds, platform-only tag, link staging, datasets block)"
-
-// a5PlatformOnlyTag is the proposed ledger tag of held-back evaluation parts and
-// labels (ADR-0165 D5, ADR-0157 D6.3 as amended).
-const a5PlatformOnlyTag = "platform-only"
-
-func a5Pending(t *testing.T, ticket, missing string) {
-	t.Helper()
-	if os.Getenv("CAMBRIAN_ACCEPTANCE_RED") == "1" {
-		t.Logf("RED mode: running pending acceptance test (%s): %s", ticket, missing)
-		return
-	}
-	t.Skipf("pending %s: %s", ticket, missing)
-}
+// a5PlatformOnlyTag is the ledger tag of held-back evaluation parts and labels
+// (ADR-0165 D5, ADR-0157 D6.3 as amended).
+const a5PlatformOnlyTag = domain.LedgerTagPlatformOnly
 
 // a5Fixture is newFixture with a chosen staged-input cap and extra ledger rows.
 func a5Fixture(t *testing.T, maxTotal int64, rows map[string]domain.LedgerEntry) *fixture {
@@ -62,7 +48,6 @@ func a5Fixture(t *testing.T, maxTotal int64, rows map[string]domain.LedgerEntry)
 // oversize request (over the declared per-dataset cap of the datasets block) is
 // refused (D2).
 func TestA5_I2_LargeDatasetStagedByReadOnlyLinks(t *testing.T) {
-	a5Pending(t, a5T2, "no read-only link staging for dataset parts; a dataset over the staged-input cap is refused")
 	part := bytes.Repeat([]byte("PAR1-row-group-bytes;"), 200) // ~4 KiB, over the 1 KiB cap below
 	f := a5Fixture(t, 1<<10, map[string]domain.LedgerEntry{
 		"led_part1": {ID: "led_part1", Kind: domain.LedgerKind("dataset_part"), Tags: []string{"ops"},
@@ -76,11 +61,12 @@ func TestA5_I2_LargeDatasetStagedByReadOnlyLinks(t *testing.T) {
 	if got := f.handler.seenFiles["scrap-line3-part-0001.parquet"]; got != string(part) {
 		t.Fatalf("staged part content differs from the ledger part (len %d, want %d)", len(got), len(part))
 	}
-	// Intended once staging by link exists (checked inside the sandbox handler
-	// while the call runs): the staged name is a link (os.Lstat ModeSymlink, or a
-	// hard link to the part's file) and is read-only — a write through it fails;
-	// no copy of the part body is held by the stager (the part's bytes come from
-	// the ledger's file, not from LedgerEntry.Body).
+	// Staged by link: the stager asked the store to link the part's stored body
+	// (the Postgres store hard-links the vault file, TestPg_StagedDatasetPartIsLinked)
+	// instead of reading LedgerEntry.Body into memory and writing a copy.
+	if len(f.ledger.links) != 1 || f.ledger.links[0] != "led_part1" {
+		t.Fatalf("ADR-0165 D2: the dataset part was not staged by a link (links %v)", f.ledger.links)
+	}
 	if _, ok := reflect.TypeOf(stagedinputs.Config{}).FieldByName("MaxDatasetBytes"); !ok {
 		t.Fatal("ADR-0165 D2: stagedinputs.Config has no per-dataset staging cap (datasets block) to refuse an oversize dataset")
 	}
@@ -90,7 +76,6 @@ func TestA5_I2_LargeDatasetStagedByReadOnlyLinks(t *testing.T) {
 // and are never staged into a run an agent can parameterise; the attempt is refused
 // and logged, and nothing is written to disk (D5; X2's staging case).
 func TestA5_I3_PlatformOnlyEntryNeverStagedIntoAgentRun(t *testing.T) {
-	a5Pending(t, a5T2, "the stager stages a platform-only tagged entry into an agent run")
 	f := a5Fixture(t, 0, map[string]domain.LedgerEntry{
 		"led_holdout": {ID: "led_holdout", Kind: domain.LedgerKind("dataset_part"), Tags: []string{"ops", a5PlatformOnlyTag},
 			Args: json.RawMessage(`{"path":"holdout-labels.parquet"}`), Body: []byte("PAR1-labels")},

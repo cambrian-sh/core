@@ -2,11 +2,9 @@ package config_test
 
 // Acceptance test of ADR-0165 (datasets and model lifecycle, revision 2, accepted
 // rev 2302) owned by the config package — written before the feature code (M4-T1,
-// ENG-2374). Skips naming its M4 ticket; with CAMBRIAN_ACCEPTANCE_RED=1 it runs on
-// and fails on the missing block. Field names are proposals M4-T2 may change.
+// ENG-2374); implemented by M4-T2 (ENG-2376).
 
 import (
-	"os"
 	"reflect"
 	"testing"
 
@@ -19,9 +17,6 @@ import (
 // (AGENTS.md §3.4) — and are read in the same change (the stager's cap,
 // stagedinputs acceptance I2; the design rule, Python U9).
 func TestA5_I2_DatasetsConfigBlock(t *testing.T) {
-	if os.Getenv("CAMBRIAN_ACCEPTANCE_RED") != "1" {
-		t.Skip("pending ENG-2376 (M4-T2): no execution.datasets config block")
-	}
 	f, ok := reflect.TypeOf(config.ExecutionConfig{}).FieldByName("Datasets")
 	if !ok {
 		t.Fatal("ADR-0165 D2/D5: config.ExecutionConfig has no Datasets block")

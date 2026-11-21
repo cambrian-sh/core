@@ -3,6 +3,7 @@ package kernel
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -47,6 +48,10 @@ type LedgerStackDeps struct {
 	// ledger tools rescan an MCP entry with before handing it back fenced
 	// (ENG-2213). nil ⇒ fenced, not scanned.
 	UntrustedOutput *domain.UntrustedOutputGuard
+	// DatasetRetention is execution.datasets.retention_hours as a duration: the
+	// retention class of the ADR-0165 dataset and model kinds (0 = kept until
+	// erased, domain.LedgerNoExpiry).
+	DatasetRetention time.Duration
 }
 
 // LegacyArtifactSource is the retired pre-ADR-0157 artifact metadata store (the
@@ -82,6 +87,7 @@ func NewLedgerStack(ctx context.Context, cfg config.LedgerConfig, content config
 	st := &LedgerStack{
 		Writer: ledger.NewRecorder(raw, deps.Authorizer, ledger.RecorderConfig{
 			Retention:        cfg.Retention(),
+			DatasetRetention: deps.DatasetRetention,
 			MaxEntryBytes:    cfg.EntryCap(),
 			MaxArtifactBytes: cfg.Artifacts.FileCap(),
 			PreviewChars:     cfg.Preview(),

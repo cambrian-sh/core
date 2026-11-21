@@ -29,7 +29,7 @@ const ledgerTurnEndTimeout = 5 * time.Second
 // turn end (scratch cleanup). legacy is the retired bbolt artifact bucket, imported
 // into the ledger once (ADR-0157 Q6). Returns the sweeper for the kernel to start
 // and stop, nil when the ledger is off.
-func wireLedger(ctx context.Context, cfg config.LedgerConfig, content config.ContentConfig, pool *pgxpool.Pool, artifactVault *vault.ArtifactVault,
+func wireLedger(ctx context.Context, cfg config.LedgerConfig, content config.ContentConfig, datasets config.DatasetsConfig, pool *pgxpool.Pool, artifactVault *vault.ArtifactVault,
 	legacy kernel.LegacyArtifactSource, authorizer domain.Authorizer, privateByDefault bool,
 	server *subnetwork.Server, delegations *subnetwork.TurnDelegations, bus domain.EventBus,
 	outputGuard *domain.UntrustedOutputGuard) *ledger.Sweeper {
@@ -41,6 +41,9 @@ func wireLedger(ctx context.Context, cfg config.LedgerConfig, content config.Con
 		// ENG-2213: ledger_get / ledger_find fence and rescan MCP entries with the
 		// same guard the ToolExecutor scans live MCP output with.
 		UntrustedOutput: outputGuard,
+		// ADR-0165 D2/D6: the retention class of the dataset and model kinds
+		// (execution.datasets.retention_hours; 0 = kept until erased).
+		DatasetRetention: datasets.Retention(),
 	}
 	if artifactVault != nil {
 		deps.Bodies = artifactVault

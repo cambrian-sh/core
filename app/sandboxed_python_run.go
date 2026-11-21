@@ -46,6 +46,9 @@ func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.
 	policy := methodsSandboxPolicy(cfg, m)
 	stager := stagedinputs.New(stagedinputs.Config{
 		Root: filepath.Join(m.WorkRoot, "staged"), MaxFiles: m.MaxInputFiles, MaxTotalBytes: m.MaxInputBytes,
+		// ADR-0165 D2: dataset parts are staged into the run by read-only link,
+		// up to execution.datasets.max_staged_bytes.
+		MaxDatasetBytes: cfg.Execution.Datasets.StagedCap(),
 	}, ledger)
 	var python pyrun.InterpreterSource
 	if env != nil {
@@ -99,7 +102,39 @@ func (h *ledgerReaderHolder) Find(ctx context.Context, q domain.LedgerQuery) ([]
 	return (*p).Find(ctx, q)
 }
 
-var _ domain.LedgerReader = (*ledgerReaderHolder)(nil)
+// GetMeta and LinkBody pass link staging (ADR-0165 D2) through to the bound
+// enforced reader; one that cannot link answers ErrLedgerLinkUnsupported and the
+// stager falls back to a copy within its byte cap.
+func (h *ledgerReaderHolder) GetMeta(ctx context.Context, id string) (*domain.LedgerEntry, error) {
+	p := h.r.Load()
+	if p == nil || *p == nil {
+		return nil, domain.ErrRunLedgerUnavailable
+	}
+	if lk, ok := (*p).(domain.LedgerBodyLinker); ok {
+		return lk.GetMeta(ctx, id)
+	}
+	e, err := (*p).Get(ctx, id)
+	if e != nil {
+		e.Body = nil
+	}
+	return e, err
+}
+
+func (h *ledgerReaderHolder) LinkBody(ctx context.Context, id, dst string) (*domain.LedgerEntry, error) {
+	p := h.r.Load()
+	if p == nil || *p == nil {
+		return nil, domain.ErrRunLedgerUnavailable
+	}
+	if lk, ok := (*p).(domain.LedgerBodyLinker); ok {
+		return lk.LinkBody(ctx, id, dst)
+	}
+	return nil, domain.ErrLedgerLinkUnsupported
+}
+
+var (
+	_ domain.LedgerReader     = (*ledgerReaderHolder)(nil)
+	_ domain.LedgerBodyLinker = (*ledgerReaderHolder)(nil)
+)
 
 // methodsSandboxPolicy is the sandboxed run's sandbox policy: two kernel-only
 // tiers (first-party for methods, third-party for exploratory code) that deny

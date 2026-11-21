@@ -17,7 +17,10 @@ import (
 // the executor — into a per-run folder the server mounts read-only for that call.
 // Called after wireLedger: with the ledger off, ledger-id inputs are refused and
 // output files are named in the result but not recorded.
-func wireStagedInputs(cfg config.StagedInputsConfig, server *subnetwork.Server) {
+//
+// datasets is execution.datasets: its max_staged_bytes caps the dataset parts one
+// call stages by read-only link (ADR-0165 D2).
+func wireStagedInputs(cfg config.StagedInputsConfig, datasets config.DatasetsConfig, server *subnetwork.Server) {
 	if server == nil || server.ToolExecutor == nil {
 		return
 	}
@@ -28,6 +31,7 @@ func wireStagedInputs(cfg config.StagedInputsConfig, server *subnetwork.Server) 
 	sc := stagedinputs.Config{
 		Root: cfg.Root, Argument: cfg.Argument, MaxFiles: cfg.MaxFiles, MaxTotalBytes: cfg.MaxTotalBytes,
 		MaxOutputFiles: cfg.MaxOutputFiles, MaxOutputBytes: cfg.MaxOutputBytes, BinaryExtensions: cfg.BinaryExtensions,
+		MaxDatasetBytes: datasets.StagedCap(),
 	}
 	if r := cfg.PathReader; r != nil {
 		sc.TextReader = stagedinputs.Reader{Tool: r.Tool, Argument: r.Argument}

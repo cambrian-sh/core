@@ -435,7 +435,7 @@ func (b *kernelBuild) buildToolExecutor() error {
 	// ADR-0145 D1: the run ledger (execution.ledger, off by default): every tool
 	// result and step output recorded, scope-enforced, read by reference. Threaded
 	// to the executor, the server and the turn end here; nil sweeper when off.
-	ledgerSweeper := wireLedger(ctx, cfg.Execution.Ledger, cfg.Execution.Content, vec.Pool(), artifactVault, reg, authorizer,
+	ledgerSweeper := wireLedger(ctx, cfg.Execution.Ledger, cfg.Execution.Content, cfg.Execution.Datasets, vec.Pool(), artifactVault, reg, authorizer,
 		cfg.Privacy.PrivateByDefaultOn(), cambrianServer, turnDelegations, eventBus, outputGuard)
 	// ADR-0163 D8: plugins record their decisions through KernelServices.RunLedger.
 	if cambrianServer.Ledger != nil && b.runLedger != nil {
@@ -476,7 +476,7 @@ func (b *kernelBuild) buildToolExecutor() error {
 	if cambrianServer.ToolExecutor != nil {
 		wirePythonPackageTool(cfg.Execution.Agents.Python, b.pyPackages, cambrianServer.ToolExecutor, cambrianServer.LLMGateway, reg)
 	}
-	wireStagedInputs(cfg.Execution.Tools.StagedInputs, cambrianServer)
+	wireStagedInputs(cfg.Execution.Tools.StagedInputs, cfg.Execution.Datasets, cambrianServer)
 	// The chat front desk is told which work systems the planner's agents can reach,
 	// from the planner's own live tool menu (the one wireEffectCheck just set), so a
 	// work-system ask is delegated instead of answered "I have no tool for that"

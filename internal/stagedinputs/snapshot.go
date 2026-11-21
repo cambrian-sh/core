@@ -17,6 +17,10 @@ import (
 // snapshot and leaves nothing on disk. The caller deletes the folder with
 // Cleanup after the run.
 //
+// The ADR-0165 rules of Stage hold here too (fromLedger): a platform-only entry
+// is refused — the run is one an agent can parameterise — and a dataset part is
+// linked, counted against MaxDatasetBytes instead of MaxTotalBytes.
+//
 // It is the second entry into the one staging pathway (the first is Stage, for
 // a tool that declares staged_inputs): same folder layout, caps, ledger read
 // and cleanup, no second stager.
@@ -25,11 +29,20 @@ func (s *Stager) StageSnapshot(ctx context.Context, files []domain.SandboxedRunF
 		return nil, fmt.Errorf("%d inputs requested; at most %d per run", n, s.cfg.MaxFiles)
 	}
 	var (
-		items []resolved
-		total int64
+		items    []resolved
+		total    int64
+		datasets int64
 	)
 	names := map[string]bool{}
 	add := func(r resolved) error {
+		if r.link != "" {
+			datasets += r.size
+			if datasets > s.cfg.MaxDatasetBytes {
+				return fmt.Errorf("dataset parts exceed %d bytes (execution.datasets.max_staged_bytes)", s.cfg.MaxDatasetBytes)
+			}
+			items = append(items, r)
+			return nil
+		}
 		total += int64(len(r.data))
 		if total > s.cfg.MaxTotalBytes {
 			return fmt.Errorf("inputs exceed %d bytes", s.cfg.MaxTotalBytes)
@@ -66,7 +79,7 @@ func (s *Stager) StageSnapshot(ctx context.Context, files []domain.SandboxedRunF
 			return nil, err
 		}
 	}
-	return s.write(items)
+	return s.write(ctx, items, total)
 }
 
 // InputsDir is a staged call's inputs folder on the host (for a launcher that

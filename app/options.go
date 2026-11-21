@@ -216,6 +216,16 @@ type Options struct {
 	RelationSpecs []domain.RelationSpec
 }
 
+// DatasetsSettings is execution.datasets as KernelServices hands it to plugins
+// (ADR-0165), with defaults applied, so no plugin imports internal/config.
+type DatasetsSettings struct {
+	// MaxStagedBytes caps the dataset parts one sandboxed call stages by link.
+	MaxStagedBytes int64
+	// EventsPerParameterThreshold: events per model parameter at or above it →
+	// rolling-origin evaluation; below it → the small-data path (ADR-0165 D5).
+	EventsPerParameterThreshold float64
+}
+
 // KernelServices is the OSS-provided capability bundle handed to every plugin's Build phase
 // (ADR-0082 D7/D12). Every field is an interface — a plugin depends on these, never on the
 // kernel stacks. This is the spike-validated seam (ADR-0057 D14).
@@ -603,6 +613,13 @@ type KernelServices struct {
 	// staged snapshot. Never nil: a kernel without a managed Python environment
 	// refuses every run with the reason.
 	SandboxedPythonRun domain.SandboxedPythonRun
+
+	// Datasets are the execution.datasets values a plugin's dataset builder and
+	// model lifecycle apply (ADR-0165 D2, D5): the per-call cap on dataset parts
+	// staged by read-only link and the events-per-parameter threshold that
+	// chooses the evaluation design (rolling-origin at or above it, the
+	// small-data path below). Defaults applied.
+	Datasets DatasetsSettings
 
 	// Events is the substrate's typed event/observation boundary (ADR-0108 D2):
 	// point lookups and history over stored rows, exact, nothing embedded.

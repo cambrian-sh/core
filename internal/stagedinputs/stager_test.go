@@ -41,6 +41,7 @@ type memLedger struct {
 	mu      sync.Mutex
 	rows    map[string]domain.LedgerEntry
 	records []domain.LedgerRecord
+	links   []string // ids LinkBody linked
 }
 
 func (m *memLedger) Get(_ context.Context, id string) (*domain.LedgerEntry, error) {
@@ -51,6 +52,33 @@ func (m *memLedger) Get(_ context.Context, id string) (*domain.LedgerEntry, erro
 		return nil, nil
 	}
 	return &e, nil
+}
+
+// GetMeta and LinkBody make the fixture a file-backed store like the vault
+// (domain.LedgerBodyLinker): LinkBody places the body at dst read-only, as the
+// Postgres store's hard link to the vault file does (TestPg_StagedDatasetPartIsLinked
+// covers the real link).
+func (m *memLedger) GetMeta(ctx context.Context, id string) (*domain.LedgerEntry, error) {
+	e, err := m.Get(ctx, id)
+	if e != nil {
+		e.Body = nil
+	}
+	return e, err
+}
+
+func (m *memLedger) LinkBody(ctx context.Context, id, dst string) (*domain.LedgerEntry, error) {
+	m.mu.Lock()
+	m.links = append(m.links, id)
+	m.mu.Unlock()
+	e, err := m.Get(ctx, id)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	if err := os.WriteFile(dst, e.Body, 0o444); err != nil {
+		return nil, err
+	}
+	e.Body = nil
+	return e, nil
 }
 
 func (m *memLedger) Find(context.Context, domain.LedgerQuery) ([]domain.LedgerEntry, error) {

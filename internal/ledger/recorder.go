@@ -29,6 +29,7 @@ type Recorder struct {
 	store            domain.LedgerStore
 	authorizer       domain.Authorizer
 	retention        time.Duration
+	datasetRetention time.Duration
 	maxEntryBytes    int
 	maxArtifactBytes int64
 	previewChars     int
@@ -43,11 +44,18 @@ var _ domain.LedgerWriter = (*Recorder)(nil)
 
 // RecorderConfig carries the execution.ledger values the recorder reads.
 type RecorderConfig struct {
-	Retention     time.Duration
-	MaxEntryBytes int
+	Retention time.Duration
+	// DatasetRetention is the retention class of the ADR-0165 dataset and model
+	// kinds (execution.datasets.retention_hours): 0 keeps them until erased or
+	// deleted (domain.LedgerNoExpiry) — a live model must not lose its registry
+	// entry, nor a cited snapshot its parts, to the conversation retention.
+	DatasetRetention time.Duration
+	MaxEntryBytes    int
 	// MaxArtifactBytes caps one artifact entry (execution.ledger.artifacts.
-	// max_file_bytes, ADR-0157 D5.2). An artifact is never truncated: a larger
-	// one is refused with domain.ErrArtifactTooLarge. 0 ⇒ the 100 MiB vault ceiling.
+	// max_file_bytes, ADR-0157 D5.2) and one dataset part, manifest or model
+	// version (ADR-0165 D2: parts of at most 100 MiB, the vault ceiling). Those
+	// kinds are never truncated (domain.LedgerKeptWhole): a larger one is refused
+	// with domain.ErrArtifactTooLarge. 0 ⇒ the 100 MiB vault ceiling.
 	MaxArtifactBytes int64
 	PreviewChars     int
 	// PrivateByDefault mirrors the kernel's ADR-0142 D12 switch: an entry written
@@ -75,7 +83,7 @@ func NewRecorder(store domain.LedgerStore, authorizer domain.Authorizer, cfg Rec
 		cfg.MaxArtifactBytes = 100 << 20
 	}
 	return &Recorder{
-		store: store, authorizer: authorizer, retention: cfg.Retention,
+		store: store, authorizer: authorizer, retention: cfg.Retention, datasetRetention: cfg.DatasetRetention,
 		maxEntryBytes: cfg.MaxEntryBytes, maxArtifactBytes: cfg.MaxArtifactBytes, previewChars: cfg.PreviewChars,
 		privateByDefault: cfg.PrivateByDefault, now: time.Now,
 	}
@@ -92,8 +100,12 @@ func (r *Recorder) Record(ctx context.Context, rec domain.LedgerRecord) (domain.
 		return domain.LedgerEntry{}, fmt.Errorf("ledger record: invalid kind %q", rec.Kind)
 	}
 	p := rec.Provenance
-	if rec.Kind == domain.LedgerArtifact && int64(len(rec.Body)) > r.maxArtifactBytes {
-		return domain.LedgerEntry{}, fmt.Errorf("%w (%d > %d bytes)", domain.ErrArtifactTooLarge, len(rec.Body), r.maxArtifactBytes)
+	if domain.LedgerKeptWhole(rec.Kind) && int64(len(rec.Body)) > r.maxArtifactBytes {
+		return domain.LedgerEntry{}, fmt.Errorf("%w (%s, %d > %d bytes)", domain.ErrArtifactTooLarge, rec.Kind, len(rec.Body), r.maxArtifactBytes)
+	}
+	if rec.PlatformOnly && rec.Kind != domain.LedgerDatasetPart && rec.Kind != domain.LedgerDatasetManifest {
+		// ADR-0165 D5: the mark is for held-back evaluation parts and labels only.
+		return domain.LedgerEntry{}, fmt.Errorf("ledger record: the platform-only mark is for dataset parts and manifests, not %q", rec.Kind)
 	}
 	if r.privateByDefault && p.Owner != "" && domain.PrivateWriteOwnerFromContext(ctx) == "" {
 		// The DAG executor's context does not carry the D12 mark the tool path's
@@ -105,13 +117,15 @@ func (r *Recorder) Record(ctx context.Context, rec domain.LedgerRecord) (domain.
 	if err != nil {
 		return domain.LedgerEntry{}, err
 	}
+	tags = platformOnlyTags(tags, rec.PlatformOnly)
 	sum := sha256.Sum256(rec.Body)
 	contentHash := hex.EncodeToString(sum[:])
 	args := domain.CanonicalJSON(rec.ArgsJSON)
 	body := rec.Body
 	truncated := false
-	// An artifact is kept whole (capped above); every other kind keeps its head.
-	if rec.Kind != domain.LedgerArtifact && len(body) > r.maxEntryBytes {
+	// An artifact or a dataset/model entry is kept whole (capped above); every
+	// other kind keeps its head.
+	if !domain.LedgerKeptWhole(rec.Kind) && len(body) > r.maxEntryBytes {
 		body = body[:r.maxEntryBytes]
 		truncated = true
 	}
@@ -148,7 +162,7 @@ func (r *Recorder) Record(ctx context.Context, rec domain.LedgerRecord) (domain.
 		Preview:        domain.LedgerPreview(rec.Body, r.previewChars),
 		ContentHash:    contentHash,
 		CreatedAt:      now,
-		ExpiresAt:      now.Add(r.retention),
+		ExpiresAt:      r.expiry(rec.Kind, now),
 		Body:           body,
 	}
 	if err := r.store.Put(ctx, e); err != nil {
@@ -156,6 +170,35 @@ func (r *Recorder) Record(ctx context.Context, rec domain.LedgerRecord) (domain.
 	}
 	e.Body = nil
 	return e, nil
+}
+
+// expiry is an entry's retention class: the ADR-0165 dataset and model kinds
+// follow execution.datasets.retention_hours (0 = until erased), every other kind
+// execution.ledger.retention_hours.
+func (r *Recorder) expiry(k domain.LedgerKind, now time.Time) time.Time {
+	if domain.LedgerDatasetKind(k) {
+		if r.datasetRetention <= 0 {
+			return domain.LedgerNoExpiry
+		}
+		return now.Add(r.datasetRetention)
+	}
+	return now.Add(r.retention)
+}
+
+// platformOnlyTags makes the platform-only mark kernel-only (ADR-0165 D5): it is
+// removed from whatever the classification produced (a writer's hint the decision
+// point echoed) and added back only when the platform asked for it.
+func platformOnlyTags(tags []string, platformOnly bool) []string {
+	out := make([]string, 0, len(tags)+1)
+	for _, t := range tags {
+		if t != domain.LedgerTagPlatformOnly {
+			out = append(out, t)
+		}
+	}
+	if platformOnly {
+		out = append(out, domain.LedgerTagPlatformOnly)
+	}
+	return out
 }
 
 // Unrecorded is how many entries the decision point refused to classify since

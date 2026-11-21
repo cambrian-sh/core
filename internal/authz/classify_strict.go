@@ -107,12 +107,14 @@ func (e *ClassificationRequiredError) Unwrap() error { return ErrWriteDenied }
 // the hint less the kernel-stamped identity namespaces — provenance stamps (never
 // the writer's to set; the decision point strips and re-stamps them, ADR-0035
 // D8′-5) and owner tags (kernel-stamped, ADR-0146 D5; the decision point may drop a
-// foreign one). Neither is a tag the writer can ask for, so neither can be
-// "unhonoured".
+// foreign one) — and the ledger's platform-only mark (domain.LedgerTagPlatformOnly,
+// ADR-0165 D5: stamped by the kernel on held-back dataset parts only, so it is
+// never requested and never inherited by an entry built from such a part).
+// None is a tag the writer can ask for, so none can be "unhonoured".
 func RequestedClassification(hint []string) []string {
 	var out []string
 	for _, t := range hint {
-		if t == "" || strings.HasPrefix(t, "provenance:") || domain.IsOwnerTag(t) {
+		if t == "" || strings.HasPrefix(t, "provenance:") || domain.IsOwnerTag(t) || t == domain.LedgerTagPlatformOnly {
 			continue
 		}
 		out = append(out, t)

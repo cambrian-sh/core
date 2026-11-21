@@ -44,16 +44,72 @@ const (
 	LedgerScratch LedgerKind = "scratch"
 )
 
+// The dataset and model kinds (ADR-0165 D2, D6, D11: simple additions to the run
+// ledger, which stays the one artifact registry — ADR-0157 D5.2). Each is recorded
+// through the same Recorder as every other entry: classified at write from its
+// inputs (DerivedFrom, SourceClassifications), provenance stamped, fenced on read,
+// joined to the ADR-0137 erase through SourceRefs. Unlike tool results they are
+// kept whole (never truncated; refused over the vault ceiling) and follow the
+// retention class of execution.datasets (LedgerKeptWhole, LedgerDatasetKind).
+const (
+	// LedgerDatasetPart is one Parquet part (at most 100 MiB) of a dataset snapshot.
+	LedgerDatasetPart LedgerKind = "dataset_part"
+	// LedgerDatasetManifest is a snapshot's manifest: canonical content hash, the
+	// part list and everything the snapshot was built from (ADR-0165 D2).
+	LedgerDatasetManifest LedgerKind = "dataset_manifest"
+	// LedgerModelVersion is one registered model version (ADR-0165 D6).
+	LedgerModelVersion LedgerKind = "model_version"
+)
+
 // ValidLedgerKind reports whether k is one of the ledger kinds (the five of D1,
 // plus LedgerComposition, the D12 worker composition record, worker_composition.go,
-// and LedgerSubtask, the ADR-0150 D2 subtask record, subtasks.go).
+// LedgerSubtask, the ADR-0150 D2 subtask record, subtasks.go, and the ADR-0165
+// dataset and model kinds).
 func ValidLedgerKind(k LedgerKind) bool {
 	switch k {
-	case LedgerToolResult, LedgerStepOutput, LedgerComputed, LedgerArtifact, LedgerScratch, LedgerComposition, LedgerSubtask:
+	case LedgerToolResult, LedgerStepOutput, LedgerComputed, LedgerArtifact, LedgerScratch, LedgerComposition, LedgerSubtask,
+		LedgerDatasetPart, LedgerDatasetManifest, LedgerModelVersion:
 		return true
 	}
 	return false
 }
+
+// LedgerDatasetKind reports whether k is one of the ADR-0165 dataset and model
+// kinds (the retention class of execution.datasets).
+func LedgerDatasetKind(k LedgerKind) bool {
+	return k == LedgerDatasetPart || k == LedgerDatasetManifest || k == LedgerModelVersion
+}
+
+// LedgerKeptWhole reports whether an entry of kind k is stored whole: never
+// truncated to execution.ledger.max_entry_bytes, refused instead when over the
+// per-file cap. Half a model file, a cut-off Parquet part or a manifest missing
+// its part list is worse than a named refusal.
+func LedgerKeptWhole(k LedgerKind) bool {
+	return k == LedgerArtifact || LedgerDatasetKind(k)
+}
+
+// LedgerTagPlatformOnly marks held-back evaluation parts and labels (ADR-0165 D5,
+// ADR-0157 D6.3 as amended): such an entry is never staged into a run an agent can
+// parameterise — only the platform scoring run reads it. Only the kernel stamps it
+// (LedgerRecord.PlatformOnly, on a dataset part or manifest); a requested or
+// inherited classification never carries it (authz.RequestedClassification drops
+// it, the Recorder strips it), so an agent can neither set nor spread it.
+const LedgerTagPlatformOnly = "platform-only"
+
+// LedgerEntryPlatformOnly reports whether e carries the platform-only tag.
+func LedgerEntryPlatformOnly(e LedgerEntry) bool {
+	for _, t := range e.Tags {
+		if t == LedgerTagPlatformOnly {
+			return true
+		}
+	}
+	return false
+}
+
+// LedgerNoExpiry is the expiry of an entry whose retention class keeps it until it
+// is erased or deleted by its owner (execution.datasets.retention_hours 0): the
+// sweeper purges only entries whose expiry has passed.
+var LedgerNoExpiry = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 
 // RecallToolName is the ToolName of a memory recall's ledger entry (ADR-0145 D1:
 // what a reply rests on is in the ledger, recalled memory included).
@@ -212,9 +268,14 @@ type LedgerRecord struct {
 	// Citations are the object reads the content was built from (ADR-0161
 	// D10): the ReadCitations the producer collected around its reads, never
 	// anything an agent wrote. Not part of the entry id.
-	Citations   []LedgerReadCitation
-	ContentType string
-	Body        []byte
+	Citations []LedgerReadCitation
+	// PlatformOnly stamps LedgerTagPlatformOnly on a dataset part or manifest
+	// (held-back evaluation data, ADR-0165 D5). Set only by platform code (the
+	// premium dataset builder through KernelServices.RunLedger), never from an
+	// agent's payload; the Recorder refuses it on any other kind.
+	PlatformOnly bool
+	ContentType  string
+	Body         []byte
 }
 
 // LedgerEntryReadable is the ledger's one row test: the reader's predicate must
@@ -278,6 +339,27 @@ type LedgerReader interface {
 	Get(ctx context.Context, id string) (*LedgerEntry, error)
 	Find(ctx context.Context, q LedgerQuery) ([]LedgerEntry, error)
 }
+
+// LedgerBodyLinker is the read path that places an entry's stored body into a
+// folder by a link instead of reading it into memory: read-only link staging of
+// dataset parts into the sandboxed run (ADR-0165 D2). The enforced reader
+// (authz.EnforcingLedger) implements it over a raw store that does; both methods
+// fence exactly as Get does — absent and forbidden are the same nil answer.
+type LedgerBodyLinker interface {
+	// GetMeta reads one entry WITHOUT its body; nil when absent, expired or (on
+	// the enforced reader) forbidden.
+	GetMeta(ctx context.Context, id string) (*LedgerEntry, error)
+	// LinkBody creates dst as a link to the entry's stored body (never a copy
+	// through memory) and returns the entry without its body; nil (and no link)
+	// when absent, expired or forbidden. ErrLedgerLinkUnsupported when the store
+	// cannot link (no file-backed bodies, or the link cannot be made).
+	LinkBody(ctx context.Context, id, dst string) (*LedgerEntry, error)
+}
+
+// ErrLedgerLinkUnsupported reports that a ledger body cannot be linked: the store
+// keeps no file per body, or the filesystem refused both a hard and a symbolic
+// link (the staging root on another volume than the vault, no symlink right).
+var ErrLedgerLinkUnsupported = errors.New("ledger: the entry's body cannot be linked")
 
 // LedgerStore is the raw, UNENFORCED store (Postgres metadata + vault bytes). It
 // is constructed only by kernel.NewLedgerStack, wrapped there by the writer and by
