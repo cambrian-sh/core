@@ -416,6 +416,17 @@ message ProposedKnowledgeItem {
   string evidence_id = 7;
   // A classification HINT; the kernel's decision point replaces it.
   repeated string classification = 8;
+  // The spans the candidate stands on (ADR-0166 D2): each an evidence id the
+  // proposer may read and a span inside it. When evidence_id is empty the first
+  // citation's evidence is the primary.
+  repeated KnowledgeCitation citations = 9;
+}
+
+// One cited span of preserved evidence (ADR-0166 D2).
+message KnowledgeCitation {
+  string evidence_id = 1;
+  // A span inside the evidence, e.g. "PFMEA!B7:B9" for a sheet range.
+  string span = 2;
 }
 
 message ProposedKnowledgeLink {

@@ -76,3 +76,6 @@ History of golden updates:
 - ENG-2376: `+ Datasets: app.DatasetsSettings` (KernelServices, both goldens) — the
   ADR-0165 `execution.datasets` values (link staging cap, events-per-parameter threshold)
   handed to the premium datasets and models packages.
+- ENG-2585: `+ KnowledgeBridge *knowledgecommit.Service` (KernelServices, both goldens) — the
+  one ADR-0166 knowledge-commit bridge (the same service as the agent plane's ProposeKnowledge),
+  so a plugin proposes candidates with span citations and submits one review per knowledge set.

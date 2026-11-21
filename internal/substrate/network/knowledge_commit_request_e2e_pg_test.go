@@ -40,7 +40,8 @@ func TestPg_E2E_RequestKnowledgeCommitOnlyForACandidateThePersonCanRead(t *testi
 	const ns = "eng1768test"
 	clean := func() {
 		bg := context.Background()
-		for _, q := range []string{`DELETE FROM resolutions WHERE namespace_id = $1`, `DELETE FROM knowledge_items WHERE namespace_id = $1`} {
+		for _, q := range []string{`DELETE FROM resolutions WHERE namespace_id = $1`, `DELETE FROM knowledge_items WHERE namespace_id = $1`,
+			`DELETE FROM evidence WHERE namespace_id = $1`} {
 			_, _ = pool.Exec(bg, q, ns) // best effort: a scratch namespace
 		}
 	}
@@ -57,7 +58,13 @@ func TestPg_E2E_RequestKnowledgeCommitOnlyForACandidateThePersonCanRead(t *testi
 	}
 	store := postgres.NewPgKnowledgeStore(pool, onto)
 	hub := domain.NewAddressedHub(domain.AddressedHubConfig{})
-	bridge, err := knowledgecommit.New(store, onto, nil, hub, nil, nil)
+	// ENG-2585: the evidence a proposal's spans cite, read by the real evidence store.
+	const evFile domain.EvidenceID = "ev_6f1c2a7e-2b0d-4c55-9a51-3c1f0d9e8b21"
+	if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties, ingested_at)
+		VALUES (evidence_id_key($1), $2, 'pfmea-upload', $1, 'sha256:test', '{}', '{}', now()) ON CONFLICT DO NOTHING`, string(evFile), ns); err != nil {
+		t.Fatal(err)
+	}
+	bridge, err := knowledgecommit.New(store, onto, nil, hub, nil, nil, knowledgecommit.WithEvidence(postgres.NewPgEvidenceStore(pool)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,5 +149,30 @@ func TestPg_E2E_RequestKnowledgeCommitOnlyForACandidateThePersonCanRead(t *testi
 	if err := pool.QueryRow(ctx, `SELECT asserted_by FROM knowledge_items WHERE namespace_id = $1 AND entity_id = 'rccase/open' AND source_ref = $2`,
 		ns, domain.KnowledgeCommitSourceRefPrefix+ap.ID).Scan(&assertedBy); err != nil || assertedBy != "user:alice" {
 		t.Fatalf("committed item asserted by %q (%v), want user:alice", assertedBy, err)
+	}
+
+	// ENG-2585 (ADR-0166 D2): a proposal's span citations travel the agent plane
+	// end to end and are stored with the candidate, in order.
+	presp, err := c.ProposeKnowledge(asPlanner, &pb.ProposeKnowledgeRequest{LeaseId: string(lease), ClientRef: "cited-1",
+		Proposal: &pb.ProposeKnowledgeRequest_Item{Item: &pb.ProposedKnowledgeItem{Kind: "rccase", EntityId: "rccase/cited",
+			Values:    []*pb.KnowledgeValue{{Predicate: "status", Type: "text", Text: "open"}},
+			Citations: []*pb.KnowledgeCitation{{EvidenceId: string(evFile), Span: "PFMEA!B3:B5"}, {EvidenceId: string(evFile), Span: "PFMEA!D4"}}}}})
+	if err != nil || !presp.GetAccepted() || presp.GetCandidateId() == "" {
+		t.Fatalf("cited proposal: %+v %v", presp, err)
+	}
+	cited, err := store.GetItem(ctx, domain.KnowledgeItemID(presp.GetCandidateId()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cited.EvidenceID != evFile || len(cited.Citations) != 2 || cited.Citations[0].Span != "PFMEA!B3:B5" || cited.Citations[1].Span != "PFMEA!D4" {
+		t.Fatalf("stored citations = %+v (evidence %s)", cited.Citations, cited.EvidenceID)
+	}
+	// A citation of evidence nobody preserved is refused as data; nothing is written.
+	presp, err = c.ProposeKnowledge(asPlanner, &pb.ProposeKnowledgeRequest{LeaseId: string(lease), ClientRef: "cited-2",
+		Proposal: &pb.ProposeKnowledgeRequest_Item{Item: &pb.ProposedKnowledgeItem{Kind: "rccase", EntityId: "rccase/ghost",
+			Values:    []*pb.KnowledgeValue{{Predicate: "status", Type: "text", Text: "open"}},
+			Citations: []*pb.KnowledgeCitation{{EvidenceId: "ev_00000000-0000-4000-8000-000000000000", Span: "X1"}}}}})
+	if err != nil || presp.GetAccepted() {
+		t.Fatalf("a citation of unknown evidence: %+v %v — want a refusal", presp, err)
 	}
 }

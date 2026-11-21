@@ -313,6 +313,7 @@ SQL: *pgxpool.Pool
 AgentExists: func(string) bool
 SessionScopes: *session.SessionManager
 Knowledge: app.knowledgeSourceFallback
+KnowledgeBridge: *knowledgecommit.Service
 DeregisterIngress: func(context.Context, string) error
 DeclareIngressSchema: func(context.Context, string, []domain.IngressSchemaField) error
 RegisterIngress: func(context.Context, domain.IngressRegistration) error

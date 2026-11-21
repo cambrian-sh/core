@@ -212,6 +212,13 @@ func proposalFromPB(it *pb.ProposedKnowledgeItem, clientRef string) (knowledgeco
 		EvidenceID: domain.EvidenceID(it.GetEvidenceId()), Classification: it.GetClassification(),
 		ClientRef: clientRef,
 	}
+	// ADR-0166 D2: the cited spans, passed through as given. The bridge
+	// (knowledgecommit.Service.Propose) refuses a citation without evidence and
+	// checks each cited evidence id readable by the proposer, so this transport
+	// adds no second, divergent check.
+	for _, c := range it.GetCitations() {
+		p.Citations = append(p.Citations, domain.Citation{EvidenceID: domain.EvidenceID(c.GetEvidenceId()), Span: c.GetSpan()})
+	}
 	if it.GetValidFrom() != nil {
 		p.ValidFrom = it.GetValidFrom().AsTime()
 	}

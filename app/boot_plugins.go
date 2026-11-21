@@ -291,6 +291,11 @@ func (b *kernelBuild) buildKernelServices() {
 		// resolved by designated_actor the knowledge_commit handler is the only writer
 		// of its committed value (T-20261107-knowledge-substrate-extensions-for-case).
 		Knowledge: NewPluginKnowledgeSeam(knowledgeStore, onto, authorizer),
+		// ADR-0166 D2/D3 (ENG-2585): the one knowledge-commit bridge built in
+		// buildPluginSeams, the same service the agent plane's ProposeKnowledge
+		// drives: candidates with span citations, and one review per knowledge
+		// set committed atomically on a person's approval.
+		KnowledgeBridge: b.knowledgeBridge,
 		// ADR-0108 D2: the typed event/observation boundary — exact reads over
 		// stored rows, nothing embedded.
 		// Withdrawing an entry organ (ADR-0090). Resolved at CALL time through the

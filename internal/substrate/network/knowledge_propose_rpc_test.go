@@ -89,6 +89,25 @@ func TestProposeKnowledgeRPC_StampsTheLeaseIdentity(t *testing.T) {
 	}
 }
 
+// ADR-0166 D2 (ENG-2585): the cited spans reach the bridge as sent, in order;
+// the evidence checks are the bridge's.
+func TestProposeKnowledgeRPC_CarriesSpanCitations(t *testing.T) {
+	t.Parallel()
+	s, gw, fp := knowledgeServer(t)
+	lease := bindNotesLease(t, gw, domain.LeaseBinding{RunID: "r", AgentID: "planner"})
+	req := itemReq(lease)
+	req.GetItem().Citations = []*pb.KnowledgeCitation{
+		{EvidenceId: "ev_a", Span: "PFMEA!B3:B5"}, {EvidenceId: "ev_b", Span: "PFMEA!D4"}}
+	resp, err := s.ProposeKnowledge(agentPlaneCtx("planner"), req)
+	if err != nil || !resp.GetAccepted() {
+		t.Fatalf("resp = %+v %v", resp, err)
+	}
+	want := []domain.Citation{{EvidenceID: "ev_a", Span: "PFMEA!B3:B5"}, {EvidenceID: "ev_b", Span: "PFMEA!D4"}}
+	if len(fp.prop.Citations) != 2 || fp.prop.Citations[0] != want[0] || fp.prop.Citations[1] != want[1] {
+		t.Fatalf("citations = %+v; want %+v", fp.prop.Citations, want)
+	}
+}
+
 func TestProposeKnowledgeRPC_RefusalsAreData(t *testing.T) {
 	t.Parallel()
 	s, gw, fp := knowledgeServer(t)

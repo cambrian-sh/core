@@ -527,6 +527,15 @@ type KernelServices struct {
 	// is configured.
 	Knowledge domain.KnowledgeStore
 
+	// KnowledgeBridge is the kernel's one knowledge-commit bridge (ADR-0166 D2,
+	// D3; ENG-2585): candidates with span citations, and one review per
+	// knowledge set committed atomically on a person's approval. It is the
+	// service the agent plane's ProposeKnowledge drives, so a plugin's
+	// proposals and reviews get the same actor stamping, evidence checks and
+	// approval handler. Always set by the composition root (boot refuses to
+	// start without the bridge).
+	KnowledgeBridge KnowledgeBridge
+
 	// DeregisterIngress removes an entry organ's registration (ADR-0090).
 	//
 	// A plugin that OWNS an entry point — a Telegram bridge, say — must be able
