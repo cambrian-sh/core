@@ -31,7 +31,10 @@ type Reader struct {
 	pool      *pgxpool.Pool
 	kinds     domain.KindSource
 	relations domain.RelationSource
-	clock     func() time.Time
+	// history answers the declarations in force at an as-of time (ADR-0161
+	// D6); nil when the kind source is a fixed registry, which never changed.
+	history domain.DeclarationHistory
+	clock   func() time.Time
 }
 
 // ReaderOption configures a Reader.
@@ -51,13 +54,37 @@ func WithClock(now func() time.Time) ReaderOption {
 }
 
 // NewReader builds the reader over the live declarations (the same sources the
-// maintainer and the generator read).
+// maintainer and the generator read). When kinds also keeps its history (the
+// live ontology does: domain.DeclarationHistory), as-of reads are computed
+// under the declarations in force at T; a fixed registry never changes, so it
+// is its own history.
 func NewReader(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.RelationSource, opts ...ReaderOption) *Reader {
 	r := &Reader{pool: pool, kinds: kinds, relations: relations, clock: time.Now}
+	if h, ok := kinds.(domain.DeclarationHistory); ok {
+		r.history = h
+	}
 	for _, o := range opts {
 		o(r)
 	}
 	return r
+}
+
+// declarationsAt returns the kind and relation registries in force for ns at
+// t (ADR-0161 D6: an as-of answer is computed under the declaration version
+// in force at T, and states it). Without a history the current ones — a fixed
+// registry is the same at every time.
+func (r *Reader) declarationsAt(ns string, t time.Time) (*domain.KindRegistry, *domain.RelationRegistry) {
+	if r.history != nil {
+		s := r.history.DeclarationsAt(ns, t)
+		return s.Kinds, s.Relations
+	}
+	return r.kinds.KindsFor(ns), r.relations.RelationsFor(ns)
+}
+
+// sourcesAt is declarationsAt as the fixed sources validate takes.
+func (r *Reader) sourcesAt(ns string, t time.Time) (domain.KindSource, domain.RelationSource) {
+	k, rel := r.declarationsAt(ns, t)
+	return k, rel
 }
 
 // now is the reader's evaluation time of a current read.
@@ -70,13 +97,20 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 	if scope == nil {
 		return domain.ObjectsResult{}, domain.ErrQueryScopeMissing
 	}
-	c, err := validate(q, r.kinds, r.relations)
+	kinds, relations := r.kinds, r.relations
+	if q.AsOf != nil && !q.AsOf.At.IsZero() {
+		// An as-of list is validated and answered under the declarations in
+		// force at T (ADR-0161 D6): a property declared after T is not a
+		// property of the kind as of T.
+		kinds, relations = r.sourcesAt(orDefault(q.Namespace), q.AsOf.At.UTC())
+	}
+	c, err := validate(q, kinds, relations)
 	if err != nil {
 		return domain.ObjectsResult{}, err
 	}
 	c.At = r.now() // the evaluation time of freshness (ADR-0161 D9)
 	if c.AsOf != nil {
-		return r.listAsOf(ctx, scope, q, c)
+		return r.listAsOf(ctx, scope, q, c, kinds.KindsFor(c.Namespace), relations.RelationsFor(c.Namespace))
 	}
 	out := domain.ObjectsResult{Kind: c.Spec.Kind, DeclVersion: c.DeclVersion}
 	if c.Group {

@@ -117,7 +117,7 @@ func TestSwap_ConcurrentReadersSeeWholeSnapshots(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		o.swap("ns", snap)
+		o.swap("ns", snap, row{version: v, namespace: "ns", doc: seedDoc()})
 	}
 	close(stop)
 	wg.Wait()

@@ -215,19 +215,24 @@ type ObjectBatchEvent struct {
 // object the requester may know existed at T (ADR-0128 D12 over the fenced
 // candidates) — the same answer as for an id that never existed.
 type ObjectsBatchItem struct {
-	EntityID   string
-	At         time.Time
-	Found      bool
-	Kind       string
-	Properties []ObjectProperty
-	Links      []ObjectLink
-	Events     []ObjectBatchEvent
-	Series     []ObjectSeries
+	EntityID string
+	At       time.Time
+	// DeclVersion is the declarations version in force at At that the pair
+	// was answered under (ADR-0161 D6).
+	DeclVersion int64
+	Found       bool
+	Kind        string
+	Properties  []ObjectProperty
+	Links       []ObjectLink
+	Events      []ObjectBatchEvent
+	Series      []ObjectSeries
 }
 
 // ObjectsBatchResult answers one page of a batch, items in pair order.
 type ObjectsBatchResult struct {
-	View          string
+	View string
+	// DeclVersion is the namespace's current declarations version; each
+	// item states the version in force at its own T.
 	DeclVersion   int64
 	Items         []ObjectsBatchItem
 	NextPageToken string

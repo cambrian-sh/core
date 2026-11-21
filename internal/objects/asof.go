@@ -25,10 +25,15 @@ import (
 // would get if the hidden rows did not exist (ADR-0161 A1, ADR-0128 D12 over the
 // fenced candidates — never the current row's vis_classes).
 //
-// Declarations: as-of answers are computed under the declarations in force now
-// (DeclVersion states which). A populated property's type, temporal class,
-// quantity kind, unit and origin cannot change (ADR-0161 D1: breaking, refused),
-// so the declaration of a property that has history is the one it had at T.
+// Declarations: as-of answers are computed under the declarations in force at
+// T (ADR-0161 D6; ENG-2417), loaded from the append-only ontology_declarations
+// history (domain.DeclarationHistory), and DeclVersion states which version
+// that was. A property declared after T is not part of the answer; an
+// authority-order or freshness change made after T does not apply to it. The
+// characteristic evaluations shown beside a value are those recorded by T
+// (each names the characteristic version it was judged under). Units: D2
+// converts at ingest, so a typed row carries its stored unit, and the declared
+// unit comes with the declarations at T — no unit catalogue is consulted here.
 
 // asOfSpec is a validated as-of request.
 type asOfSpec struct {
@@ -249,8 +254,7 @@ func (r *Reader) GetAsOf(ctx context.Context, scope *domain.TagPredicate, namesp
 		return domain.ObjectView{}, err
 	}
 	ns := orDefault(namespace)
-	reg := r.kinds.KindsFor(ns)
-	rels := r.relations.RelationsFor(ns)
+	reg, rels := r.declarationsAt(ns, a.At)
 	spec, ok := reg.ObjectKind(entityID)
 	if !ok || !spec.Table {
 		return domain.ObjectView{}, domain.ErrObjectNotFound
@@ -285,6 +289,9 @@ func (r *Reader) GetAsOf(ctx context.Context, scope *domain.TagPredicate, namesp
 		}
 		view = st.View
 		view.ErasedInputs = erased
+		if err := readConformance(ctx, tx, ns, entityID, &a.At, &view); err != nil {
+			return err
+		}
 		if view.Series, err = readSeriesSection(ctx, tx, scope, spec, ns, entityID, a.View, a.At); err != nil {
 			return err
 		}

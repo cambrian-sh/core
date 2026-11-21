@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Live ontology declarations (ADR-0149 D2, D5).
@@ -97,6 +98,18 @@ func NewOntologySnapshot(namespace string, version int64, doc OntologyDoc, autho
 	}
 	kinds.version, rels.version = version, version
 	return &OntologySnapshot{Namespace: namespace, Version: version, Doc: doc, Kinds: kinds, Relations: rels}, nil
+}
+
+// DeclarationHistory yields the declarations a namespace had in force at a
+// past time: the base declarations recorded by then overlaid by the
+// namespace's own versions recorded by then (ADR-0161 D6 — an as-of answer is
+// computed under "the ontology declaration version ... in force at T"). The
+// live ontology (internal/ontology) implements it from its append-only
+// ontology_declarations rows; a fixed registry never changes and needs none.
+// Never nil: a time before the first recorded version answers the earliest
+// recorded declarations (nothing older exists).
+type DeclarationHistory interface {
+	DeclarationsAt(namespace string, at time.Time) *OntologySnapshot
 }
 
 // OntologyChangeClass is how a declarations change treats existing data

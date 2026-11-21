@@ -25,7 +25,8 @@ import (
 // empty key; the entity id is the final ascending sort key; text compares by
 // code point.
 
-func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q domain.ObjectsQuery, c checked) (domain.ObjectsResult, error) {
+func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q domain.ObjectsQuery, c checked,
+	reg *domain.KindRegistry, rels *domain.RelationRegistry) (domain.ObjectsResult, error) {
 	out := domain.ObjectsResult{Kind: c.Spec.Kind, DeclVersion: c.DeclVersion, AsOf: c.AsOf.answer(c.Bound)}
 	var cur *cursor
 	if !c.Group {
@@ -35,11 +36,9 @@ func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q dom
 		}
 	}
 	ns := c.Namespace
-	reg := r.kinds.KindsFor(ns)
-	rels := r.relations.RelationsFor(ns)
 	a := *c.AsOf
 	err := r.read(ctx, func(tx pgx.Tx) error {
-		set, err := r.resolveBound(ctx, tx, scope, reg, c)
+		set, err := r.resolveBound(ctx, tx, scope, reg, rels, c)
 		if err != nil {
 			return err
 		}
@@ -156,7 +155,8 @@ func (r *Reader) statesAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 // resolveBound resolves the list's bounds to its candidate entity set (the
 // intersection of every bound given, sorted), refusing one that resolves to
 // more than domain.ObjectsAsOfMaxResolved objects.
-func (r *Reader) resolveBound(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg *domain.KindRegistry, c checked) ([]string, error) {
+func (r *Reader) resolveBound(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg *domain.KindRegistry,
+	rels *domain.RelationRegistry, c checked) ([]string, error) {
 	var set map[string]bool
 	meet := func(ids []string) {
 		next := map[string]bool{}
@@ -179,7 +179,7 @@ func (r *Reader) resolveBound(ctx context.Context, tx pgx.Tx, scope *domain.TagP
 		meet(ids)
 	}
 	for i, lf := range c.Links {
-		ids, err := r.linkSources(ctx, tx, scope, reg, c, a, lf)
+		ids, err := r.linkSources(ctx, tx, scope, reg, rels, c, a, lf)
 		if err != nil {
 			return nil, fmt.Errorf("links[%d]: %w", i, err)
 		}
@@ -243,13 +243,13 @@ func windowEntities(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, 
 // links into the ones that match, then each earlier hop — every step bounded
 // by domain.ObjectsAsOfMaxResolved.
 func (r *Reader) linkSources(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg *domain.KindRegistry,
-	c checked, a asOfSpec, lf linkFilter) ([]string, error) {
+	rels *domain.RelationRegistry, c checked, a asOfSpec, lf linkFilter) ([]string, error) {
 	last := lf.Hops[len(lf.Hops)-1]
 	ids, err := kindEntities(ctx, tx, scope, c.Namespace, last.ToKind.ObjectPrefix(), a)
 	if err != nil {
 		return nil, err
 	}
-	states, err := r.statesAt(ctx, tx, scope, reg, r.relations.RelationsFor(c.Namespace), c.Namespace, ids, a)
+	states, err := r.statesAt(ctx, tx, scope, reg, rels, c.Namespace, ids, a)
 	if err != nil {
 		return nil, err
 	}

@@ -108,38 +108,53 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 		return domain.ObjectsBatchResult{}, err
 	}
 	ns := orDefault(req.Namespace)
-	reg := r.kinds.KindsFor(ns)
-	rels := r.relations.RelationsFor(ns)
 	end := min(off+size, len(req.Pairs))
 	page := req.Pairs[off:end]
-	out := domain.ObjectsBatchResult{View: req.View, DeclVersion: reg.Version(), Items: make([]domain.ObjectsBatchItem, len(page))}
+	out := domain.ObjectsBatchResult{View: req.View, DeclVersion: r.kinds.KindsFor(ns).Version(), Items: make([]domain.ObjectsBatchItem, len(page))}
 	if end < len(req.Pairs) {
 		raw, _ := json.Marshal(batchToken{Hash: batchHash(req), Offset: end}) // plain data
 		out.NextPageToken = base64.RawURLEncoding.EncodeToString(raw)
 	}
 
-	// Group the page's pairs by kind (each kind has its own series predicates);
-	// a pair whose entity is not a table object is answered not found.
+	// Each pair is answered under the declarations in force at its own T
+	// (ADR-0161 D6; the item states that DeclVersion). Group the page's pairs
+	// by declarations and kind (each kind has its own series predicates); a
+	// pair whose entity is not a table object at its T is answered not found.
 	type ref struct {
 		i    int
 		spec domain.KindSpec
 	}
-	byKind := map[string][]ref{}
-	var kinds []string
+	type group struct {
+		reg  *domain.KindRegistry
+		rels *domain.RelationRegistry
+		refs []ref
+	}
+	type groupKey struct {
+		decl *domain.KindRegistry
+		kind string
+	}
+	byKind := map[groupKey]*group{}
+	var keys []groupKey
 	for i, p := range page {
-		out.Items[i] = domain.ObjectsBatchItem{EntityID: p.EntityID, At: p.At.UTC()}
+		reg, rels := r.declarationsAt(ns, p.At.UTC())
+		out.Items[i] = domain.ObjectsBatchItem{EntityID: p.EntityID, At: p.At.UTC(), DeclVersion: reg.Version()}
 		spec, ok := reg.ObjectKind(p.EntityID)
 		if !ok || !spec.Table {
 			continue
 		}
-		if _, seen := byKind[spec.Kind]; !seen {
-			kinds = append(kinds, spec.Kind)
+		k := groupKey{reg, spec.Kind}
+		g, seen := byKind[k]
+		if !seen {
+			g = &group{reg: reg, rels: rels}
+			byKind[k] = g
+			keys = append(keys, k)
 		}
-		byKind[spec.Kind] = append(byKind[spec.Kind], ref{i, spec})
+		g.refs = append(g.refs, ref{i, spec})
 	}
 	err = r.read(ctx, func(tx pgx.Tx) error {
-		for _, k := range kinds {
-			refs := byKind[k]
+		for _, k := range keys {
+			g := byKind[k]
+			refs, reg, rels := g.refs, g.reg, g.rels
 			spec := refs[0].spec
 			pairs := make([]histPair, len(refs))
 			for j, rf := range refs {

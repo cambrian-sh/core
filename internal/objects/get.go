@@ -82,7 +82,7 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 			return err
 		}
 		// ADR-0161 D3: each shown value's latest characteristic evaluation.
-		if err := readConformance(ctx, tx, ns, entityID, &view); err != nil {
+		if err := readConformance(ctx, tx, ns, entityID, nil, &view); err != nil {
 			return err
 		}
 		return readTimeline(ctx, tx, scope, ns, entityID, &view)

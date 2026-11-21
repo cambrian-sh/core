@@ -208,7 +208,10 @@ func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req dom
 		return domain.ObjectSeriesResult{}, err
 	}
 	ns := orDefault(req.Namespace)
-	reg := r.kinds.KindsFor(ns)
+	reg, rels := r.kinds.KindsFor(ns), r.relations.RelationsFor(ns)
+	if req.AsOf != nil && !req.AsOf.At.IsZero() {
+		reg, rels = r.declarationsAt(ns, req.AsOf.At.UTC()) // ADR-0161 D6
+	}
 	spec, ok := reg.ObjectKind(req.EntityID)
 	if !ok || !spec.Table {
 		return domain.ObjectSeriesResult{}, domain.ErrObjectNotFound
@@ -236,7 +239,7 @@ func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req dom
 	}
 	out := domain.ObjectSeriesResult{EntityID: req.EntityID}
 	err := r.read(ctx, func(tx pgx.Tx) error {
-		exists, err := r.existsAt(ctx, tx, scope, reg, ns, spec, req.EntityID, view, at)
+		exists, err := r.existsAt(ctx, tx, scope, reg, rels, ns, spec, req.EntityID, view, at)
 		if err != nil {
 			return err
 		}
@@ -266,7 +269,7 @@ func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req dom
 // now over the current rows) — the series of an object the reader may not know
 // exists is not found, like the object.
 func (r *Reader) existsAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg *domain.KindRegistry,
-	ns string, spec domain.KindSpec, entityID, view string, at time.Time) (bool, error) {
+	rels *domain.RelationRegistry, ns string, spec domain.KindSpec, entityID, view string, at time.Time) (bool, error) {
 	raws, err := readHistory(ctx, tx, scope, reg, ns, []histPair{{Entity: entityID, At: at}},
 		histOpts{View: view, Links: true})
 	if err != nil {
@@ -276,7 +279,7 @@ func (r *Reader) existsAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 	if view == viewCurrent {
 		raw.Minted = true // the current read: a handle exists now
 	}
-	st := assemble(spec, reg, r.relations.RelationsFor(ns), ns, entityID, raw, asOfSpec{At: at, View: view}, nil)
+	st := assemble(spec, reg, rels, ns, entityID, raw, asOfSpec{At: at, View: view}, nil)
 	return st.Exists, nil
 }
 

@@ -184,7 +184,7 @@ func (f *fakeApplier) apply(ctx context.Context, ns string, change domain.Ontolo
 	if err != nil {
 		return res, err
 	}
-	f.o.swap(orDefault(ns), snap)
+	f.o.swap(orDefault(ns), snap, row{version: f.version, namespace: orDefault(ns), doc: change, createdAt: time.Now().UTC()})
 	f.authors = append(f.authors, author)
 	res.Version, res.Applied = f.version, true
 	return res, nil

@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,18 +55,27 @@ type Ontology struct {
 
 	mu  sync.Mutex // serialises Apply in this process
 	cur atomic.Pointer[state]
+
+	// past caches the snapshots DeclarationsAt built for earlier
+	// declarations, keyed by pastKey. Every entry is immutable and its key
+	// names exactly one set of rows (the table is append-only), so an entry
+	// never goes stale.
+	past sync.Map
 }
 
-// state is one immutable generation: the base snapshot and every namespace that
-// has its own declarations. Replaced whole, never edited.
+// state is one immutable generation: the base snapshot, every namespace that
+// has its own declarations, and every persisted row in version order (the
+// history DeclarationsAt replays). Replaced whole, never edited.
 type state struct {
 	base *domain.OntologySnapshot
 	ns   map[string]*domain.OntologySnapshot
+	rows []row
 }
 
 var (
-	_ domain.KindSource     = (*Ontology)(nil)
-	_ domain.RelationSource = (*Ontology)(nil)
+	_ domain.KindSource         = (*Ontology)(nil)
+	_ domain.RelationSource     = (*Ontology)(nil)
+	_ domain.DeclarationHistory = (*Ontology)(nil)
 )
 
 // Load builds the live ontology at boot.
@@ -83,14 +93,21 @@ func Load(ctx context.Context, pool *pgxpool.Pool, seed domain.OntologyDoc, auth
 		return nil, err
 	}
 	o := &Ontology{pool: pool, authorities: authorities, seed: seed}
-	rows, baseVersion, err := o.seedAndRead(ctx)
+	all, baseVersion, err := o.seedAndRead(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("ontology declarations: %w", err)
 	}
-	st, err := build(seed, baseVersion, rows, authorities)
+	var nsRows []row
+	for _, r := range all {
+		if r.namespace != domain.OntologyBaseNamespace {
+			nsRows = append(nsRows, r)
+		}
+	}
+	st, err := build(seed, baseVersion, nsRows, authorities)
 	if err != nil {
 		return nil, err
 	}
+	st.rows = all
 	// The object tables (ADR-0149 D3) follow the declarations: generated before
 	// the snapshot is installed, so no write can reach a table that does not
 	// exist yet, then rebuilt from history where their declarations changed.
@@ -144,10 +161,13 @@ type row struct {
 	version   int64
 	namespace string
 	doc       domain.OntologyDoc
+	// createdAt is when the version was written: from then on it was in
+	// force (DeclarationsAt).
+	createdAt time.Time
 }
 
-// seedAndRead appends the seed as a base row when it changed and returns the
-// namespace rows (in version order) and the current base version.
+// seedAndRead appends the seed as a base row when it changed and returns every
+// row (base rows included, in version order) and the current base version.
 func (o *Ontology) seedAndRead(ctx context.Context) ([]row, int64, error) {
 	tx, err := o.pool.Begin(ctx)
 	if err != nil {
@@ -161,15 +181,12 @@ func (o *Ontology) seedAndRead(ctx context.Context) ([]row, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	var nsRows []row
 	var lastBase *row
 	var maxVersion int64
 	for i := range all {
 		maxVersion = max(maxVersion, all[i].version)
 		if all[i].namespace == domain.OntologyBaseNamespace {
 			lastBase = &all[i]
-		} else {
-			nsRows = append(nsRows, all[i])
 		}
 	}
 	// The boot declarations are not stamped (StampNewNumberAggregation): they
@@ -193,15 +210,17 @@ func (o *Ontology) seedAndRead(ctx context.Context) ([]row, int64, error) {
 	}
 	if baseVersion == 0 {
 		baseVersion = maxVersion + 1
-		if err := insertRow(ctx, tx, baseVersion, domain.OntologyBaseNamespace, o.seed, BootAuthor); err != nil {
+		at, err := insertRow(ctx, tx, baseVersion, domain.OntologyBaseNamespace, o.seed, BootAuthor)
+		if err != nil {
 			return nil, 0, err
 		}
+		all = append(all, row{version: baseVersion, namespace: domain.OntologyBaseNamespace, doc: o.seed, createdAt: at})
 	}
-	return nsRows, baseVersion, tx.Commit(ctx)
+	return all, baseVersion, tx.Commit(ctx)
 }
 
 func readRows(ctx context.Context, q pgx.Tx) ([]row, error) {
-	rs, err := q.Query(ctx, `SELECT version, namespace, declarations FROM ontology_declarations ORDER BY version`)
+	rs, err := q.Query(ctx, `SELECT version, namespace, declarations, created_at FROM ontology_declarations ORDER BY version`)
 	if err != nil {
 		return nil, err
 	}
@@ -210,9 +229,10 @@ func readRows(ctx context.Context, q pgx.Tx) ([]row, error) {
 	for rs.Next() {
 		var r row
 		var raw []byte
-		if err := rs.Scan(&r.version, &r.namespace, &raw); err != nil {
+		if err := rs.Scan(&r.version, &r.namespace, &raw, &r.createdAt); err != nil {
 			return nil, err
 		}
+		r.createdAt = r.createdAt.UTC()
 		if err := json.Unmarshal(raw, &r.doc); err != nil {
 			return nil, fmt.Errorf("version %d: %w", r.version, err)
 		}
@@ -221,14 +241,16 @@ func readRows(ctx context.Context, q pgx.Tx) ([]row, error) {
 	return out, rs.Err()
 }
 
-func insertRow(ctx context.Context, tx pgx.Tx, version int64, namespace string, doc domain.OntologyDoc, author string) error {
+// insertRow appends one version and returns its created_at.
+func insertRow(ctx context.Context, tx pgx.Tx, version int64, namespace string, doc domain.OntologyDoc, author string) (time.Time, error) {
 	raw, err := json.Marshal(doc)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO ontology_declarations (version, namespace, declarations, author)
-		VALUES ($1, $2, $3, $4)`, version, namespace, raw, author)
-	return err
+	var at time.Time
+	err = tx.QueryRow(ctx, `INSERT INTO ontology_declarations (version, namespace, declarations, author)
+		VALUES ($1, $2, $3, $4) RETURNING created_at`, version, namespace, raw, author).Scan(&at)
+	return at.UTC(), err
 }
 
 // build replays rows over the seed: a namespace's snapshot is the seed overlaid
@@ -285,6 +307,85 @@ func (o *Ontology) KindsFor(namespace string) *domain.KindRegistry {
 // RelationsFor implements domain.RelationSource.
 func (o *Ontology) RelationsFor(namespace string) *domain.RelationRegistry {
 	return o.Current(namespace).Relations
+}
+
+// pastKey names one historical snapshot: the base row and the namespace's last
+// row it was built from (0 when the namespace had none). The table is
+// append-only, so a key always names the same rows.
+type pastKey struct {
+	ns           string
+	base, nsLast int64
+}
+
+// DeclarationsAt implements domain.DeclarationHistory: namespace's snapshot as
+// it was in force at at — the latest base row recorded by then overlaid by the
+// namespace's rows recorded by then, in version order (the overlay build()
+// does over the current rows). A version is in force from its created_at on.
+// When nothing was recorded after at, the answer is Current. A time before the
+// first recorded row answers the earliest base row (nothing older exists).
+//
+// The rows are this process's loaded generation, as for Current: an as-of
+// answer and a current answer of the same kernel agree on what was declared.
+// A historical overlay that no longer validates (it validated when written,
+// so only a registry constructor tightened since can refuse it) answers the
+// current snapshot, logged — the answer states that DeclVersion, so it never
+// claims declarations it was not computed under.
+func (o *Ontology) DeclarationsAt(namespace string, at time.Time) *domain.OntologySnapshot {
+	ns := orDefault(namespace)
+	st := o.cur.Load()
+	var base *row
+	var first *row
+	var inForce []row
+	var nsLastAll int64
+	for i := range st.rows {
+		r := &st.rows[i]
+		switch r.namespace {
+		case domain.OntologyBaseNamespace:
+			if first == nil {
+				first = r
+			}
+			if !r.createdAt.After(at) {
+				base = r
+			}
+		case ns:
+			nsLastAll = r.version
+			if !r.createdAt.After(at) {
+				inForce = append(inForce, *r)
+			}
+		}
+	}
+	if base == nil {
+		base = first
+	}
+	if base == nil { // no rows loaded (not built by Load): nothing to replay
+		return o.Current(ns)
+	}
+	key := pastKey{ns: ns, base: base.version}
+	if len(inForce) > 0 {
+		key.nsLast = inForce[len(inForce)-1].version
+	}
+	if key.base == st.base.Version && key.nsLast == nsLastAll {
+		return o.Current(ns)
+	}
+	if v, ok := o.past.Load(key); ok {
+		return v.(*domain.OntologySnapshot)
+	}
+	snapNS, version, doc := domain.OntologyBaseNamespace, base.version, base.doc
+	if len(inForce) > 0 {
+		snapNS = ns
+		for _, r := range inForce {
+			doc = doc.Overlay(r.doc)
+		}
+		version = max(base.version, key.nsLast)
+	}
+	snap, err := domain.NewOntologySnapshot(snapNS, version, doc, o.authorities)
+	if err != nil {
+		slog.Warn("ontology: the declarations in force at the as-of time no longer validate; answering under the current ones",
+			"namespace", ns, "at", at, "version", version, "error", err)
+		return o.Current(ns)
+	}
+	v, _ := o.past.LoadOrStore(key, snap)
+	return v.(*domain.OntologySnapshot)
 }
 
 // Apply proposes change (specs to add, or to replace by name) to namespace's
@@ -370,7 +471,8 @@ func (o *Ontology) apply(ctx context.Context, namespace string, change domain.On
 			"(changed by another process); restart to reload", domain.ErrOntologyChangeRefused, ns, latest, cur.Version)
 	}
 	version := maxVersion + 1
-	if err := insertRow(ctx, tx, version, ns, change, author); err != nil {
+	createdAt, err := insertRow(ctx, tx, version, ns, change, author)
+	if err != nil {
 		return res, err
 	}
 	snap, err := domain.NewOntologySnapshot(ns, version, next, o.authorities)
@@ -387,7 +489,7 @@ func (o *Ontology) apply(ctx context.Context, namespace string, change domain.On
 	if err := tx.Commit(ctx); err != nil {
 		return res, err
 	}
-	o.swap(ns, snap)
+	o.swap(ns, snap, row{version: version, namespace: ns, doc: change, createdAt: createdAt})
 	res.Version, res.Applied = version, true
 	if err := o.rebuild(ctx, stale); err != nil {
 		// The change is applied; the rows of a stale table are rebuilt on the
@@ -444,15 +546,18 @@ func likePrefix(s string) string {
 	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(s)
 }
 
-// swap installs snap as namespace's snapshot: the one mutation of in-memory
-// state, a copy-on-write of the map behind one atomic store.
-func (o *Ontology) swap(ns string, snap *domain.OntologySnapshot) {
-	o.cur.Store(o.cur.Load().with(ns, snap))
+// swap installs snap as namespace's snapshot and appends the row it was
+// written as: the one mutation of in-memory state, a copy-on-write behind one
+// atomic store.
+func (o *Ontology) swap(ns string, snap *domain.OntologySnapshot, r row) {
+	next := o.cur.Load().with(ns, snap)
+	next.rows = append(slices.Clip(next.rows), r)
+	o.cur.Store(next)
 }
 
 // with is a copy of st with namespace ns's snapshot replaced by snap.
 func (st *state) with(ns string, snap *domain.OntologySnapshot) *state {
-	next := &state{base: st.base, ns: make(map[string]*domain.OntologySnapshot, len(st.ns)+1)}
+	next := &state{base: st.base, ns: make(map[string]*domain.OntologySnapshot, len(st.ns)+1), rows: st.rows}
 	for k, v := range st.ns {
 		next.ns[k] = v
 	}

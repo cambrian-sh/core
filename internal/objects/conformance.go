@@ -16,8 +16,10 @@ import (
 // conformance_evaluations, migration 0074). The observation is the one the
 // object row's provenance names — same entity, property, evidence and event
 // time — so an evaluation is shown only beside a value the caller already
-// sees: it adds no row the fences above have not admitted.
-func readConformance(ctx context.Context, tx pgx.Tx, ns, entityID string, view *domain.ObjectView) error {
+// sees: it adds no row the fences above have not admitted. A non-nil asOf
+// limits it to evaluations recorded by then (ADR-0161 D6: the characteristic
+// versions in force at T — each evaluation names the version it used).
+func readConformance(ctx context.Context, tx pgx.Tx, ns, entityID string, asOf *time.Time, view *domain.ObjectView) error {
 	var props, evidence []string
 	var at []time.Time
 	idx := map[[3]string]*domain.ObjectProperty{}
@@ -44,7 +46,8 @@ SELECT DISTINCT ON (ce.property, ce.evidence_id, ce.observed_at)
  WHERE ce.namespace_id = $1 AND ce.entity_id = $2
    AND (ce.property, ce.evidence_id, ce.observed_at) IN
        (SELECT * FROM unnest($3::text[], $4::text[], $5::timestamptz[]))
- ORDER BY ce.property, ce.evidence_id, ce.observed_at, ce.seq DESC`, ns, entityID, props, evidence, at)
+   AND ($6::timestamptz IS NULL OR ce.evaluated_at <= $6)
+ ORDER BY ce.property, ce.evidence_id, ce.observed_at, ce.seq DESC`, ns, entityID, props, evidence, at, asOf)
 	if err != nil {
 		return fmt.Errorf("objects: conformance: %w", err)
 	}
