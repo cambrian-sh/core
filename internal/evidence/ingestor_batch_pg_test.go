@@ -303,3 +303,165 @@ func TestPg_IngestBatchRollsBackWhole(t *testing.T) {
 		t.Fatalf("outbox after the second admission: %d (%v)", n, err)
 	}
 }
+
+// runMany preserves the scenario's steps (none derived) through one IngestMany
+// call, planned the way a page admission plans it (ADR-0173 D2): the newest row
+// per key and the revisions the archive holds are read up front, each record's
+// id is named before the write, and an earlier record of the call counts as the
+// latest of its key — so a record revises one written in the same call.
+func runMany(ctx context.Context, b domain.EvidenceBatch, arm, sourceID string, steps []step) ([]outcome, error) {
+	raws := make([]domain.RawEvidence, len(steps))
+	keys := make([]domain.EvidenceSourceKey, len(steps))
+	revs := make([]domain.EvidenceSourceRevision, len(steps))
+	for i, s := range steps {
+		raws[i] = domain.RawEvidence{
+			SourceID: sourceID, SourceKey: arm + s.key, SourceRevision: s.rev,
+			Bytes:          []byte(fmt.Sprintf(`{"key":%q,"rev":%q}`, s.key, s.rev)),
+			Classification: s.tags, Parties: s.parties,
+		}
+		keys[i] = domain.EvidenceSourceKey{SourceID: sourceID, SourceKey: raws[i].SourceKey}
+		revs[i] = domain.EvidenceSourceRevision{SourceID: sourceID, SourceKey: raws[i].SourceKey, SourceRevision: s.rev}
+	}
+	latestRows, err := b.LatestBySourceKeys(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	held, err := b.Revisions(ctx, revs)
+	if err != nil {
+		return nil, err
+	}
+	latest := map[string]*domain.Evidence{}
+	for i, ev := range latestRows {
+		if _, seen := latest[keys[i].SourceKey]; !seen {
+			latest[keys[i].SourceKey] = ev
+		}
+	}
+	written := map[string]bool{}
+	for i, s := range steps {
+		raw := &raws[i]
+		if s.revise {
+			if prev := latest[raw.SourceKey]; prev != nil && prev.SourceRevision != raw.SourceRevision {
+				raw.RevisesID = prev.ID
+			}
+		}
+		triple := raw.SourceKey + "@" + raw.SourceRevision
+		if held[i] == "" && !written[triple] {
+			raw.ID = domain.NewEvidenceID()
+			written[triple] = true
+			latest[raw.SourceKey] = &domain.Evidence{ID: raw.ID, SourceRevision: raw.SourceRevision}
+		}
+	}
+	res, err := b.IngestMany(ctx, raws)
+	if err != nil {
+		return nil, err
+	}
+	outs := make([]outcome, len(steps))
+	for i, r := range res {
+		switch {
+		case errors.Is(r.Err, domain.ErrSourceErased):
+			outs[i] = outcome{erased: true}
+		case r.Err != nil:
+			outs[i] = outcome{failed: true}
+		default:
+			outs[i] = outcome{inserted: r.Inserted}
+		}
+	}
+	return outs, nil
+}
+
+// TestPg_IngestManyEqualsPerDelivery is the set-wise differential gate
+// (T-20261121-page-admission-writes-each-record-s-evidence): one IngestMany
+// writes what per-delivery Ingest writes — rows, revision chain inside the
+// call, dedup answers against the archive and against the call's own rows,
+// erasure refusals, one outbox item per new row — and a second call over the
+// same page is all replays.
+func TestPg_IngestManyEqualsPerDelivery(t *testing.T) {
+	h := newBatchPg(t)
+	var steps []step
+	for _, s := range scenario() {
+		if s.parent == 0 {
+			steps = append(steps, s)
+		}
+	}
+	// A within-call replay of a revision written earlier in the same call.
+	steps = append(steps, step{key: "k2", rev: "r1", tags: []string{"fin"}, revise: true})
+	ctx := domain.WithIngestOrigin(h.ctx, time.Now().Add(-time.Hour))
+	h.erase(t, "one:k4")
+	h.erase(t, "many:k4")
+
+	srcOne := "batchpg:" + h.nonce + ":one"
+	_, oneOut, err := run(ctx, "one:", srcOne, steps, h.store.LatestBySourceKey, h.ingest.Ingest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcMany := "batchpg:" + h.nonce + ":many"
+	var manyOut []outcome
+	if err := h.ingest.IngestBatch(ctx, func(ctx context.Context, b domain.EvidenceBatch) error {
+		manyOut, err = runMany(ctx, b, "many:", srcMany, steps)
+		return err
+	}); err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if !reflect.DeepEqual(oneOut, manyOut) {
+		t.Fatalf("outcomes differ\n per delivery: %+v\n many:         %+v", oneOut, manyOut)
+	}
+	one, many := h.archive(t, srcOne, "one:"), h.archive(t, srcMany, "many:")
+	if !reflect.DeepEqual(one, many) {
+		t.Fatalf("archives differ\n per delivery: %+v\n many:         %+v", one, many)
+	}
+	latest, err := h.store.LatestBySourceKey(h.ctx, "", srcMany, "many:k1")
+	if err != nil || latest == nil || latest.SourceRevision != "r3" {
+		t.Fatalf("latest of k1 after IngestMany: %+v %v", latest, err)
+	}
+	// The same page again: every record is a replay answering the archived id.
+	if err := h.ingest.IngestBatch(ctx, func(ctx context.Context, b domain.EvidenceBatch) error {
+		again, err := runMany(ctx, b, "many:", srcMany, steps)
+		if err != nil {
+			return err
+		}
+		for i, o := range again {
+			if o.inserted {
+				return fmt.Errorf("step %d inserted again", i)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if again := h.archive(t, srcMany, "many:"); !reflect.DeepEqual(again, many) {
+		t.Fatalf("a replayed page changed the archive: %+v", again)
+	}
+}
+
+// TestPg_IngestManyRollsBackWhole: a batch that fails after its IngestMany
+// leaves no evidence row and no outbox item.
+func TestPg_IngestManyRollsBackWhole(t *testing.T) {
+	h := newBatchPg(t)
+	src := "batchpg:" + h.nonce + ":crashmany"
+	boom := errors.New("crash after the page's rows")
+	err := h.ingest.IngestBatch(h.ctx, func(ctx context.Context, b domain.EvidenceBatch) error {
+		res, err := b.IngestMany(ctx, []domain.RawEvidence{
+			{SourceID: src, SourceKey: "a", SourceRevision: "r1", Bytes: []byte("a")},
+			{SourceID: src, SourceKey: "b", SourceRevision: "r1", Bytes: []byte("b")},
+		})
+		if err != nil {
+			return err
+		}
+		for _, r := range res {
+			if r.Err != nil || !r.Inserted {
+				return fmt.Errorf("IngestMany: %+v", r)
+			}
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("want the batch's own error, got %v", err)
+	}
+	var n int
+	if err := h.pool.QueryRow(h.ctx, `SELECT count(*) FROM evidence WHERE source_id = $1`, src).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("a rolled-back batch left %d row(s) (%v)", n, err)
+	}
+	if err := h.pool.QueryRow(h.ctx, `SELECT count(*) FROM evidence_outbox o WHERE NOT EXISTS (SELECT 1 FROM evidence e WHERE e.id = o.evidence_id)`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("orphan outbox items: %d (%v)", n, err)
+	}
+}

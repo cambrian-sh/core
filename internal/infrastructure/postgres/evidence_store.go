@@ -91,28 +91,9 @@ type evidenceTxQuerier interface {
 // deliveries of one key in one batch would tie and "latest by ingest order"
 // (LatestBySourceKey) would pick between them by their random ids.
 func insertEvidence(ctx context.Context, tx evidenceTxQuerier, ev domain.Evidence, perRowClock bool) (domain.EvidenceID, bool, error) {
-	ns := ev.NamespaceID
-	ns = orDefaultNamespace(ns)
-	id := ev.ID
-	if id == "" {
-		id = domain.NewEvidenceID()
-	}
-	// ADR-0147 D17 step 3: the row stores the uuid; an id without that form
-	// (only a caller-supplied one can be) is refused, never rewritten.
-	idKey, err := domain.EvidenceStorageKey(id)
+	r, err := evidenceRowArgs(ev)
 	if err != nil {
-		return "", false, fmt.Errorf("evidence insert: %w", err)
-	}
-	// ingested_at is the DATABASE's clock (now(), via COALESCE below) unless the
-	// caller supplies one, so every "ingested before X" comparison against another
-	// database-stamped time (a backfill's started_at, ADR-0147 D14) reads one clock.
-	// The host clock used to stamp it, and host/database skew could skip a real
-	// deletion or tombstone a key that arrived live during a fill
-	// (T-20261113-a-reconciling-fill-is-reported-caught-up-before; owner option (a)).
-	var ingested *time.Time
-	if !ev.IngestedAt.IsZero() {
-		at := ev.IngestedAt
-		ingested = &at
+		return "", false, err
 	}
 
 	// ADR-0137 D5 no-resurrection fence (ENG-1866). An erase deletes the evidence
@@ -127,31 +108,7 @@ func insertEvidence(ctx context.Context, tx evidenceTxQuerier, ev domain.Evidenc
 		return "", false, fmt.Errorf("evidence insert: %w", err)
 	}
 
-	var srcTime *time.Time
-	if !ev.SourceTime.IsZero() {
-		srcTime = &ev.SourceTime
-	}
-	revises, err := optionalEvidenceKey(ev.RevisesID)
-	if err != nil {
-		return "", false, fmt.Errorf("evidence insert: revises_id: %w", err)
-	}
-	derived, err := optionalEvidenceKey(ev.DerivedFrom)
-	if err != nil {
-		return "", false, fmt.Errorf("evidence insert: derived_from: %w", err)
-	}
-	revKey, revText := domain.SplitEvidenceDigest(ev.SourceRevision)
-	hashKey, hashText := domain.SplitEvidenceDigest(string(ev.ContentHash))
-	tags := ev.Classification
-	if tags == nil {
-		tags = []string{}
-	}
-	// Empty rather than NULL, matching classification: the column is NOT NULL and
-	// "nobody is a party to this" is the honest reading of a record whose source
-	// named none (ADR-0121 D2).
-	parties := ev.Parties
-	if parties == nil {
-		parties = []string{}
-	}
+	ns, revKey, revText := r.ns, r.revKey, r.revText
 	clock := "now()"
 	if perRowClock {
 		clock = "clock_timestamp()"
@@ -169,9 +126,7 @@ func insertEvidence(ctx context.Context, tx evidenceTxQuerier, ev domain.Evidenc
 			$16::text::uuid,$17::text::uuid)
 		ON CONFLICT ON CONSTRAINT evidence_source_revision_unique DO NOTHING
 		RETURNING id::text`,
-		idKey, ns, ev.SourceID, ev.SourceKey, revKey, revText,
-		srcTime, ingested, hashKey, hashText, ev.ContentBytes, tags,
-		parties, ev.Cursor, ev.TraceID, revises, derived,
+		r.args()...,
 	).Scan(&gotKey)
 
 	switch {

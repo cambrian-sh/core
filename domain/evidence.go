@@ -101,6 +101,11 @@ type RawEvidence struct {
 	// namespace is refused (fail closed: a fetched page of a classified source
 	// must never land readable by anyone).
 	DerivedFrom EvidenceID
+	// ID, when set, is the identity a NEW row gets (an id from NewEvidenceID).
+	// A page admitted as one batch names its rows before writing them, so a
+	// later record of the page can revise an earlier one (ADR-0173 D2). A
+	// replay still answers the existing row's id. "" = the store mints one.
+	ID EvidenceID
 }
 
 // ErrDerivedEvidence refuses a derived delivery whose labels cannot be the
@@ -189,6 +194,13 @@ func EvidenceNotReady(holdKey, reason string) error {
 // under the per-document lock the erase takes exclusively.
 type EvidenceErasureFence interface {
 	SourceErased(ctx context.Context, sourceKey string) (bool, error)
+}
+
+// EvidenceErasureFenceMany is EvidenceErasureFence for many source keys in one
+// read (a page admitted as one batch, ADR-0173 D2): the keys whose tombstone
+// is younger than the ingest origin ctx carries. Same early, advisory answer.
+type EvidenceErasureFenceMany interface {
+	SourcesErased(ctx context.Context, sourceKeys []string) (map[string]bool, error)
 }
 
 // EvidenceStore persists evidence rows and their outbox items.
@@ -283,12 +295,45 @@ type EvidenceStore interface {
 // batch rolls back. A refusal that is not a statement error (ErrSourceErased,
 // a missing source key) leaves it usable. Deliberately not a pgx type (the
 // TypedRowTx / ErasureTx precedent).
+//
+// InsertMany is Insert for many rows in a few statements (a page, ADR-0173
+// D2): results[i] is exactly what Insert(evs[i]) would answer had the rows
+// been inserted one by one in slice order — a row whose triple an earlier row
+// of the slice (or the archive) holds is a replay with that row's id; a
+// refusal (ErrSourceErased, a missing source key or hash) is results[i].Err
+// and writes nothing for that row. Rows are ingested in slice order (strictly
+// increasing ingested_at) and their outbox items are created in that order.
+// LatestBySourceKeys and Revisions read many keys at once, seeing the
+// transaction's own rows.
 type EvidenceTx interface {
 	Insert(ctx context.Context, ev Evidence) (id EvidenceID, inserted bool, err error)
+	InsertMany(ctx context.Context, evs []Evidence) ([]EvidenceInsertResult, error)
 	Get(ctx context.Context, id EvidenceID) (*Evidence, error)
 	LatestBySourceKey(ctx context.Context, namespace, sourceID, sourceKey string) (*Evidence, error)
+	LatestBySourceKeys(ctx context.Context, keys []EvidenceSourceKey) ([]*Evidence, error)
+	Revisions(ctx context.Context, revs []EvidenceSourceRevision) ([]EvidenceID, error)
 	Exec(ctx context.Context, sql string, args ...any) (rowsAffected int64, err error)
 	Query(ctx context.Context, sql string, args []any, row func(scan func(dest ...any) error) error) error
+}
+
+// EvidenceInsertResult is one row's answer from a set-wise evidence write
+// (EvidenceTx.InsertMany, EvidenceBatch.IngestMany): Insert's (id, inserted)
+// or its refusal.
+type EvidenceInsertResult struct {
+	ID       EvidenceID
+	Inserted bool
+	Err      error
+}
+
+// EvidenceSourceKey names one source artifact (namespace "" = default).
+type EvidenceSourceKey struct {
+	NamespaceID, SourceID, SourceKey string
+}
+
+// EvidenceSourceRevision names one revision of a source artifact — the
+// evidence replay key (namespace, source_id, source_key, source_revision).
+type EvidenceSourceRevision struct {
+	NamespaceID, SourceID, SourceKey, SourceRevision string
 }
 
 // EvidenceTransactor runs fn inside one evidence transaction: fn's error (or a
@@ -305,9 +350,20 @@ type EvidenceTransactor interface {
 // inheritance, bytes put and verified in the content store BEFORE the row —
 // with the evidence row and its outbox item written in the batch's one
 // transaction. LatestBySourceKey, Exec and Query are the transaction's.
+//
+// IngestMany is Ingest for a page (ADR-0173 D2): results[i] is what
+// Ingest(raws[i]) would answer had the page been ingested record by record in
+// order, with every refusal in results[i].Err (nothing written for it); bytes
+// are put and verified for every record before any row is written, and the
+// rows go in through EvidenceTx.InsertMany. LatestBySourceKeys and Revisions
+// are the transaction's (a page's planning reads: the newest row per key, and
+// which revisions the archive already holds).
 type EvidenceBatch interface {
 	Ingest(ctx context.Context, raw RawEvidence) (id EvidenceID, inserted bool, err error)
+	IngestMany(ctx context.Context, raws []RawEvidence) ([]EvidenceInsertResult, error)
 	LatestBySourceKey(ctx context.Context, namespace, sourceID, sourceKey string) (*Evidence, error)
+	LatestBySourceKeys(ctx context.Context, keys []EvidenceSourceKey) ([]*Evidence, error)
+	Revisions(ctx context.Context, revs []EvidenceSourceRevision) ([]EvidenceID, error)
 	Exec(ctx context.Context, sql string, args ...any) (rowsAffected int64, err error)
 	Query(ctx context.Context, sql string, args []any, row func(scan func(dest ...any) error) error) error
 }

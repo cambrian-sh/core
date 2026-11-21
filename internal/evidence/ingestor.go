@@ -79,56 +79,38 @@ func (i *Ingestor) ingest(ctx context.Context, raw Raw,
 	get func(ctx context.Context, id domain.EvidenceID) (*domain.Evidence, error),
 	insert func(ctx context.Context, ev domain.Evidence) (domain.EvidenceID, bool, error),
 ) (id domain.EvidenceID, inserted bool, err error) {
-	if len(raw.Bytes) == 0 {
-		return "", false, fmt.Errorf("evidence ingest: delivery carries no bytes")
-	}
-	if raw.SourceID == "" || raw.SourceKey == "" {
-		return "", false, fmt.Errorf("evidence ingest: source_id and source_key are required")
-	}
-
 	// 0. ADR-0137 D5 (ENG-1866): a delivery whose source was erased after its
 	// ingest origin (a reactive journal replay, a retried delivery) is refused
 	// before anything is written — its bytes included, which an erase already
 	// deleted from the content store. Insert re-checks under the erase lock.
-	if i.fence != nil {
-		erased, err := i.fence.SourceErased(ctx, raw.SourceKey)
-		if err != nil {
-			return "", false, fmt.Errorf("evidence ingest: erasure fence: %w", err)
-		}
-		if erased {
-			return "", false, fmt.Errorf("evidence ingest: source %s: %w", raw.SourceKey, domain.ErrSourceErased)
-		}
-	}
-
-	// 0b. ENG-1611: material a pipeline node fetched carries exactly its parent's
-	// classification and parties (memo §12: derived records inherit
+	// 0b. ENG-1611: material a pipeline node fetched carries exactly its
+	// parent's classification and parties (memo §12: derived records inherit
 	// monotonically, never widen). Resolved before any byte is written.
-	if raw.DerivedFrom != "" {
-		if err := inheritFromParent(ctx, get, &raw); err != nil {
-			return "", false, err
-		}
-	}
-
 	// 1. Bytes first. Put is idempotent under the CID, so a crash-and-retry
 	// re-puts the same content harmlessly.
-	cid, err := i.blobs.Put(ctx, raw.Bytes, contentNodeType, nil, snippet(raw.Bytes))
-	if err != nil {
-		return "", false, fmt.Errorf("evidence ingest: store bytes: %w", err)
-	}
-
 	// 2. Verify the pointer resolves before anything references it. Publishing
 	// evidence whose content is not retrievable is the exact failure the
 	// ordering exists to prevent, so a false here is an error, not a warning.
-	ok, err := i.blobs.Has(ctx, cid)
+	// (All in prepare, shared with IngestMany.)
+	ev, err := i.prepare(ctx, raw, nil, get)
 	if err != nil {
-		return "", false, fmt.Errorf("evidence ingest: verify content %s: %w", cid, err)
-	}
-	if !ok {
-		return "", false, fmt.Errorf("evidence ingest: content %s not retrievable after put", cid)
+		return "", false, err
 	}
 
 	// 3. Atomically publish evidence + outbox, idempotent by source revision key.
-	id, inserted, err = insert(ctx, domain.Evidence{
+	id, inserted, err = insert(ctx, ev)
+	if err != nil {
+		// The blob may now be an orphan. That is the deliberate trade (harmless
+		// garbage over a dangling reference); GC owns the cleanup.
+		return "", false, fmt.Errorf("evidence ingest: commit: %w", err)
+	}
+	return id, inserted, nil
+}
+
+// evidenceRow is the evidence row a verified delivery becomes.
+func evidenceRow(raw Raw, cid domain.CID) domain.Evidence {
+	return domain.Evidence{
+		ID:             raw.ID,
 		NamespaceID:    raw.NamespaceID,
 		SourceID:       raw.SourceID,
 		SourceKey:      raw.SourceKey,
@@ -148,13 +130,48 @@ func (i *Ingestor) ingest(ctx context.Context, raw Raw,
 		TraceID:     raw.TraceID,
 		RevisesID:   raw.RevisesID,
 		DerivedFrom: raw.DerivedFrom,
-	})
-	if err != nil {
-		// The blob may now be an orphan. That is the deliberate trade (harmless
-		// garbage over a dangling reference); GC owns the cleanup.
-		return "", false, fmt.Errorf("evidence ingest: commit: %w", err)
 	}
-	return id, inserted, nil
+}
+
+// prepare is ingest's every step before the row (validation, the early
+// erasure answer unless erased is already known, derived inheritance, bytes
+// put and verified): the row to write, or the refusal.
+func (i *Ingestor) prepare(ctx context.Context, raw Raw, erased *bool,
+	get func(ctx context.Context, id domain.EvidenceID) (*domain.Evidence, error),
+) (domain.Evidence, error) {
+	if len(raw.Bytes) == 0 {
+		return domain.Evidence{}, fmt.Errorf("evidence ingest: delivery carries no bytes")
+	}
+	if raw.SourceID == "" || raw.SourceKey == "" {
+		return domain.Evidence{}, fmt.Errorf("evidence ingest: source_id and source_key are required")
+	}
+	if erased == nil && i.fence != nil {
+		e, err := i.fence.SourceErased(ctx, raw.SourceKey)
+		if err != nil {
+			return domain.Evidence{}, fmt.Errorf("evidence ingest: erasure fence: %w", err)
+		}
+		erased = &e
+	}
+	if erased != nil && *erased {
+		return domain.Evidence{}, fmt.Errorf("evidence ingest: source %s: %w", raw.SourceKey, domain.ErrSourceErased)
+	}
+	if raw.DerivedFrom != "" {
+		if err := inheritFromParent(ctx, get, &raw); err != nil {
+			return domain.Evidence{}, err
+		}
+	}
+	cid, err := i.blobs.Put(ctx, raw.Bytes, contentNodeType, nil, snippet(raw.Bytes))
+	if err != nil {
+		return domain.Evidence{}, fmt.Errorf("evidence ingest: store bytes: %w", err)
+	}
+	ok, err := i.blobs.Has(ctx, cid)
+	if err != nil {
+		return domain.Evidence{}, fmt.Errorf("evidence ingest: verify content %s: %w", cid, err)
+	}
+	if !ok {
+		return domain.Evidence{}, fmt.Errorf("evidence ingest: content %s not retrievable after put", cid)
+	}
+	return evidenceRow(raw, cid), nil
 }
 
 // inheritFromParent gives a derived delivery its parent's classification and
@@ -237,8 +254,68 @@ func (b *batch) Ingest(ctx context.Context, raw Raw) (domain.EvidenceID, bool, e
 	return b.i.ingest(ctx, raw, b.tx.Get, b.tx.Insert)
 }
 
+// IngestMany implements domain.EvidenceBatch: every record's steps before the
+// row (Ingest's, in page order — so each record's bytes are durable and
+// verified before any row of the page is written, ADR-0105 D2), then one
+// set-wise InsertMany for the records not refused. The early erasure answer is
+// read for the page's keys in one statement when the fence can.
+func (b *batch) IngestMany(ctx context.Context, raws []Raw) ([]domain.EvidenceInsertResult, error) {
+	out := make([]domain.EvidenceInsertResult, len(raws))
+	var erased map[string]bool
+	if many, ok := b.i.fence.(domain.EvidenceErasureFenceMany); ok {
+		keys := make([]string, 0, len(raws))
+		for _, r := range raws {
+			if r.SourceKey != "" {
+				keys = append(keys, r.SourceKey)
+			}
+		}
+		var err error
+		if erased, err = many.SourcesErased(ctx, keys); err != nil {
+			return nil, fmt.Errorf("evidence ingest: erasure fence: %w", err)
+		}
+	}
+	rows := make([]domain.Evidence, 0, len(raws))
+	at := make([]int, 0, len(raws))
+	for n, raw := range raws {
+		var known *bool
+		if erased != nil {
+			e := erased[raw.SourceKey]
+			known = &e
+		}
+		ev, err := b.i.prepare(ctx, raw, known, b.tx.Get)
+		if err != nil {
+			out[n].Err = err
+			continue
+		}
+		rows = append(rows, ev)
+		at = append(at, n)
+	}
+	if len(rows) == 0 {
+		return out, nil
+	}
+	res, err := b.tx.InsertMany(ctx, rows)
+	if err != nil {
+		return nil, fmt.Errorf("evidence ingest: commit: %w", err)
+	}
+	for k, r := range res {
+		if r.Err != nil {
+			r.Err = fmt.Errorf("evidence ingest: commit: %w", r.Err)
+		}
+		out[at[k]] = r
+	}
+	return out, nil
+}
+
 func (b *batch) LatestBySourceKey(ctx context.Context, namespace, sourceID, sourceKey string) (*domain.Evidence, error) {
 	return b.tx.LatestBySourceKey(ctx, namespace, sourceID, sourceKey)
+}
+
+func (b *batch) LatestBySourceKeys(ctx context.Context, keys []domain.EvidenceSourceKey) ([]*domain.Evidence, error) {
+	return b.tx.LatestBySourceKeys(ctx, keys)
+}
+
+func (b *batch) Revisions(ctx context.Context, revs []domain.EvidenceSourceRevision) ([]domain.EvidenceID, error) {
+	return b.tx.Revisions(ctx, revs)
 }
 
 func (b *batch) Exec(ctx context.Context, sql string, args ...any) (int64, error) {
