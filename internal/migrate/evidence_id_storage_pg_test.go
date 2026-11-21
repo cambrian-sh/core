@@ -106,11 +106,11 @@ func TestEvidenceIDStorage0081_0082_ConvertsEveryHolder_Pg(t *testing.T) {
 	if got := render(`SELECT ` + objects.EvidenceIDSQL("evidence_id") + ` FROM evidence_outbox`); got != ev1 {
 		t.Errorf("outbox evidence renders %q", got)
 	}
-	if got := render(`SELECT ` + objects.EvidenceIDOrEmptySQL("o.evidence_id") + ` FROM observations o WHERE entity_id = 'e/1'`); got != ev1 {
+	if got := render(`SELECT COALESCE('ev_' || o.evidence_id::text, '') FROM observations o WHERE entity_id = 'e/1'`); got != ev1 {
 		t.Errorf("observation evidence renders %q", got)
 	}
 	for _, e := range []string{"e/2", "e/3"} { // NULL and '' both read back as ""
-		if got := render(`SELECT `+objects.EvidenceIDOrEmptySQL("o.evidence_id")+` FROM observations o WHERE entity_id = $1`, e); got != "" {
+		if got := render(`SELECT COALESCE('ev_' || o.evidence_id::text, '') FROM observations o WHERE entity_id = $1`, e); got != "" {
 			t.Errorf("%s: an observation without evidence renders %q", e, got)
 		}
 	}
@@ -164,7 +164,11 @@ func TestEvidenceIDStorage0081_0082_ConvertsEveryHolder_Pg(t *testing.T) {
 		if want.hashKey > 0 && hashText != "" {
 			t.Errorf("%s: the digest's hex stays in content_hash (%q) beside its key", want.id, hashText)
 		}
-		if got := domain.JoinEvidenceDigest(hashKey, hashText); got != want.hash {
+		got := hashText // the Go side of the split: key hex when non-empty, else text
+		if len(hashKey) > 0 {
+			got = hex.EncodeToString(hashKey)
+		}
+		if got != want.hash {
 			t.Errorf("%s: Go rendering %q, want %q", want.id, got, want.hash)
 		}
 	}

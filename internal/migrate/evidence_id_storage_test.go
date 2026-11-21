@@ -129,9 +129,6 @@ func TestEvidenceSQLRenderings(t *testing.T) {
 	if got, want := objects.EvidenceIDSQL("o.evidence_id"), "('ev_' || o.evidence_id::text)"; got != want {
 		t.Errorf("EvidenceIDSQL = %s, want %s", got, want)
 	}
-	if got, want := objects.EvidenceIDOrEmptySQL("x.evidence_id"), "COALESCE('ev_' || x.evidence_id::text, '')"; got != want {
-		t.Errorf("EvidenceIDOrEmptySQL = %s, want %s", got, want)
-	}
 	if got, want := objects.EvidenceDigestSQL("e", "content_hash"),
 		"(CASE WHEN octet_length(e.content_hash_key) > 0 THEN encode(e.content_hash_key, 'hex') ELSE e.content_hash END)"; got != want {
 		t.Errorf("EvidenceDigestSQL = %s, want %s", got, want)

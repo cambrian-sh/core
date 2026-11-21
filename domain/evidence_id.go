@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -43,51 +42,17 @@ func EvidenceStorageKey(id EvidenceID) (string, error) {
 	return rest, nil
 }
 
-// EvidenceStorageKeys maps ids through EvidenceStorageKey; the first id
-// without a storage form is the error.
-func EvidenceStorageKeys[S ~string](ids []S) ([]string, error) {
-	out := make([]string, 0, len(ids))
-	for _, id := range ids {
-		k, err := EvidenceStorageKey(EvidenceID(id))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, k)
-	}
-	return out, nil
-}
-
-// EvidenceLookupKeys maps ids through EvidenceStorageKey and drops the ones
-// without a storage form: for a read filter, an id that cannot be stored names
-// no row, so it matches nothing rather than failing the read.
-func EvidenceLookupKeys[S ~string](ids []S) []string {
-	out := make([]string, 0, len(ids))
-	for _, id := range ids {
-		if k, err := EvidenceStorageKey(EvidenceID(id)); err == nil {
-			out = append(out, k)
-		}
-	}
-	return out
-}
-
 // SplitEvidenceDigest is the storage form of an evidence content_hash or
 // source_revision (ADR-0147 D17 step 3): a lowercase 64-hex SHA-256 digest is
 // stored as its 32 bytes in the *_key bytea column with "" in the text column;
 // any other string (a change id, a test hash) stays in the text column with an
-// empty key. JoinEvidenceDigest is the inverse, so the round trip is lossless.
+// empty key. Readers render the pair back in SQL (objects.EvidenceDigestSQL:
+// the key's hex when non-empty, else the text), so the round trip is lossless.
 func SplitEvidenceDigest(s string) (key []byte, text string) {
 	if k, ok := sourceRevisionDigest(s); ok {
 		return k, ""
 	}
 	return []byte{}, s
-}
-
-// JoinEvidenceDigest renders the stored parts back to the string.
-func JoinEvidenceDigest(key []byte, text string) string {
-	if len(key) > 0 {
-		return hex.EncodeToString(key)
-	}
-	return text
 }
 
 // EvidenceIDFromKey renders a stored uuid as the evidence id; "" stays "".

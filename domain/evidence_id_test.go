@@ -2,6 +2,7 @@ package domain
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -45,21 +46,6 @@ func TestEvidenceStorageKey_RefusesOtherForms(t *testing.T) {
 	}
 }
 
-func TestEvidenceStorageKeys_AndLookupKeys(t *testing.T) {
-	a, b := NewEvidenceID(), NewEvidenceID()
-	keys, err := EvidenceStorageKeys([]EvidenceID{a, b})
-	if err != nil || len(keys) != 2 || EvidenceIDFromKey(keys[0]) != a || EvidenceIDFromKey(keys[1]) != b {
-		t.Fatalf("EvidenceStorageKeys = %v, %v", keys, err)
-	}
-	if _, err := EvidenceStorageKeys([]string{string(a), "ev-1"}); !errors.Is(err, ErrEvidenceIDForm) {
-		t.Errorf("a list with an id without a storage form = %v, want ErrEvidenceIDForm", err)
-	}
-	got := EvidenceLookupKeys([]string{"ev-1", string(a), "", string(b)})
-	if len(got) != 2 || EvidenceIDFromKey(got[0]) != a || EvidenceIDFromKey(got[1]) != b {
-		t.Errorf("EvidenceLookupKeys drops only ids without a storage form, in order: %v", got)
-	}
-}
-
 // Digests are stored as their bytes; anything else stays text; the inverse
 // gives back the same string.
 func TestSplitEvidenceDigest_IsLossless(t *testing.T) {
@@ -71,7 +57,7 @@ func TestSplitEvidenceDigest_IsLossless(t *testing.T) {
 		if key == nil {
 			t.Fatalf("%q: nil key (the column is NOT NULL; empty means no digest)", s)
 		}
-		if got := JoinEvidenceDigest(key, text); got != s {
+		if got := joinEvidenceDigest(key, text); got != s {
 			t.Errorf("%q → (%x, %q) → %q", s, key, text, got)
 		}
 		if s == digest {
@@ -85,4 +71,13 @@ func TestSplitEvidenceDigest_IsLossless(t *testing.T) {
 	if !bytes.Equal([]byte{}, func() []byte { k, _ := SplitEvidenceDigest(""); return k }()) {
 		t.Error("an empty string has an empty key")
 	}
+}
+
+// joinEvidenceDigest is the Go mirror of the readers' SQL rendering
+// (objects.EvidenceDigestSQL): the key's hex when non-empty, else the text.
+func joinEvidenceDigest(key []byte, text string) string {
+	if len(key) > 0 {
+		return hex.EncodeToString(key)
+	}
+	return text
 }

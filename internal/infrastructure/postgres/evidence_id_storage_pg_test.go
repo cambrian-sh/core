@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cambrian-sh/core/domain"
-	"github.com/cambrian-sh/core/internal/objects"
 )
 
 // ADR-0147 D17 step 3 (ENG-2476), through the real stores on a migrated
@@ -328,7 +327,7 @@ func TestPg_D17s3_EvidenceIDsOfDerivedRowsRoundTrip(t *testing.T) {
 	}
 	// The SQL rendering and the scan agree with the Go form.
 	var rendered string
-	if err := f.pool.QueryRow(f.ctx, `SELECT `+objects.EvidenceIDOrEmptySQL("o.evidence_id")+` FROM observations o WHERE entity_id = $1`,
+	if err := f.pool.QueryRow(f.ctx, `SELECT COALESCE('ev_' || o.evidence_id::text, '') FROM observations o WHERE entity_id = $1`,
 		esPrefix+"/e1").Scan(&rendered); err != nil || rendered != string(ev) {
 		t.Errorf("rendered observation evidence = %q, %v; want %s", rendered, err, ev)
 	}
