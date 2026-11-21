@@ -46,15 +46,25 @@ func (t *pgTypedRowTx) CheckTypedRows(ctx context.Context, rows []domain.TypedRo
 }
 
 // MergeTypedRows writes a checked chunk in a savepoint of this transaction.
-func (t *pgTypedRowTx) MergeTypedRows(ctx context.Context, rows []domain.TypedRow) (inserted []bool, err error) {
-	err = t.savepoint(ctx, func(sp pgx.Tx) error {
-		inserted, err = t.s.mergeTypedRowsTx(ctx, sp, rows)
-		return err
-	})
+func (t *pgTypedRowTx) MergeTypedRows(ctx context.Context, rows []domain.TypedRow) ([]bool, error) {
+	m, err := t.MergeChunk(ctx, rows, nil)
 	if err != nil {
 		return nil, err
 	}
-	return inserted, nil
+	return m.Inserted, nil
+}
+
+// MergeChunk writes a checked chunk and its mints in a savepoint of this
+// transaction (ENG-2435).
+func (t *pgTypedRowTx) MergeChunk(ctx context.Context, rows []domain.TypedRow, mints []domain.Entity) (out domain.ChunkMerge, err error) {
+	err = t.savepoint(ctx, func(sp pgx.Tx) error {
+		out, err = t.s.mergeTypedRowsTx(ctx, sp, rows, mints)
+		return err
+	})
+	if err != nil {
+		return domain.ChunkMerge{}, err
+	}
+	return out, nil
 }
 
 var errTypedRowShape = errors.New("typed row: exactly one of event and observation must be set")
@@ -95,10 +105,11 @@ type obsKey struct {
 	at      time.Time
 }
 
-func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []domain.TypedRow) ([]bool, error) {
+func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []domain.TypedRow, mints []domain.Entity) (domain.ChunkMerge, error) {
 	inserted := make([]bool, len(rows))
-	if len(rows) == 0 {
-		return inserted, nil
+	out := domain.ChunkMerge{Inserted: inserted, Minted: make([]bool, len(mints)), MintErrs: make([]error, len(mints))}
+	if len(rows) == 0 && len(mints) == 0 {
+		return out, nil
 	}
 	var obsRows, evRows, roleRows [][]any
 	entities := map[string][]string{} // namespace → entity ids, for the locks
@@ -108,12 +119,12 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 	for i, r := range rows {
 		switch {
 		case (r.Event == nil) == (r.Observation == nil):
-			return nil, fmt.Errorf("typed row %d: %w", i, errTypedRowShape)
+			return domain.ChunkMerge{}, fmt.Errorf("typed row %d: %w", i, errTypedRowShape)
 		case r.Event != nil:
 			ev := *r.Event
 			pe, err := s.checkEvent(ev)
 			if err != nil {
-				return nil, fmt.Errorf("typed row %d was not checked: %w", i, err)
+				return domain.ChunkMerge{}, fmt.Errorf("typed row %d was not checked: %w", i, err)
 			}
 			id := string(ev.ID)
 			if id == "" {
@@ -130,7 +141,7 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 			ob := *r.Observation
 			po, err := s.checkObservation(ctx, tx, ob)
 			if err != nil {
-				return nil, fmt.Errorf("typed row %d was not checked: %w", i, err)
+				return domain.ChunkMerge{}, fmt.Errorf("typed row %d was not checked: %w", i, err)
 			}
 			conf := ob.Confidence
 			if conf == 0 {
@@ -149,8 +160,23 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 		}
 	}
 
+	// The chunk's mints, before any object lock (ENG-2435): EnsureEntity
+	// inserts the handle and only then locks its object, so a chunk that took
+	// an object lock first and then waited on a live mint's uncommitted row
+	// would deadlock with it. Inserted in sorted order, so two chunks minting
+	// the same handles wait on each other in one order.
+	created, err := insertMintsTx(ctx, tx, mints, out)
+	if err != nil {
+		return domain.ChunkMerge{}, err
+	}
+	for ns, ids := range created {
+		entities[ns] = append(entities[ns], ids...)
+	}
+
 	// Locks first, in sorted order, before any history row is written — the
 	// per-row path takes the same locks inside its insert (LockedInsertCTE).
+	// The newly minted handles are in the same pass: a mint recomputes its
+	// object row (EnsureEntity's ApplyStateTx), which needs its lock.
 	namespaces := make([]string, 0, len(entities))
 	for ns := range entities {
 		namespaces = append(namespaces, ns)
@@ -158,12 +184,12 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 	sort.Strings(namespaces)
 	for _, ns := range namespaces {
 		if err := objects.LockEntitiesTx(ctx, tx, ns, entities[ns]); err != nil {
-			return nil, err
+			return domain.ChunkMerge{}, err
 		}
 	}
 
 	if _, err := tx.Exec(ctx, createStaging); err != nil {
-		return nil, fmt.Errorf("bulk merge: staging tables: %w", err)
+		return domain.ChunkMerge{}, fmt.Errorf("bulk merge: staging tables: %w", err)
 	}
 	copyRows := func(table string, cols []string, data [][]any) error {
 		if len(data) == 0 {
@@ -175,13 +201,13 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 		return nil
 	}
 	if err := copyRows("cambrian_bulk_events", stagedEventColumns, evRows); err != nil {
-		return nil, err
+		return domain.ChunkMerge{}, err
 	}
 	if err := copyRows("cambrian_bulk_event_roles", stagedRoleColumns, roleRows); err != nil {
-		return nil, err
+		return domain.ChunkMerge{}, err
 	}
 	if err := copyRows("cambrian_bulk_observations", stagedObservationColumns, obsRows); err != nil {
-		return nil, err
+		return domain.ChunkMerge{}, err
 	}
 
 	if len(evRows) > 0 {
@@ -195,27 +221,27 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 			ON CONFLICT (namespace_id, source_ref) WHERE source_ref <> '' DO NOTHING
 			RETURNING id`)
 		if err != nil {
-			return nil, fmt.Errorf("bulk merge: insert events: %w", err)
+			return domain.ChunkMerge{}, fmt.Errorf("bulk merge: insert events: %w", err)
 		}
 		for evRowsOut.Next() {
 			var id string
 			if err := evRowsOut.Scan(&id); err != nil {
 				evRowsOut.Close()
-				return nil, err
+				return domain.ChunkMerge{}, err
 			}
 			newIDs = append(newIDs, id)
 			inserted[eventOrd[id]] = true
 		}
 		evRowsOut.Close()
 		if err := evRowsOut.Err(); err != nil {
-			return nil, fmt.Errorf("bulk merge: insert events: %w", err)
+			return domain.ChunkMerge{}, fmt.Errorf("bulk merge: insert events: %w", err)
 		}
 		if len(newIDs) > 0 && len(roleRows) > 0 {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO event_roles (event_id, role, entity_id)
 				SELECT r.event_id, r.role, r.entity_id FROM cambrian_bulk_event_roles r
 				WHERE r.event_id = ANY($1::text[])`, newIDs); err != nil {
-				return nil, fmt.Errorf("bulk merge: insert event roles: %w", err)
+				return domain.ChunkMerge{}, fmt.Errorf("bulk merge: insert event roles: %w", err)
 			}
 		}
 	}
@@ -236,14 +262,14 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 			ON CONFLICT (namespace_id, source_ref, occurred_at) WHERE source_ref <> '' DO NOTHING
 			RETURNING namespace_id, entity_id, source_ref, occurred_at`)
 		if err != nil {
-			return nil, fmt.Errorf("bulk merge: insert observations: %w", err)
+			return domain.ChunkMerge{}, fmt.Errorf("bulk merge: insert observations: %w", err)
 		}
 		for obsOut.Next() {
 			var ns, entity, ref string
 			var at time.Time
 			if err := obsOut.Scan(&ns, &entity, &ref, &at); err != nil {
 				obsOut.Close()
-				return nil, err
+				return domain.ChunkMerge{}, err
 			}
 			if ref != "" {
 				if i, ok := obsOrd[obsKey{ns, ref, at.UTC()}]; ok {
@@ -257,15 +283,25 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 		}
 		obsOut.Close()
 		if err := obsOut.Err(); err != nil {
-			return nil, fmt.Errorf("bulk merge: insert observations: %w", err)
+			return domain.ChunkMerge{}, fmt.Errorf("bulk merge: insert observations: %w", err)
 		}
 		for _, i := range blankRefObs { // no identity, so never a conflict
 			inserted[i] = true
 		}
 	}
 
-	// Each touched entity's object row, once, from its whole history — the
-	// same recompute the per-row path runs after every insert.
+	for ns, ids := range created {
+		if touched[ns] == nil {
+			touched[ns] = map[string]bool{}
+		}
+		for _, e := range ids {
+			touched[ns][e] = true
+		}
+	}
+
+	// Each touched or minted entity's object row, once, from its whole
+	// history — the same recompute the per-row path runs after every insert
+	// and EnsureEntity after a mint.
 	for _, ns := range namespaces {
 		ids := make([]string, 0, len(touched[ns]))
 		for e := range touched[ns] {
@@ -274,11 +310,68 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 		sort.Strings(ids)
 		for _, e := range ids {
 			if err := objects.ApplyLockedStateTx(ctx, tx, s.kinds, ns, e); err != nil {
-				return nil, err
+				return domain.ChunkMerge{}, err
 			}
 		}
 	}
-	return inserted, nil
+	return out, nil
+}
+
+// insertMintsTx inserts a chunk's mints, each judged by prepareEntity (a
+// refusal is recorded in out.MintErrs and skipped), deduplicated on (namespace,
+// id) — the first mint of a handle wins, as the first EnsureEntity would —
+// and inserted in sorted order. It returns the handles it created, per
+// namespace, and marks the creating mint in out.Minted.
+func insertMintsTx(ctx context.Context, tx pgx.Tx, mints []domain.Entity, out domain.ChunkMerge) (map[string][]string, error) {
+	if len(mints) == 0 {
+		return nil, nil
+	}
+	type key struct{ ns, id string }
+	first := map[key]preparedEntity{}
+	at := map[key][]int{}
+	for i, e := range mints {
+		m, err := prepareEntity(e)
+		if err != nil {
+			out.MintErrs[i] = err
+			continue
+		}
+		k := key{m.ns, m.id}
+		if _, ok := first[k]; !ok {
+			first[k] = m
+		}
+		at[k] = append(at[k], i)
+	}
+	keys := make([]key, 0, len(first))
+	for k := range first {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].ns != keys[j].ns {
+			return keys[i].ns < keys[j].ns
+		}
+		return keys[i].id < keys[j].id
+	})
+	b := &pgx.Batch{}
+	for _, k := range keys {
+		b.Queue(insertEntitySQL, first[k].args()...)
+	}
+	res := tx.SendBatch(ctx, b)
+	created := map[string][]string{}
+	for _, k := range keys {
+		tag, err := res.Exec()
+		if err != nil {
+			_ = res.Close() // the statement's error is the one to report
+			return nil, fmt.Errorf("bulk merge: mint %q: %w", k.id, err)
+		}
+		if tag.RowsAffected() == 1 {
+			created[k.ns] = append(created[k.ns], k.id)
+			out.Minted[at[k][0]] = true // the first mint created it; a repeat is a replay
+		}
+	}
+	if err := res.Close(); err != nil {
+		return nil, fmt.Errorf("bulk merge: mints: %w", err)
+	}
+	return created, nil
 }
 
 func hasKey(m map[obsKey]int, k obsKey) bool { _, ok := m[k]; return ok }

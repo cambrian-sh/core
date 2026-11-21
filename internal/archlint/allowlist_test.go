@@ -20,6 +20,7 @@ var allowConstructors = map[string]string{}
 // allowDomainCtx: rule 3, ctx-first I/O methods on domain ports.
 var allowDomainCtx = map[string]string{
 	"domain.ToolArgValidator.ValidateArgs": "pure argument validation against a schema, no I/O (ENG-1466 re-verification)",
+	"domain.TypedRowTx.Identity":           "binds the identity plane to an open transaction, no I/O; its methods take ctx (ENG-2435)",
 }
 
 // allowBackground: rule 4, context.Background()/TODO() in app/, domain/ and

@@ -66,6 +66,30 @@ const linkColumns = `id, namespace_id, family, from_ref, to_ref, relation, state
 // decided: an unstated state is a candidate (the conservative half), an unstated family
 // is the one the verb's declaration already names, an unstated confidence is 1.0.
 func (s *PgLinkStore) PutLink(ctx context.Context, l domain.Link) (bool, error) {
+	reg, l, err := s.prepareLink(l)
+	if err != nil {
+		return false, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
+	if err := checkSingleValued(ctx, tx, reg, l); err != nil {
+		return false, err
+	}
+	created, err := insertLink(ctx, tx, l, reg.Version())
+	if err != nil {
+		return false, fmt.Errorf("link put: %w", err)
+	}
+	return created, tx.Commit(ctx)
+}
+
+// prepareLink is everything PutLink decides before it touches the database:
+// the defaults, the three refusals and the canonical order. It is shared with
+// the chunk path (putLinksTx, ENG-2435), so a link written by the bulk history
+// path and one written by PutLink are judged by the one function.
+func (s *PgLinkStore) prepareLink(l domain.Link) (*domain.RelationRegistry, domain.Link, error) {
 	l.NamespaceID = orDefaultNamespace(l.NamespaceID)
 	reg := s.relations.RelationsFor(l.NamespaceID)
 	if l.State == "" {
@@ -85,7 +109,7 @@ func (s *PgLinkStore) PutLink(ctx context.Context, l domain.Link) (bool, error) 
 		l.AssertedAt = time.Now().UTC()
 	}
 	if err := reg.ValidateLink(l); err != nil {
-		return false, err
+		return reg, l, err
 	}
 	// AFTER validation, because canonical ordering must not be able to turn an
 	// inadmissible assertion into an admissible one.
@@ -93,20 +117,19 @@ func (s *PgLinkStore) PutLink(ctx context.Context, l domain.Link) (bool, error) 
 	if l.ID == "" {
 		l.ID = "lnk_" + uuid.NewString()
 	}
+	return reg, l, nil
+}
 
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
-	if err := checkSingleValued(ctx, tx, reg, l); err != nil {
-		return false, err
-	}
-	created, err := insertLink(ctx, tx, l, reg.Version())
-	if err != nil {
-		return false, fmt.Errorf("link put: %w", err)
-	}
-	return created, tx.Commit(ctx)
+// singleValuedLockKey is the advisory lock checkSingleValued takes for a
+// confirmed link of a single-valued verb.
+func singleValuedLockKey(l domain.Link) int64 {
+	return resolutionLockKey(l.NamespaceID, "links|"+l.Relation, l.FromRef, "")
+}
+
+// needsSingleValuedCheck reports whether checkSingleValued has anything to do.
+func needsSingleValuedCheck(reg *domain.RelationRegistry, l domain.Link) bool {
+	spec, _ := reg.Spec(l.Relation)
+	return l.State == domain.LinkStateConfirmed && spec.SingleValued()
 }
 
 // insertLink appends one assertion, idempotent on links_dedup; created=false on a
@@ -116,25 +139,39 @@ func (s *PgLinkStore) PutLink(ctx context.Context, l domain.Link) (bool, error) 
 // link write reaches, and is write-once like the row: a replay that lands on
 // links_dedup keeps the first row's classification.
 func insertLink(ctx context.Context, tx pgx.Tx, l domain.Link, declVersion int64) (bool, error) {
-	rowTags, err := domain.NormalizeRowClassification(l.Classification)
+	args, err := insertLinkArgs(l, declVersion)
 	if err != nil {
 		return false, err
 	}
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO links (id, namespace_id, family, from_ref, to_ref, relation, state,
-			mechanism, producer, confidence, evidence_id, asserted_by, asserted_at,
-			valid_from, valid_to, source_ref, decl_version, classification, supporting_evidence)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
-		ON CONFLICT ON CONSTRAINT links_dedup DO NOTHING`,
-		l.ID, l.NamespaceID, l.Family, l.FromRef, l.ToRef, l.Relation, l.State,
-		l.Mechanism, l.Producer, l.Confidence, nullableEvidence(l.EvidenceID), l.AssertedBy,
-		l.AssertedAt.UTC(), utcOrNil(l.ValidFrom), utcOrNil(l.ValidTo), l.SourceRef,
-		declVersionOrNil(declVersion), rowClassificationArg(rowTags),
-		supportingEvidenceArg(l.EvidenceID, l.SupportingEvidence))
+	tag, err := tx.Exec(ctx, insertLinkSQL, args...)
 	if err != nil {
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// insertLinkSQL is the one statement every link write runs: PutLink and
+// ConfirmLink through insertLink, the chunk path (putLinksTx) as one batch of
+// it.
+const insertLinkSQL = `
+		INSERT INTO links (id, namespace_id, family, from_ref, to_ref, relation, state,
+			mechanism, producer, confidence, evidence_id, asserted_by, asserted_at,
+			valid_from, valid_to, source_ref, decl_version, classification, supporting_evidence)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+		ON CONFLICT ON CONSTRAINT links_dedup DO NOTHING`
+
+// insertLinkArgs renders insertLinkSQL's arguments, validating the row
+// classification on the way.
+func insertLinkArgs(l domain.Link, declVersion int64) ([]any, error) {
+	rowTags, err := domain.NormalizeRowClassification(l.Classification)
+	if err != nil {
+		return nil, err
+	}
+	return []any{l.ID, l.NamespaceID, l.Family, l.FromRef, l.ToRef, l.Relation, l.State,
+		l.Mechanism, l.Producer, l.Confidence, nullableEvidence(l.EvidenceID), l.AssertedBy,
+		l.AssertedAt.UTC(), utcOrNil(l.ValidFrom), utcOrNil(l.ValidTo), l.SourceRef,
+		declVersionOrNil(declVersion), rowClassificationArg(rowTags),
+		supportingEvidenceArg(l.EvidenceID, l.SupportingEvidence)}, nil
 }
 
 // checkSingleValued enforces Cardinality "one" (ADR-0149 D5) on a CONFIRMED link:
@@ -145,12 +182,10 @@ func insertLink(ctx context.Context, tx pgx.Tx, l domain.Link, declVersion int64
 // they are proposals awaiting review (ADR-0128). The advisory lock serialises two
 // writers of the same (verb, from) so both cannot pass the check.
 func checkSingleValued(ctx context.Context, tx pgx.Tx, reg *domain.RelationRegistry, l domain.Link) error {
-	spec, _ := reg.Spec(l.Relation)
-	if l.State != domain.LinkStateConfirmed || !spec.SingleValued() {
+	if !needsSingleValuedCheck(reg, l) {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`,
-		resolutionLockKey(l.NamespaceID, "links|"+l.Relation, l.FromRef, "")); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, singleValuedLockKey(l)); err != nil {
 		return err
 	}
 	var otherID, otherTo string

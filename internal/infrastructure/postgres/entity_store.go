@@ -46,33 +46,9 @@ const entityColumns = `id, namespace_id, kind, first_seen_evidence, created_at, 
 // "customer/C-1042" should not have to say "customer" twice — and validated for
 // well-formedness only (amendment S3).
 func (s *PgEntityStore) EnsureEntity(ctx context.Context, e domain.Entity) (bool, error) {
-	if e.ID == "" {
-		return false, fmt.Errorf("entity mint: an id is required: %w", domain.ErrLinkRefused)
-	}
-	kind := e.Kind
-	if kind == "" {
-		stem, ok := domain.EntityKindFromID(e.ID)
-		if !ok {
-			return false, fmt.Errorf("entity id %q carries no kind prefix (want \"kind/local\") — an "+
-				"unscoped id is the collision the scoping exists to prevent: %w", e.ID, domain.ErrLinkRefused)
-		}
-		kind = stem
-	}
-	if err := domain.ValidateEntityKind(kind); err != nil {
-		return false, err
-	}
-	// The minting row's classification (ADR-0158 D1, D4), write-once with the row:
-	// a later mint of the same id by a differently classified row is a no-op.
-	firstSeenTags, err := domain.NormalizeRowClassification(e.FirstSeenClassification)
+	m, err := prepareEntity(e)
 	if err != nil {
-		return false, fmt.Errorf("entity mint: %w", err)
-	}
-	ns := e.NamespaceID
-	ns = orDefaultNamespace(ns)
-	var firstSeen *string
-	if e.FirstSeenEvidence != "" {
-		v := string(e.FirstSeenEvidence)
-		firstSeen = &v
+		return false, err
 	}
 	// The mint is one of the object maintainer's write paths (ADR-0149 D8): the
 	// object row's vis_classes carries the class of the evidence that minted the
@@ -82,18 +58,14 @@ func (s *PgEntityStore) EnsureEntity(ctx context.Context, e domain.Entity) (bool
 	// Only a created row matters: first_seen_evidence is never updated.
 	created := false
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO entities (id, namespace_id, kind, first_seen_evidence, first_seen_classification)
-			VALUES ($1,$2,$3,$4,$5)
-			ON CONFLICT (namespace_id, id) DO NOTHING`,
-			e.ID, ns, kind, firstSeen, rowClassificationArg(firstSeenTags))
+		tag, err := tx.Exec(ctx, insertEntitySQL, m.args()...)
 		if err != nil {
 			return err
 		}
 		if created = tag.RowsAffected() == 1; !created {
 			return nil
 		}
-		return objects.ApplyStateTx(ctx, tx, s.kinds, ns, e.ID)
+		return objects.ApplyStateTx(ctx, tx, s.kinds, m.ns, m.id)
 	})
 	if err != nil {
 		return false, err
@@ -101,11 +73,75 @@ func (s *PgEntityStore) EnsureEntity(ctx context.Context, e domain.Entity) (bool
 	return created, nil
 }
 
+// insertEntitySQL is the one mint statement: EnsureEntity runs it for one
+// handle, the chunk merge (mergeTypedRowsTx, ENG-2435) for each of a chunk's.
+const insertEntitySQL = `
+			INSERT INTO entities (id, namespace_id, kind, first_seen_evidence, first_seen_classification)
+			VALUES ($1,$2,$3,$4,$5)
+			ON CONFLICT (namespace_id, id) DO NOTHING`
+
+// preparedEntity is a mint that passed EnsureEntity's checks.
+type preparedEntity struct {
+	id, ns, kind  string
+	firstSeen     *string
+	firstSeenTags []string
+}
+
+func (m preparedEntity) args() []any {
+	return []any{m.id, m.ns, m.kind, m.firstSeen, rowClassificationArg(m.firstSeenTags)}
+}
+
+// prepareEntity is everything EnsureEntity decides before it writes: the id
+// is required, the kind is derived from the id's prefix stem when the caller
+// left it empty and validated for well-formedness only (amendment S3), and the
+// minting row's classification (ADR-0158 D1, D4) is normalised — write-once
+// with the row: a later mint of the same id by a differently classified row is
+// a no-op. Shared with the chunk merge, so a bulk mint and a single one are
+// judged by the one function.
+func prepareEntity(e domain.Entity) (preparedEntity, error) {
+	if e.ID == "" {
+		return preparedEntity{}, fmt.Errorf("entity mint: an id is required: %w", domain.ErrLinkRefused)
+	}
+	kind := e.Kind
+	if kind == "" {
+		stem, ok := domain.EntityKindFromID(e.ID)
+		if !ok {
+			return preparedEntity{}, fmt.Errorf("entity id %q carries no kind prefix (want \"kind/local\") — an "+
+				"unscoped id is the collision the scoping exists to prevent: %w", e.ID, domain.ErrLinkRefused)
+		}
+		kind = stem
+	}
+	if err := domain.ValidateEntityKind(kind); err != nil {
+		return preparedEntity{}, err
+	}
+	firstSeenTags, err := domain.NormalizeRowClassification(e.FirstSeenClassification)
+	if err != nil {
+		return preparedEntity{}, fmt.Errorf("entity mint: %w", err)
+	}
+	m := preparedEntity{id: e.ID, ns: orDefaultNamespace(e.NamespaceID), kind: kind, firstSeenTags: firstSeenTags}
+	if e.FirstSeenEvidence != "" {
+		v := string(e.FirstSeenEvidence)
+		m.firstSeen = &v
+	}
+	return m, nil
+}
+
 // GetEntity returns the handle; ok=false when it was never minted — an answer, not an
 // error.
 func (s *PgEntityStore) GetEntity(ctx context.Context, namespace, id string) (domain.Entity, bool, error) {
+	return getEntity(ctx, s.pool, namespace, id)
+}
+
+// entityQuerier is what the entity reads need: the pool, or an open
+// transaction that must see its own mints (the chunk merge, ENG-2435).
+type entityQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func getEntity(ctx context.Context, q entityQuerier, namespace, id string) (domain.Entity, bool, error) {
 	namespace = orDefaultNamespace(namespace)
-	e, err := scanEntity(s.pool.QueryRow(ctx,
+	e, err := scanEntity(q.QueryRow(ctx,
 		`SELECT `+entityColumns+` FROM entities WHERE namespace_id=$1 AND id=$2`,
 		namespace, id))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -135,6 +171,10 @@ func (s *PgEntityStore) GetEntity(ctx context.Context, namespace, id string) (do
 // entities a deployment has actually met. The limit caps the work either way. If entity
 // counts ever make this hot, the fix is that index — not a looser match.
 func (s *PgEntityStore) ResolveEntityByLocal(ctx context.Context, namespace, local string, limit int) ([]domain.Entity, error) {
+	return resolveEntityByLocal(ctx, s.pool, namespace, local, limit)
+}
+
+func resolveEntityByLocal(ctx context.Context, q entityQuerier, namespace, local string, limit int) ([]domain.Entity, error) {
 	namespace = orDefaultNamespace(namespace)
 	if local == "" {
 		// Not an error: "nothing is called nothing" is the honest answer, and a
@@ -145,7 +185,7 @@ func (s *PgEntityStore) ResolveEntityByLocal(ctx context.Context, namespace, loc
 	if limit <= 0 {
 		limit = defaultIdentityLimit
 	}
-	rows, err := s.pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT `+entityColumns+` FROM entities
 		WHERE namespace_id=$1 AND id LIKE $2 ESCAPE '\'
 		ORDER BY id

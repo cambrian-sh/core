@@ -289,6 +289,48 @@ type TypedRowTx interface {
 	// CheckTypedRows — an invalid row fails the whole merge. inserted[i]
 	// reports whether rows[i] was new, as RecordEvent / RecordObservation do.
 	MergeTypedRows(ctx context.Context, rows []TypedRow) (inserted []bool, err error)
+
+	// MergeChunk is MergeTypedRows with the chunk's entity mints in the same
+	// transaction (ENG-2435): each mint judged exactly as EntityStore.EnsureEntity
+	// judges one (a refusal is that mint's error, never the chunk's), the
+	// handles inserted before any object lock is taken — the order EnsureEntity
+	// writes in, so a live mint and a chunk cannot deadlock — then the rows'
+	// entities and the newly minted ones locked in one sorted pass, the rows
+	// written, and each touched or minted entity's object row recomputed once.
+	// MergeTypedRows is MergeChunk with no mints.
+	MergeChunk(ctx context.Context, rows []TypedRow, mints []Entity) (ChunkMerge, error)
+
+	// Identity binds the identity plane to this transaction (ENG-2435): reads
+	// that see the transaction's own mints, and link writes judged by links —
+	// the kernel's LinkStore, whose declarations are the enforcement point —
+	// exactly as its PutLink judges one. Any other LinkStore is refused: the
+	// three refusals must not be re-implemented beside it.
+	Identity(links LinkStore) (IdentityTx, error)
+}
+
+// ChunkMerge is what MergeChunk did: Inserted per row (as MergeTypedRows),
+// Minted per mint (created, as EnsureEntity's return), MintErrs per mint (nil,
+// or why that mint was refused — an error wrapping ErrLinkRefused or
+// ErrRowClassificationRefused, as EnsureEntity returns it).
+type ChunkMerge struct {
+	Inserted []bool
+	Minted   []bool
+	MintErrs []error
+}
+
+// IdentityTx is the identity plane inside one typed-row transaction.
+type IdentityTx interface {
+	// GetEntity and ResolveEntityByLocal are EntityStore's reads, seeing the
+	// transaction's own mints.
+	GetEntity(ctx context.Context, namespace, id string) (Entity, bool, error)
+	ResolveEntityByLocal(ctx context.Context, namespace, local string, limit int) ([]Entity, error)
+	// PutLinks appends links in order, each judged as LinkStore.PutLink judges
+	// one (defaults, the three refusals, cardinality "one" — against the
+	// committed links and the earlier links of the batch — canonical order,
+	// links_dedup). created[i] is PutLink's created; errs[i] is the refusal
+	// PutLink would have returned for links[i] (nothing is written for it). A
+	// non-nil err is a failed statement: the transaction is no longer usable.
+	PutLinks(ctx context.Context, links []Link) (created []bool, errs []error, err error)
 }
 
 // TypedRow is one row of a bulk merge: exactly one of Event and Observation is
