@@ -115,6 +115,12 @@ func (l *a4Ledger) records() []domain.LedgerRecord {
 // and execution.methods' work root.
 func newA4Host(t *testing.T, mut func(*config.MethodsConfig)) a4Host {
 	t.Helper()
+	return newA4HostWith(t, mut, nil)
+}
+
+// newA4HostWith is newA4Host with plugin-registered module folders (ENG-2586).
+func newA4HostWith(t *testing.T, mut func(*config.MethodsConfig), pluginModules []string) a4Host {
+	t.Helper()
 	root, err := os.MkdirTemp("", "a4host")
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +142,7 @@ func newA4Host(t *testing.T, mut func(*config.MethodsConfig)) a4Host {
 	}
 	gate := a4PythonGate{a4FakePython(t)}
 	led := &a4Ledger{}
-	run, ok := newSandboxedPythonRun(cfg, gate, nil, led).(*pyrun.Runner)
+	run, ok := newSandboxedPythonRun(cfg, gate, nil, led, pluginModules).(*pyrun.Runner)
 	if !ok {
 		t.Fatal("newSandboxedPythonRun did not compose a runner")
 	}

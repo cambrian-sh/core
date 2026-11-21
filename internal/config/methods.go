@@ -51,6 +51,13 @@ type MethodsConfig struct {
 	// WorkRoot holds every run's working directory and staged inputs; "" ⇒
 	// <user cache>/cambrian/methods. Hidden from every run but its own folders.
 	WorkRoot string `json:"work_root,omitempty"`
+	// ModulePaths are read-only folders of Python packages every run can import:
+	// each absolute folder is shown read-only to the run and appended to its
+	// sys.path after the managed environment's own packages (ENG-2586, owner
+	// decision 2026-11-21). Plugins add theirs at Register
+	// (app.Registry.AddSandboxModulePath); these come first. The containment does
+	// not change: no network, no writes outside the run's folder.
+	ModulePaths []string `json:"module_paths,omitempty"`
 }
 
 // WithDefaults returns m with every 0 replaced by its default and WorkRoot
@@ -131,6 +138,11 @@ func (m MethodsConfig) validate() string {
 		m.ScratchMB < 0 || m.MaxConcurrent < 0 || m.MaxQueued < 0 || m.MaxInputFiles < 0 || m.MaxInputBytes < 0 ||
 		m.MaxOutputBytes < 0 || m.MaxArtifactBytes < 0 || m.WorkerBatchWallClockSec < 0 || m.WorkerIdleSec < 0 {
 		return "methods: every limit must be >= 0 (0 uses the default)"
+	}
+	for _, p := range m.ModulePaths {
+		if !filepath.IsAbs(p) {
+			return fmt.Sprintf("methods: module_paths entry %q must be an absolute folder", p)
+		}
 	}
 	if m.MaxConcurrent > 256 {
 		return fmt.Sprintf("methods: max_concurrent %d is over 256", m.MaxConcurrent)

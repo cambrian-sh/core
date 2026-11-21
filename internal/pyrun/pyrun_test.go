@@ -98,6 +98,11 @@ func TestNew_RefusesWithoutContainment(t *testing.T) {
 			o.Policy.Tiers[sandbox.TierFirstParty] = tp
 		},
 		"missing tier": func(o *Options) { delete(o.Policy.Tiers, sandbox.TierThirdParty) },
+		// ENG-2586: a module folder that is relative or absent refuses, never runs without it.
+		"relative module path": func(o *Options) { o.ModulePaths = []string{"methods/python"} },
+		"missing module path": func(o *Options) {
+			o.ModulePaths = []string{filepath.Join(os.TempDir(), "pyrun-no-such-module-folder-eng2586")}
+		},
 	}
 	for name, mut := range cases {
 		o := baseOptions()
@@ -301,5 +306,52 @@ func TestUnavailable_RefusesEveryRun(t *testing.T) {
 	if res.Status != domain.SandboxedRunRefused || res.Cause != domain.SandboxedCauseUnavailable ||
 		!errors.Is(err, domain.ErrSandboxedRunRefused) || !strings.Contains(err.Error(), "no managed env") {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// ENG-2586: each module folder is a read-only bind of every run (never writable,
+// never private to one run) and goes to the bootstrap in run.json's paths.
+func TestModulePaths_BoundReadOnlyAndLaidOut(t *testing.T) {
+	mods := t.TempDir()
+	o := baseOptions()
+	o.ModulePaths = []string{mods}
+	r, err := New(o)
+	if err != nil {
+		t.Fatalf("an existing absolute module folder must build: %v", err)
+	}
+	for _, kind := range []domain.SandboxedRunKind{domain.SandboxedRunMethod, domain.SandboxedRunExploratory} {
+		spec, err := r.spec(kind, o.Limits, pyenv.Interpreter{Path: filepath.Join(t.TempDir(), "python")}, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, b := range spec.Agent.Binds {
+			if b.Path == mods {
+				found = true
+				if b.Write || b.Private {
+					t.Errorf("%s: module folder bind = %+v, want read-only and shared", kind, b)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: the module folder is not bound: %+v", kind, spec.Agent.Binds)
+		}
+	}
+	work := t.TempDir()
+	if err := r.layOut(work, domain.SandboxedRunRequest{Kind: domain.SandboxedRunMethod, Module: "pkg.mod"}, t.TempDir(), nil); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(work, runDirName, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		Paths []string `json:"paths"`
+	}
+	if err := json.Unmarshal(b, &meta); err != nil || len(meta.Paths) != 1 || meta.Paths[0] != mods {
+		t.Fatalf("run.json paths = %v (%v), want [%s]", meta.Paths, err, mods)
+	}
+	if !strings.Contains(bootstrap, `_r.get("paths")`) || !strings.Contains(bootstrap, "sys.path.append(_p)") {
+		t.Fatal("the bootstrap does not append run.json's paths to sys.path")
 	}
 }

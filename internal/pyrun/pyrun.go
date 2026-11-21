@@ -111,6 +111,8 @@ _d = os.environ["` + EnvRunDir + `"]
 with open(os.path.join(_d, "run.json"), encoding="utf-8") as _f:
     _r = json.load(_f)
 os.environ["` + EnvInputs + `"] = _r["inputs"]
+for _p in _r.get("paths") or []:
+    sys.path.append(_p)
 if _r.get("mode") == "worker":
     _proto = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)
@@ -172,6 +174,12 @@ type Options struct {
 	// ExtraReadPaths are shown read-only to every run besides the
 	// interpreter's home (a test's stand-in interpreter).
 	ExtraReadPaths []string
+	// ModulePaths are read-only folders of Python packages (execution.methods.
+	// module_paths plus plugin-registered ones, ENG-2586): each is shown
+	// read-only to every run and appended to its sys.path after the managed
+	// environment's packages. Each must be an existing absolute folder; New
+	// refuses one that is not, rather than run without it.
+	ModulePaths []string
 	// Ledger records declared artifact outputs (the run ledger's classifying
 	// writer; a late-bound holder in the kernel). nil ⇒ a run that writes an
 	// artifact fails, naming the missing ledger.
@@ -229,6 +237,14 @@ func New(o Options) (*Runner, error) {
 		return nil, errors.New("pyrun: max_artifact_bytes must be > 0")
 	case o.WorkerBatchWallClock <= 0 || o.WorkerIdle <= 0:
 		return nil, errors.New("pyrun: the worker batch wall-clock and idle limits must be > 0")
+	}
+	for _, p := range o.ModulePaths {
+		if !filepath.IsAbs(p) {
+			return nil, fmt.Errorf("pyrun: module path %q is not absolute", p)
+		}
+		if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
+			return nil, fmt.Errorf("pyrun: module path %q is not an existing folder (%v)", p, err)
+		}
 	}
 	for _, t := range []sandbox.Tier{sandbox.TierFirstParty, sandbox.TierThirdParty} {
 		tp, ok := o.Policy.Tiers[t]
@@ -398,7 +414,7 @@ func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res do
 	// happens; Release removes it too (Ephemeral).
 	workdir := sandbox.WorkdirFor(spec.Policy, spec)
 	defer func() { _ = os.RemoveAll(workdir) }()
-	if err := layOut(workdir, req, inputs, stagedinputs.Files(staged)); err != nil {
+	if err := r.layOut(workdir, req, inputs, stagedinputs.Files(staged)); err != nil {
 		return refused(res, domain.SandboxedCauseInvalid, err)
 	}
 
@@ -494,6 +510,9 @@ func (r *Runner) spec(kind domain.SandboxedRunKind, l domain.SandboxedRunLimits,
 	for _, x := range r.o.ExtraReadPaths {
 		binds = append(binds, sandbox.Bind{Path: x})
 	}
+	for _, x := range r.o.ModulePaths {
+		binds = append(binds, sandbox.Bind{Path: x}) // read-only: no Write
+	}
 	binds = append(binds, sandbox.Bind{Path: inputs, Private: true})
 	serverID := "pyrun-" + string(kind) + "-" + id
 	return sandbox.Spec{
@@ -514,19 +533,20 @@ func runID() (string, error) {
 
 // layOut writes run.json, inputs.json and main.py into <workdir>/run and makes
 // <workdir>/out.
-func layOut(workdir string, req domain.SandboxedRunRequest, inputs string, files map[string]string) error {
-	return layOutMode(workdir, req.Module, req.Script, string(req.Kind), req.Label, "", inputs, files)
+func (r *Runner) layOut(workdir string, req domain.SandboxedRunRequest, inputs string, files map[string]string) error {
+	return layOutMode(workdir, req.Module, req.Script, string(req.Kind), req.Label, "", inputs, files, r.o.ModulePaths)
 }
 
 // layOutMode is layOut for either mode ("" one-shot, "worker" long-running).
-func layOutMode(workdir, module, script, kind, label, mode, inputs string, files map[string]string) error {
+// paths are the module folders the bootstrap appends to sys.path.
+func layOutMode(workdir, module, script, kind, label, mode, inputs string, files map[string]string, paths []string) error {
 	runDir := filepath.Join(workdir, runDirName)
 	for _, d := range []string{runDir, filepath.Join(workdir, outDirName)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("run folder: %w", err)
 		}
 	}
-	meta, err := json.Marshal(map[string]any{"inputs": inputs, "module": module, "kind": kind, "label": label, "mode": mode})
+	meta, err := json.Marshal(map[string]any{"inputs": inputs, "module": module, "kind": kind, "label": label, "mode": mode, "paths": paths})
 	if err != nil {
 		return err
 	}

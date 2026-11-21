@@ -325,7 +325,7 @@ func (r *Runner) startWorker(ctx context.Context, req domain.SandboxedBatchReque
 		staged.Cleanup()
 		_ = os.RemoveAll(workdir)
 	}
-	if err := layOutMode(workdir, req.Module, req.Script, string(req.Kind), req.Label, "worker", inputs, stagedinputs.Files(staged)); err != nil {
+	if err := layOutMode(workdir, req.Module, req.Script, string(req.Kind), req.Label, "worker", inputs, stagedinputs.Files(staged), r.o.ModulePaths); err != nil {
 		cleanup()
 		return nil, "", domain.SandboxedCauseInvalid, err
 	}

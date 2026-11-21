@@ -40,7 +40,10 @@ type sandboxedRun interface {
 // ledger is the enforced reader ledger-id inputs are staged through;
 // artifacts the classifying writer declared artifact outputs are recorded
 // with (both late-bound: the ledger is wired with the tool plane).
-func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.LedgerReader, artifacts domain.LedgerWriter) sandboxedRun {
+// pluginModules are the plugins' read-only Python package folders
+// (Registry.AddSandboxModulePath), appended after execution.methods.module_paths
+// (ENG-2586).
+func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.LedgerReader, artifacts domain.LedgerWriter, pluginModules []string) sandboxedRun {
 	m := cfg.Execution.Methods.WithDefaults()
 	limits := domain.SandboxedRunLimits{CPUTime: m.CPUTime(), WallClock: m.WallClock(), MemoryMB: m.MemoryMB}
 	policy := methodsSandboxPolicy(cfg, m)
@@ -59,6 +62,7 @@ func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.
 		MaxConcurrent: m.MaxConcurrent, MaxQueued: m.MaxQueued, MaxOutputBytes: m.MaxOutputBytes,
 		Ledger: artifacts, MaxArtifactBytes: m.MaxArtifactBytes,
 		WorkerBatchWallClock: m.WorkerBatchWallClock(), WorkerIdle: m.WorkerIdle(),
+		ModulePaths: modulePaths(m.ModulePaths, pluginModules),
 	})
 	if err != nil {
 		slog.Error("ADR-0164 D4: sandboxed Python run unavailable; every run is refused", "err", err)
@@ -66,8 +70,27 @@ func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.
 	}
 	slog.Info("ADR-0164 D4: sandboxed Python run composed (offline, kernel-only tier, refuse if unenforceable)",
 		"work_root", m.WorkRoot, "cpu_time_sec", m.CPUTimeSec, "wall_clock_sec", m.WallClockSec,
-		"memory_mb", m.MemoryMB, "max_concurrent", m.MaxConcurrent, "max_queued", m.MaxQueued)
+		"memory_mb", m.MemoryMB, "max_concurrent", m.MaxConcurrent, "max_queued", m.MaxQueued,
+		"module_paths", modulePaths(m.ModulePaths, pluginModules))
 	return r
+}
+
+// modulePaths is the configured module folders, then the plugins', cleaned and
+// without repeats.
+func modulePaths(configured, plugins []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range append(append([]string(nil), configured...), plugins...) {
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		p = filepath.Clean(p)
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // ledgerReaderHolder is the methods stager's run-ledger reader, late-bound

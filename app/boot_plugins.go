@@ -58,7 +58,7 @@ func (b *kernelBuild) buildPluginSeams() error {
 	b.methodsLedger = &ledgerReaderHolder{}
 	// ADR-0164 D4: the sandboxed Python run; artifacts go to the run ledger
 	// through the same late-bound writer as plugin-recorded decisions.
-	b.sandboxedRun = newSandboxedPythonRun(b.cfg, b.pyEnv, b.methodsLedger, b.runLedger)
+	b.sandboxedRun = newSandboxedPythonRun(b.cfg, b.pyEnv, b.methodsLedger, b.runLedger, b.composed.modulePaths)
 	ownedTurns := &ownedTurnRunner{}
 	// ADR-0141: the credential provider's late-bound seams. Created here, before
 	// plugins Build, so KernelServices.ResolveCredential / OrgCredentials can be

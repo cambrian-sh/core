@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -251,6 +252,7 @@ type Registry struct {
 	migrations       []migrate.Lane
 	laneDigests      map[string]string
 	methodRoles      map[string]OperatorMethodRole // full method -> declared class
+	modulePaths      []string                      // AddSandboxModulePath, in order
 }
 
 // DeclareOperatorMethodRoles declares the role class of methods of one premium
@@ -281,6 +283,30 @@ func (r *Registry) DeclareOperatorMethodRoles(service string, roles map[string]O
 		}
 		r.methodRoles[full] = role
 	}
+	return nil
+}
+
+// AddSandboxModulePath registers a read-only folder of Python packages that every
+// sandboxed Python run (KernelServices.SandboxedPythonRun, ADR-0164 D4) can import:
+// it joins execution.methods.module_paths, is shown read-only to each run and is
+// appended to the run's sys.path after the managed environment's own packages
+// (ENG-2586, owner decision 2026-11-21: premium registers its methods package
+// folder here, so core never names premium). The containment is unchanged.
+//
+// Tier-2 add-many. Refused: a relative path. A repeat of the same path is a no-op.
+// A folder that does not exist makes the sandboxed run refuse every request at
+// boot, naming the folder, rather than run without the code a method needs.
+func (r *Registry) AddSandboxModulePath(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("sandbox module path %q must be absolute", dir)
+	}
+	dir = filepath.Clean(dir)
+	for _, p := range r.modulePaths {
+		if p == dir {
+			return nil
+		}
+	}
+	r.modulePaths = append(r.modulePaths, dir)
 	return nil
 }
 
@@ -789,6 +815,9 @@ type composedPlugins struct {
 	// registration order: applied after core's migrations at boot
 	// (PgVectorAdapter.BootPluginMigrations) and by `migrate up|status` (RunMigrateWith).
 	migrations []migrate.Lane
+	// modulePaths are the plugins' read-only Python package folders for the
+	// sandboxed Python run (Registry.AddSandboxModulePath), in registration order.
+	modulePaths []string
 }
 
 // PluginStatus pairs a plugin's declaration with what actually happened to it at boot.
@@ -1173,6 +1202,7 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 		statuses:       statuses,
 		built:          ordered,
 		migrations:     reg.migrations,
+		modulePaths:    reg.modulePaths,
 	}, nil
 }
 

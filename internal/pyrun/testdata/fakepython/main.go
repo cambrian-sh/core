@@ -36,9 +36,10 @@ func run() int {
 		return 2
 	}
 	var meta struct {
-		Inputs string `json:"inputs"`
-		Module string `json:"module"`
-		Mode   string `json:"mode"`
+		Inputs string   `json:"inputs"`
+		Module string   `json:"module"`
+		Mode   string   `json:"mode"`
+		Paths  []string `json:"paths"`
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "run.json"))
 	if err != nil {
@@ -73,6 +74,8 @@ func run() int {
 		switch verb {
 		case "module":
 			out["module"] = arg
+		case "paths": // the module folders the real bootstrap appends to sys.path (ENG-2586)
+			out["paths"] = append([]string{}, meta.Paths...)
 		case "raw_outputs":
 			rawOut = arg
 		case "set":

@@ -1,8 +1,10 @@
 package config_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +37,7 @@ func TestMethodsConfig_DefaultsOverrideAndBounds(t *testing.T) {
 		return cfg
 	}
 	base := `"database":{"host":"localhost","port":"5432","user":"u","password":"p","dbname":"d"},"server":{"port":"50051"}`
-	if m := load(t, `{`+base+`}`).Execution.Methods; m != def {
+	if m := load(t, `{`+base+`}`).Execution.Methods; !reflect.DeepEqual(m, def) {
 		t.Errorf("a config that does not mention the block must load the defaults: %+v", m)
 	}
 	m := load(t, `{"schema_version":4,`+base+`,"execution":{"methods":{"memory_mb":512,"max_concurrent":4,"cpu_time_sec":0}}}`).Execution.Methods
@@ -55,11 +57,39 @@ func TestMethodsConfig_DefaultsOverrideAndBounds(t *testing.T) {
 		func(m *config.MethodsConfig) { m.MaxQueued = -1 },
 		func(m *config.MethodsConfig) { m.MaxConcurrent = 1000 },
 		func(m *config.MethodsConfig) { m.WorkerIdleSec = -1 },
+		func(m *config.MethodsConfig) { m.ModulePaths = []string{"relative/methods"} },
 	} {
 		bad := config.DefaultConfig()
 		mut(&bad.Execution.Methods)
 		if e := bad.Validate(); e == nil || !strings.Contains(e.Error(), "methods:") {
 			t.Errorf("an out-of-range methods bound must be refused, got %v", e)
 		}
+	}
+}
+
+// ENG-2586: execution.methods.module_paths loads as given and an absolute folder
+// passes validation.
+func TestMethodsConfig_ModulePathsLoadAndValidate(t *testing.T) {
+	abs := filepath.Join(t.TempDir(), "python")
+	body, err := json.Marshal(map[string]any{"schema_version": 4,
+		"database":  map[string]string{"host": "localhost", "port": "5432", "user": "u", "password": "p", "dbname": "d"},
+		"server":    map[string]string{"port": "50051"},
+		"execution": map[string]any{"methods": map[string]any{"module_paths": []string{abs}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Execution.Methods.ModulePaths; len(got) != 1 || got[0] != abs {
+		t.Fatalf("module_paths = %v, want [%s]", got, abs)
+	}
+	if e := cfg.Validate(); e != nil {
+		t.Fatalf("an absolute module path must validate: %v", e)
 	}
 }

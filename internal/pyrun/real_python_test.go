@@ -287,3 +287,70 @@ with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", enc
 		t.Logf("environment identity: %+v", e)
 	}
 }
+
+// TestE2E_RealCPythonModulePaths runs a module that lives in a registered
+// read-only module folder (ENG-2586: how premium's methods package reaches the
+// sandbox) on a real CPython through the real sandbox, as a method and as
+// exploratory code: the module imports, reads its staged parameters and writes
+// typed outputs, while a write into its own folder fails and the run stays
+// offline.
+//
+//	CAMBRIAN_PYRUN_PYTHON_HOME=<a CPython 3.12+ installation> go test -run RealCPythonModulePaths ./internal/pyrun/
+func TestE2E_RealCPythonModulePaths(t *testing.T) {
+	home := os.Getenv("CAMBRIAN_PYRUN_PYTHON_HOME")
+	if home == "" {
+		t.Skip("set CAMBRIAN_PYRUN_PYTHON_HOME to a CPython 3.12+ installation")
+	}
+	interp := realInterpreter(t, home)
+	mods, err := os.MkdirTemp("", "pyrunmods")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(mods) })
+	pkg := filepath.Join(mods, "cambrian_e2e_pkg")
+	if err := os.MkdirAll(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkg, "__init__.py"), []byte("SCALE = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := `import json, os
+from cambrian_e2e_pkg import SCALE
+with open(os.path.join(os.environ["CAMBRIAN_INPUTS"], "parameters.json"), encoding="utf-8") as f:
+    x = json.load(f)["x"]
+wrote = True
+try:
+    with open(os.path.join(os.path.dirname(__file__), "planted.txt"), "w") as f:
+        f.write("x")
+except OSError:
+    wrote = False
+with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", encoding="utf-8") as f:
+    json.dump({"y": x * SCALE, "wrote_module_folder": wrote}, f)
+`
+	if err := os.WriteFile(filepath.Join(pkg, "double.py"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := newE2E(t, interp, func(o *Options) { o.ModulePaths = []string{mods} })
+	for _, kind := range []domain.SandboxedRunKind{domain.SandboxedRunMethod, domain.SandboxedRunExploratory} {
+		res, err := env.runner.Run(context.Background(), domain.SandboxedRunRequest{
+			Kind: kind, Label: "test:module-paths", Module: "cambrian_e2e_pkg.double",
+			Parameters: json.RawMessage(`{"x": 21}`),
+			Outputs:    []domain.SandboxedOutputField{{Name: "y", Type: "integer"}, {Name: "wrote_module_folder", Type: "boolean"}},
+		})
+		if !enforceable(t, res, err) {
+			return
+		}
+		mustSucceed(t, res, err)
+		assertKernelOnlyMechanism(t, res.Containment)
+		if string(res.Outputs["y"]) != "42" {
+			t.Errorf("%s: outputs %v", kind, res.Outputs)
+		}
+		if boolOut(t, res, "wrote_module_folder") {
+			t.Errorf("%s: the run wrote into the read-only module folder", kind)
+		}
+		if _, err := os.Stat(filepath.Join(pkg, "planted.txt")); err == nil {
+			t.Errorf("%s: planted.txt exists in the module folder", kind)
+		}
+	}
+	assertNoRunFolders(t, env)
+}
