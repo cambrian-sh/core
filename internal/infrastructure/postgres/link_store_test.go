@@ -363,6 +363,50 @@ func TestPgLinkStore_RetractByProducerRevokesTheBatch(t *testing.T) {
 	}
 }
 
+// ENG-2433: the returning retractions hand back exactly the rows they stamped,
+// with the state each had before, so the review lane can tell observers which
+// confirmed links went away; RetractLink and RetractByProducer are these with
+// the rows dropped (one statement).
+func TestPgLinkStore_RetractReturningNamesTheRowsAndTheirPriorState(t *testing.T) {
+	_, links, pool, ctx := newIdentityStores(t)
+	ev := seedEvidence(t, ctx, pool, "ev-retract-returning")
+	if _, err := links.PutLink(ctx, candidate(ev)); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	pending, err := links.Candidates(ctx, identityNS, 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("Candidates: %v (%d rows)", err, len(pending))
+	}
+	conf, err := links.ConfirmLink(ctx, identityNS, pending[0].ID, "operator:ada")
+	if err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	rows, err := links.RetractLinkReturning(ctx, identityNS, conf.ID, "operator:ada", "wrong customer")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("retract confirmation: %+v, %v", rows, err)
+	}
+	r := rows[0]
+	if r.ID != conf.ID || r.PriorState != domain.LinkStateConfirmed || r.State != domain.LinkStateRetracted ||
+		r.RetractedAt == nil || r.FromRef != conf.FromRef || r.ToRef != conf.ToRef || r.Relation != conf.Relation {
+		t.Fatalf("retracted row %+v (confirmation %+v)", r, conf)
+	}
+	// Idempotent: nothing stamped, nothing returned; an unknown id is refused.
+	if rows, err := links.RetractLinkReturning(ctx, identityNS, conf.ID, "operator:ada", ""); err != nil || len(rows) != 0 {
+		t.Fatalf("second retraction: %+v, %v", rows, err)
+	}
+	if _, err := links.RetractLinkReturning(ctx, identityNS, "lnk_never", "operator:ada", ""); !errors.Is(err, domain.ErrLinkRefused) {
+		t.Fatalf("unknown id: %v", err)
+	}
+	// By producer: the still-open candidate, prior state candidate.
+	rows, err = links.RetractByProducerReturning(ctx, identityNS, "id_shape@v1", "operator:ada")
+	if err != nil || len(rows) != 1 || rows[0].ID != pending[0].ID || rows[0].PriorState != domain.LinkStateCandidate {
+		t.Fatalf("by producer: %+v, %v", rows, err)
+	}
+	if _, err := links.RetractByProducerReturning(ctx, identityNS, "", "operator:ada"); !errors.Is(err, domain.ErrLinkRefused) {
+		t.Fatalf("an empty producer was accepted: %v", err)
+	}
+}
+
 func TestPgLinkStore_CandidatesOrderByConfidence(t *testing.T) {
 	_, links, pool, ctx := newIdentityStores(t)
 	ev := seedEvidence(t, ctx, pool, "ev-order")

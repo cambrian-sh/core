@@ -335,6 +335,14 @@ func (s *PgLinkStore) confirmTx(ctx context.Context, tx pgx.Tx, namespace, linkI
 	return confirmed, nil
 }
 
+// RetractedLink is a row a retraction just stamped, with the state it had before
+// (links.prior_state): the review lane tells observers about the retracted rows
+// that were confirmed, because only those were an input of anything (ENG-2433).
+type RetractedLink struct {
+	domain.Link
+	PriorState string
+}
+
 // RetractLink stamps state and retracted_at — and touches NO other column, which is the
 // single reason retraction is modelled as an update at all rather than as an append.
 //
@@ -342,18 +350,22 @@ func (s *PgLinkStore) confirmTx(ctx context.Context, tx pgx.Tx, namespace, linkI
 // rewritten, and the operator mutation lane already records who asked and why
 // (command_id + reason, audit-first) at the RPC boundary where a human actually is.
 func (s *PgLinkStore) RetractLink(ctx context.Context, namespace, linkID, actor, reason string) error {
-	_ = actor  // recorded by the caller's audit lane; see the doc comment
+	_, err := s.RetractLinkReturning(ctx, namespace, linkID, actor, reason)
+	return err
+}
+
+// RetractLinkReturning is RetractLink returning the row it retracted — none when the
+// link was already retracted (idempotent) — so a caller can tell who depended on it.
+func (s *PgLinkStore) RetractLinkReturning(ctx context.Context, namespace, linkID, actor, reason string) ([]RetractedLink, error) {
+	_ = actor  // recorded by the caller's audit lane; see RetractLink
 	_ = reason // ditto — a link row never gains a column
 	namespace = orDefaultNamespace(namespace)
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE links SET prior_state=state, state=$3, retracted_at=now()
-		WHERE namespace_id=$1 AND id=$2 AND retracted_at IS NULL`,
-		namespace, linkID, domain.LinkStateRetracted)
+	out, err := s.retractWhere(ctx, "id=$2", namespace, linkID)
 	if err != nil {
-		return fmt.Errorf("link retract: %w", err)
+		return nil, fmt.Errorf("link retract: %w", err)
 	}
-	if tag.RowsAffected() == 1 {
-		return nil
+	if len(out) == 1 {
+		return out, nil
 	}
 	// Nothing updated: either already retracted (idempotent, fine) or no such link
 	// (a caller pointing at a link that does not exist should hear so).
@@ -361,13 +373,13 @@ func (s *PgLinkStore) RetractLink(ctx context.Context, namespace, linkID, actor,
 	if err := s.pool.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM links WHERE namespace_id=$1 AND id=$2)`,
 		namespace, linkID).Scan(&exists); err != nil {
-		return err
+		return nil, err
 	}
 	if !exists {
-		return fmt.Errorf("link retract: no link %q in namespace %q: %w",
+		return nil, fmt.Errorf("link retract: no link %q in namespace %q: %w",
 			linkID, namespace, domain.ErrLinkRefused)
 	}
-	return nil
+	return nil, nil
 }
 
 // RetractByProducer revokes every unretracted row a producer wrote, in one statement,
@@ -375,22 +387,51 @@ func (s *PgLinkStore) RetractLink(ctx context.Context, namespace, linkID, actor,
 // wrong is undone wholesale, which is the difference between a fixable mistake and a
 // permanent one.
 func (s *PgLinkStore) RetractByProducer(ctx context.Context, namespace, producer, actor string) (int, error) {
+	out, err := s.RetractByProducerReturning(ctx, namespace, producer, actor)
+	return len(out), err
+}
+
+// RetractByProducerReturning is RetractByProducer returning the rows it retracted.
+func (s *PgLinkStore) RetractByProducerReturning(ctx context.Context, namespace, producer, actor string) ([]RetractedLink, error) {
 	_ = actor // as in RetractLink: audited by the caller, never stamped on the row
 	namespace = orDefaultNamespace(namespace)
 	if producer == "" {
 		// An empty producer is the DEFAULT of the column, so this would revoke every
 		// hand-written and declared link in the namespace. Refuse loudly.
-		return 0, fmt.Errorf("link revoke: a producer name is required — an empty one would "+
+		return nil, fmt.Errorf("link revoke: a producer name is required — an empty one would "+
 			"match every row that never named a producer: %w", domain.ErrLinkRefused)
 	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE links SET prior_state=state, state=$3, retracted_at=now()
-		WHERE namespace_id=$1 AND producer=$2 AND retracted_at IS NULL`,
-		namespace, producer, domain.LinkStateRetracted)
+	out, err := s.retractWhere(ctx, "producer=$2", namespace, producer)
 	if err != nil {
-		return 0, fmt.Errorf("link revoke: %w", err)
+		return nil, fmt.Errorf("link revoke: %w", err)
 	}
-	return int(tag.RowsAffected()), nil
+	return out, nil
+}
+
+// retractWhere is the one retraction statement: it stamps state, prior_state and
+// retracted_at on the unretracted rows of namespace matching where (a constant
+// condition on $2 = arg) and returns them.
+func (s *PgLinkStore) retractWhere(ctx context.Context, where, namespace, arg string) ([]RetractedLink, error) {
+	rows, err := s.pool.Query(ctx, `
+		UPDATE links SET prior_state=state, state=$3, retracted_at=now()
+		WHERE namespace_id=$1 AND `+where+` AND retracted_at IS NULL
+		RETURNING COALESCE(prior_state, ''), `+linkColumns,
+		namespace, arg, domain.LinkStateRetracted)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RetractedLink
+	for rows.Next() {
+		var r RetractedLink
+		l, err := scanLink(rows, &r.PriorState)
+		if err != nil {
+			return nil, err
+		}
+		r.Link = l
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // LinksFor returns the assertions touching a typed ref.

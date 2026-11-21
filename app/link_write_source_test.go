@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/infrastructure/postgres"
 	"github.com/cambrian-sh/core/internal/substrate/operator"
 )
 
@@ -224,15 +225,102 @@ func TestLinkWriteSource_RejectLinkPairRetractsEveryReadableRow(t *testing.T) {
 	}
 }
 
-// recordingLinkObserver records the confirmations it hears.
+// recordingLinkObserver records the confirmations and retractions it hears.
 type recordingLinkObserver struct {
 	namespaces []string
 	links      [][]domain.Link
+	retracted  [][]domain.Link
+	retractNS  []string
 }
 
 func (r *recordingLinkObserver) LinksConfirmed(_ context.Context, namespace string, links []domain.Link) {
 	r.namespaces = append(r.namespaces, namespace)
 	r.links = append(r.links, links)
+}
+
+func (r *recordingLinkObserver) LinksRetracted(_ context.Context, namespace string, links []domain.Link) {
+	r.retractNS = append(r.retractNS, namespace)
+	r.retracted = append(r.retracted, links)
+}
+
+// fakeRetractWriter answers the returning retractions with fixed rows.
+type fakeRetractWriter struct {
+	byID       map[string][]postgres.RetractedLink
+	byProducer map[string][]postgres.RetractedLink
+	err        error
+}
+
+func (f *fakeRetractWriter) RetractLinkReturning(_ context.Context, _, linkID, _, _ string) ([]postgres.RetractedLink, error) {
+	return f.byID[linkID], f.err
+}
+
+func (f *fakeRetractWriter) RetractByProducerReturning(_ context.Context, _, producer, _ string) ([]postgres.RetractedLink, error) {
+	return f.byProducer[producer], f.err
+}
+
+func retracted(id, prior string) postgres.RetractedLink {
+	return postgres.RetractedLink{Link: domain.Link{ID: id, FromRef: "entity:part/" + id, ToRef: "entity:wo/1",
+		State: domain.LinkStateRetracted}, PriorState: prior}
+}
+
+// ENG-2433: a durable retraction of a CONFIRMED row reaches the link observer
+// (the characteristic evaluator re-judges from it) — by id and by producer; a
+// retracted candidate, an idempotent re-retraction, a refused or a failed
+// retraction reach nobody.
+func TestLinkWriteSource_RetractionsOfConfirmedLinksReachTheLinkObserver(t *testing.T) {
+	obs := &recordingLinkObserver{}
+	rw := &fakeRetractWriter{
+		byID: map[string][]postgres.RetractedLink{
+			"lnk_conf": {retracted("lnk_conf", domain.LinkStateConfirmed)},
+			"lnk_cand": {retracted("lnk_cand", domain.LinkStateCandidate)},
+		},
+		byProducer: map[string][]postgres.RetractedLink{
+			"pass-7": {retracted("p1", domain.LinkStateConfirmed), retracted("p2", domain.LinkStateCandidate), retracted("p3", domain.LinkStateConfirmed)},
+		},
+	}
+	review := &fakeLinkReview{readable: map[string]bool{"lnk_conf": true, "lnk_cand": true, "lnk_again": true}}
+	store := &fakeLinkStore{}
+	w := linkWriteSource{links: store, review: review, retracts: rw, observer: obs}
+	ctx := context.Background()
+
+	if err := w.RetractLink(ctx, "", "lnk_hidden", "operator:ana", "wrong"); !errors.Is(err, domain.ErrLinkRefused) {
+		t.Fatalf("retract hidden: %v", err)
+	}
+	for _, id := range []string{"lnk_cand", "lnk_again"} {
+		if err := w.RetractLink(ctx, "", id, "operator:ana", "wrong"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(obs.retracted) != 0 {
+		t.Fatalf("a candidate or idempotent retraction was observed: %+v", obs.retracted)
+	}
+	if err := w.RetractLink(ctx, "", "lnk_conf", "operator:ana", "wrong"); err != nil {
+		t.Fatal(err)
+	}
+	n, err := w.RetractLinksByProducer(ctx, "ns1", "pass-7", "operator:ana")
+	if err != nil || n != 3 {
+		t.Fatalf("by producer: n=%d err=%v", n, err)
+	}
+	if len(obs.retracted) != 2 || len(obs.retracted[0]) != 1 || obs.retracted[0][0].ID != "lnk_conf" ||
+		len(obs.retracted[1]) != 2 || obs.retracted[1][0].ID != "p1" || obs.retracted[1][1].ID != "p3" {
+		t.Fatalf("observed %+v", obs.retracted)
+	}
+	if obs.retractNS[0] != "default" || obs.retractNS[1] != "ns1" {
+		t.Fatalf("namespaces %v", obs.retractNS)
+	}
+	if len(store.retracted) != 0 || len(obs.links) != 0 {
+		t.Fatalf("the returning writer was bypassed (%v) or a confirmation was reported (%v)", store.retracted, obs.links)
+	}
+	rw.err = errors.New("db down")
+	if err := w.RetractLink(ctx, "", "lnk_conf", "operator:ana", "wrong"); err == nil {
+		t.Fatal("a failed retraction succeeded")
+	}
+	if _, err := w.RetractLinksByProducer(ctx, "", "pass-7", "operator:ana"); err == nil {
+		t.Fatal("a failed revoke succeeded")
+	}
+	if len(obs.retracted) != 2 {
+		t.Fatalf("a failed retraction was observed: %+v", obs.retracted)
+	}
 }
 
 // ENG-2419: every durable confirmation — a row or a whole pair — reaches the
@@ -243,7 +331,7 @@ func TestLinkWriteSource_ConfirmationsReachTheLinkObserver(t *testing.T) {
 	obs := &recordingLinkObserver{}
 	review := &fakeLinkReview{readable: map[string]bool{"lnk_visible": true},
 		pairs: []domain.LinkPair{pairOf("entity:a/1", "entity:b/2", []string{"c1", "c2"}, nil)}}
-	w := linkWriteSource{links: &fakeLinkStore{}, review: review, pairs: &fakePairWriter{}, confirmed: obs}
+	w := linkWriteSource{links: &fakeLinkStore{}, review: review, pairs: &fakePairWriter{}, observer: obs}
 	ctx := context.Background()
 
 	if _, err := w.ConfirmLink(ctx, "", "lnk_hidden", "operator:ana"); !errors.Is(err, domain.ErrLinkRefused) {
@@ -272,17 +360,17 @@ func TestSubstrateLinkReview_FansOutObservers(t *testing.T) {
 	a, b := &recordingLinkObserver{}, &recordingLinkObserver{}
 	s := &Substrate{}
 	w, ok := s.LinkReview(nil, a, b).(linkWriteSource)
-	if !ok || w.confirmed == nil {
+	if !ok || w.observer == nil {
 		t.Fatalf("observers not bound: %+v", w)
 	}
-	w.confirmed.LinksConfirmed(context.Background(), "ns", []domain.Link{{ID: "l"}})
+	w.observer.LinksConfirmed(context.Background(), "ns", []domain.Link{{ID: "l"}})
 	if len(a.links) != 1 || len(b.links) != 1 {
 		t.Fatalf("fan-out missed an observer: a=%v b=%v", a.links, b.links)
 	}
-	if w, _ := s.LinkReview().(linkWriteSource); w.confirmed != nil {
+	if w, _ := s.LinkReview().(linkWriteSource); w.observer != nil {
 		t.Fatalf("no observers must leave the lane without one")
 	}
-	if w, _ := s.LinkReview(nil).(linkWriteSource); w.confirmed != nil {
+	if w, _ := s.LinkReview(nil).(linkWriteSource); w.observer != nil {
 		t.Fatalf("a nil observer must leave the lane without one")
 	}
 }

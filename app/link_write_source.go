@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/infrastructure/postgres"
 	"github.com/cambrian-sh/core/internal/substrate/operator"
 )
 
@@ -46,21 +47,56 @@ type linkWriteSource struct {
 	// pairs writes the pair-level confirm and reject (postgres.PgLinkStore). nil
 	// refuses them (fail closed), like a nil review.
 	pairs linkPairWriter
-	// confirmed hears every confirmation after it is durable (ENG-2419: the
-	// characteristic evaluator re-judges the linked objects). nil = nobody
-	// listens. Observation only; it cannot refuse a confirmation.
-	confirmed domain.LinkObserver
+	// retracts writes the row-level retractions returning the rows they
+	// stamped (postgres.PgLinkStore), so the observer hears which confirmed
+	// links went away (ENG-2433). The kernel's lane always has it; nil (unit
+	// fakes only) retracts through links and tells nobody.
+	retracts linkRetractWriter
+	// observer hears every confirmation, and every retraction of a confirmed
+	// row, after it is durable (ENG-2419, ENG-2433: the characteristic
+	// evaluator re-judges the linked objects). nil = nobody listens.
+	// Observation only; it cannot refuse the write.
+	observer domain.LinkObserver
+}
+
+// linkRetractWriter is the store's returning retraction half (consumer-side,
+// AGENTS.md §3.1): the same statements as LinkStore.RetractLink and
+// RetractByProducer, which are these with the rows dropped.
+type linkRetractWriter interface {
+	RetractLinkReturning(ctx context.Context, namespace, linkID, actor, reason string) ([]postgres.RetractedLink, error)
+	RetractByProducerReturning(ctx context.Context, namespace, producer, actor string) ([]postgres.RetractedLink, error)
+}
+
+func orDefaultNS(namespace string) string {
+	if namespace == "" {
+		return "default" // the store's own default (postgres.orDefaultNamespace)
+	}
+	return namespace
 }
 
 // notifyConfirmed hands durable confirmations to the observer.
 func (w linkWriteSource) notifyConfirmed(ctx context.Context, namespace string, links []domain.Link) {
-	if w.confirmed == nil || len(links) == 0 {
+	if w.observer == nil || len(links) == 0 {
 		return
 	}
-	if namespace == "" {
-		namespace = "default" // the store's own default (postgres.orDefaultNamespace)
+	w.observer.LinksConfirmed(ctx, orDefaultNS(namespace), links)
+}
+
+// notifyRetracted hands the durable retractions of CONFIRMED rows to the
+// observer: a retracted candidate was no input of anything, so it is not news.
+func (w linkWriteSource) notifyRetracted(ctx context.Context, namespace string, rows []postgres.RetractedLink) {
+	if w.observer == nil {
+		return
 	}
-	w.confirmed.LinksConfirmed(ctx, namespace, links)
+	var links []domain.Link
+	for _, r := range rows {
+		if r.PriorState == domain.LinkStateConfirmed {
+			links = append(links, r.Link)
+		}
+	}
+	if len(links) > 0 {
+		w.observer.LinksRetracted(ctx, orDefaultNS(namespace), links)
+	}
 }
 
 // linkPairWriter is the store's pair-level write half (consumer-side, AGENTS.md
@@ -144,11 +180,27 @@ func (w linkWriteSource) RetractLink(ctx context.Context, namespace, linkID, act
 	if err := w.requireReadable(ctx, "retract", namespace, linkID); err != nil {
 		return err
 	}
-	return w.links.RetractLink(ctx, namespace, linkID, actor, reason)
+	if w.retracts == nil {
+		return w.links.RetractLink(ctx, namespace, linkID, actor, reason)
+	}
+	rows, err := w.retracts.RetractLinkReturning(ctx, namespace, linkID, actor, reason)
+	if err != nil {
+		return err
+	}
+	w.notifyRetracted(ctx, namespace, rows)
+	return nil
 }
 
 func (w linkWriteSource) RetractLinksByProducer(ctx context.Context, namespace, producer, actor string) (int, error) {
-	return w.links.RetractByProducer(ctx, namespace, producer, actor)
+	if w.retracts == nil {
+		return w.links.RetractByProducer(ctx, namespace, producer, actor)
+	}
+	rows, err := w.retracts.RetractByProducerReturning(ctx, namespace, producer, actor)
+	if err != nil {
+		return 0, err
+	}
+	w.notifyRetracted(ctx, namespace, rows)
+	return len(rows), nil
 }
 
 // ListLinkCandidates reads the review inbox at domain.ScopeSystem — the operator

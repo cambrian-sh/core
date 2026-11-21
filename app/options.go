@@ -152,9 +152,10 @@ type Options struct {
 	// Plugins contribute through Registry.AddLoginObserver; this field is the
 	// directly-set equivalent. OSS default nil.
 	LoginObserver domain.LoginObserver
-	// LinkObserver hears every link a person confirms in the operator review
-	// lane, after it is durable (ENG-2419; the characteristic evaluator re-judges
-	// the linked objects). Observation only. Plugins contribute through
+	// LinkObserver hears every link a person confirms, and every confirmed link
+	// a person retracts, in the operator review lane, after it is durable
+	// (ENG-2419, ENG-2433; the characteristic evaluator re-judges the linked
+	// objects). Observation only. Plugins contribute through
 	// Registry.AddLinkObserver; this field is the directly-set equivalent. OSS
 	// default nil.
 	LinkObserver domain.LinkObserver

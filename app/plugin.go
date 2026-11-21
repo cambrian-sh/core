@@ -591,11 +591,12 @@ func (r *Registry) AddLoginObserver(o domain.LoginObserver) {
 	}
 }
 
-// AddLinkObserver registers a receiver for the links a person confirms in the
-// operator review lane (ENG-2419): the premium characteristic evaluator
-// re-judges the linked objects (ADR-0161 D3). Add-many. Observation only — it
-// runs after the confirmation is durable and cannot refuse it. MUST NOT panic;
-// called synchronously inside the confirm RPC.
+// AddLinkObserver registers a receiver for the links a person confirms, and the
+// confirmed links a person retracts, in the operator review lane (ENG-2419,
+// ENG-2433): the premium characteristic evaluator re-judges the linked objects
+// (ADR-0161 D3). Add-many. Observation only — it runs after the write is
+// durable and cannot refuse it. MUST NOT panic; called synchronously inside the
+// confirm or retract RPC.
 func (r *Registry) AddLinkObserver(o domain.LinkObserver) {
 	if o != nil {
 		r.linkObs = append(r.linkObs, o)

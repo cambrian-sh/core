@@ -91,8 +91,8 @@ func NewSubstrate(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.
 // confirm/reject writes guarded by the same per-row judgement. The single
 // construction of the lane — the kernel binds it to the operator console, and
 // premium's end-to-end tests drive the same adapter (the NewSubstrate rule).
-// observers hear every durable confirmation (Registry.AddLinkObserver,
-// ENG-2419); nil ones are skipped.
+// observers hear every durable confirmation and every retraction of a confirmed
+// link (Registry.AddLinkObserver, ENG-2419, ENG-2433); nil ones are skipped.
 func (s *Substrate) LinkReview(observers ...domain.LinkObserver) operator.LinkWriter {
 	var fan domain.MultiLinkObserver
 	for _, o := range observers {
@@ -101,8 +101,11 @@ func (s *Substrate) LinkReview(observers ...domain.LinkObserver) operator.LinkWr
 		}
 	}
 	w := linkWriteSource{links: s.Links, review: s.Query, pairs: s.Links}
+	if s.Links != nil {
+		w.retracts = s.Links // a nil *PgLinkStore would be a non-nil interface
+	}
 	if len(fan) > 0 {
-		w.confirmed = fan
+		w.observer = fan
 	}
 	return w
 }

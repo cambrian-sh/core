@@ -37,9 +37,13 @@ func TestLinkObserver_ReachesOptionsAndFansOut(t *testing.T) {
 		t.Fatal("registered link observers never reached Options")
 	}
 	composed.opts.LinkObserver.LinksConfirmed(context.Background(), "ns", []domain.Link{{ID: "l1"}})
+	composed.opts.LinkObserver.LinksRetracted(context.Background(), "ns", []domain.Link{{ID: "l2"}})
 	for name, r := range map[string]*recordingLinkObserver{"direct": direct, "a": a, "b": b} {
 		if len(r.links) != 1 || r.links[0][0].ID != "l1" || r.namespaces[0] != "ns" {
 			t.Errorf("observer %s saw %+v, want one confirmation", name, r.links)
+		}
+		if len(r.retracted) != 1 || r.retracted[0][0].ID != "l2" || r.retractNS[0] != "ns" {
+			t.Errorf("observer %s saw retractions %+v, want one", name, r.retracted)
 		}
 	}
 }
