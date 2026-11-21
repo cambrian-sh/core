@@ -371,6 +371,9 @@ func (b *kernelBuild) buildKernelServices() {
 		// violations report AS a principal (scope resolved here, never chosen
 		// by the plugin).
 		Ontology: ontologies.Seam,
+		// ADR-0172 D11: package installs record pack@version on the
+		// declarations they write; the package manager reads it back.
+		OntologyPackages: ontologies.Packages,
 		// The approver's full view of an agent draft (the approval carries only
 		// a bounded preview).
 		OntologyDrafts: ontologyDrafts,

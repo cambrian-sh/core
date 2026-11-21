@@ -708,6 +708,16 @@ type KernelServices struct {
 	// Operator-only, audited RPC. nil when no Postgres is configured.
 	Ontology domain.Ontology
 
+	// OntologyPackages is the live declarations surface the package manager
+	// installs through (ADR-0172 D3, D11): Apply with the change's
+	// pack@version recorded on the declarations version it writes, and reads
+	// of which package version declared each kind and relation in force.
+	// Declarations rows are append-only, so removing a package keeps them and
+	// their provenance. Who may install is the caller's decision to enforce
+	// (the package manager's person approval). nil when no Postgres is
+	// configured.
+	OntologyPackages domain.OntologyPackages
+
 	// OntologyDrafts reads an agent-drafted ontology change in full for the
 	// person deciding its ontology_change approval (ADR-0149 D2;
 	// T-20261113-approvers-of-an-ontology-change-see-only-a-200): the change, its

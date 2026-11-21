@@ -337,6 +337,7 @@ SourceCoverage: *postgres.PgSourceCoverageStore
 Conformance: *postgres.PgConformanceStore
 Relations: *ontology.Ontology
 Ontology: authz.scopedOntology
+OntologyPackages: *ontology.Ontology
 OntologyDrafts: *ontology.Drafts
 Objects: authz.scopedObjects
 EvidenceStore: *postgres.PgEvidenceStore

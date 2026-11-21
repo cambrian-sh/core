@@ -84,3 +84,6 @@ History of golden updates:
   so a plugin proposes candidates with span citations and submits one review per knowledge set.
 - ENG-2366: `KernelTools len=11 -> 12`, `+ run_python *exploratory.Tool` (both goldens) — the agents'
   exploratory code on the sandboxed Python run (ADR-0164 D4/D6), replacing the Docker code sandbox.
+- ENG-2559: `+ OntologyPackages *ontology.Ontology` (KernelServices, both goldens) — the live
+  ontology the ADR-0172 package manager installs through, recording pack@version on the
+  declarations it writes (ADR-0172 D11).

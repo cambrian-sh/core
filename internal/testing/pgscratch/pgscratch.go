@@ -140,20 +140,50 @@ func Pool(t testing.TB, schema string, opt Options) (*pgxpool.Pool, context.Cont
 	})
 	t.Cleanup(pool.Close)
 
-	for _, name := range opt.Migrations {
+	created := map[string]bool{} // tables this scratch schema created so far
+	for _, name := range withFollowUps(opt.Migrations) {
 		ddl, err := os.ReadFile(filepath.Join(migrationsDir(t), name))
 		if err != nil {
 			t.Fatalf("pgscratch: read migration %s: %v", name, err)
 		}
 		sql := string(ddl)
 		if opt.Shadow {
-			sql = withoutPublicAlters(sql)
+			sql = withoutPublicAlters(sql, created)
 		}
 		if _, err := pool.Exec(ctx, sql); err != nil {
 			t.Fatalf("pgscratch: apply migration %s into %s: %v", name, schema, err)
 		}
 	}
 	return pool, ctx
+}
+
+// followUps are the later migrations that alter a table an earlier one creates.
+// A scratch table is built from the real files so it cannot drift from what
+// ships (ADR-0064); a test that lists the creating migration gets these too,
+// in this order, so its scratch table has every column the code reads.
+// TestFollowUpsCoverEveryLaterAlter keeps the list complete.
+var followUps = map[string][]string{
+	// ADR-0172 D11 (ENG-2559): the pack@version provenance column.
+	"0040_ontology_declarations.sql": {"0089_ontology_declaration_pack.sql"},
+}
+
+// withFollowUps is names with each one's followUps appended once, after the
+// last listed name (they are later migrations, so they apply after the list).
+func withFollowUps(names []string) []string {
+	out := append([]string(nil), names...)
+	seen := map[string]bool{}
+	for _, n := range names {
+		seen[n] = true
+	}
+	for _, n := range names {
+		for _, f := range followUps[n] {
+			if !seen[f] {
+				seen[f] = true
+				out = append(out, f)
+			}
+		}
+	}
+	return out
 }
 
 // migrationsDir locates internal/migrate/migrations from this source file, so callers in
@@ -168,15 +198,15 @@ func migrationsDir(t testing.TB) string {
 }
 
 // withoutPublicAlters drops a shadowed migration's single-line ALTER TABLE
-// statements on tables the migration does not create itself. Those tables
+// statements on tables neither the migration nor an earlier one applied into
+// the same scratch schema creates (created, which it extends). Those tables
 // resolve to public (search_path "<scratch>, public"), which is already
 // migrated to HEAD, so the statement can only be a no-op there — yet even
 // ALTER TABLE … ADD COLUMN IF NOT EXISTS takes an ACCESS EXCLUSIVE lock on
 // the public table. Taken table by table while parallel tests read those
 // tables in repeatable-read transactions, it deadlocked them (the as-of
 // suites in internal/objects/asofpg, ENG-2603's commit gate).
-func withoutPublicAlters(ddl string) string {
-	created := map[string]bool{}
+func withoutPublicAlters(ddl string, created map[string]bool) string {
 	lines := strings.Split(ddl, "\n")
 	for _, l := range lines {
 		f := strings.Fields(strings.ToUpper(strings.TrimSpace(l)))

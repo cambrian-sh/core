@@ -76,6 +76,7 @@ var (
 	_ domain.KindSource         = (*Ontology)(nil)
 	_ domain.RelationSource     = (*Ontology)(nil)
 	_ domain.DeclarationHistory = (*Ontology)(nil)
+	_ domain.OntologyPackages   = (*Ontology)(nil)
 )
 
 // Load builds the live ontology at boot.
@@ -164,6 +165,10 @@ type row struct {
 	// createdAt is when the version was written: from then on it was in
 	// force (DeclarationsAt).
 	createdAt time.Time
+	author    string
+	// pack is the package version the row was installed from; zero when
+	// none (ADR-0172 D11, migration 0089).
+	pack domain.PackRef
 }
 
 // seedAndRead appends the seed as a base row when it changed and returns every
@@ -210,17 +215,18 @@ func (o *Ontology) seedAndRead(ctx context.Context) ([]row, int64, error) {
 	}
 	if baseVersion == 0 {
 		baseVersion = maxVersion + 1
-		at, err := insertRow(ctx, tx, baseVersion, domain.OntologyBaseNamespace, o.seed, BootAuthor)
+		at, err := insertRow(ctx, tx, baseVersion, domain.OntologyBaseNamespace, o.seed, BootAuthor, domain.PackRef{})
 		if err != nil {
 			return nil, 0, err
 		}
-		all = append(all, row{version: baseVersion, namespace: domain.OntologyBaseNamespace, doc: o.seed, createdAt: at})
+		all = append(all, row{version: baseVersion, namespace: domain.OntologyBaseNamespace, doc: o.seed, createdAt: at, author: BootAuthor})
 	}
 	return all, baseVersion, tx.Commit(ctx)
 }
 
 func readRows(ctx context.Context, q pgx.Tx) ([]row, error) {
-	rs, err := q.Query(ctx, `SELECT version, namespace, declarations, created_at FROM ontology_declarations ORDER BY version`)
+	rs, err := q.Query(ctx, `SELECT version, namespace, declarations, created_at, author, COALESCE(pack, '')
+		FROM ontology_declarations ORDER BY version`)
 	if err != nil {
 		return nil, err
 	}
@@ -229,10 +235,18 @@ func readRows(ctx context.Context, q pgx.Tx) ([]row, error) {
 	for rs.Next() {
 		var r row
 		var raw []byte
-		if err := rs.Scan(&r.version, &r.namespace, &raw, &r.createdAt); err != nil {
+		var pack string
+		if err := rs.Scan(&r.version, &r.namespace, &raw, &r.createdAt, &r.author, &pack); err != nil {
 			return nil, err
 		}
 		r.createdAt = r.createdAt.UTC()
+		if pack != "" {
+			p, err := domain.ParsePackRef(pack)
+			if err != nil { // the column's check admits only this shape
+				return nil, fmt.Errorf("version %d: %w", r.version, err)
+			}
+			r.pack = p
+		}
 		if err := json.Unmarshal(raw, &r.doc); err != nil {
 			return nil, fmt.Errorf("version %d: %w", r.version, err)
 		}
@@ -241,15 +255,21 @@ func readRows(ctx context.Context, q pgx.Tx) ([]row, error) {
 	return out, rs.Err()
 }
 
-// insertRow appends one version and returns its created_at.
-func insertRow(ctx context.Context, tx pgx.Tx, version int64, namespace string, doc domain.OntologyDoc, author string) (time.Time, error) {
+// insertRow appends one version and returns its created_at. A zero pack is
+// stored as NULL (not from a package).
+func insertRow(ctx context.Context, tx pgx.Tx, version int64, namespace string, doc domain.OntologyDoc, author string, pack domain.PackRef) (time.Time, error) {
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return time.Time{}, err
 	}
+	var packCol *string
+	if !pack.IsZero() {
+		s := pack.String()
+		packCol = &s
+	}
 	var at time.Time
-	err = tx.QueryRow(ctx, `INSERT INTO ontology_declarations (version, namespace, declarations, author)
-		VALUES ($1, $2, $3, $4) RETURNING created_at`, version, namespace, raw, author).Scan(&at)
+	err = tx.QueryRow(ctx, `INSERT INTO ontology_declarations (version, namespace, declarations, author, pack)
+		VALUES ($1, $2, $3, $4, $5) RETURNING created_at`, version, namespace, raw, author, packCol).Scan(&at)
 	return at.UTC(), err
 }
 
@@ -409,6 +429,22 @@ type applyCheck func(cur *domain.OntologySnapshot, changes []domain.OntologyChan
 // apply is Apply with an optional check: one body, so a draft's apply runs the
 // same classification, breaking refusal, validation and write as an operator's.
 func (o *Ontology) apply(ctx context.Context, namespace string, change domain.OntologyDoc, author string, dryRun bool, check applyCheck) (domain.OntologyApplyResult, error) {
+	return o.applyAs(ctx, namespace, change, author, domain.PackRef{}, dryRun, check)
+}
+
+// ApplyFromPackage implements domain.OntologyPackages: Apply, with the package
+// version recorded on the declarations version it writes (ADR-0172 D3, D11).
+// A malformed or zero pack is refused before anything is classified.
+func (o *Ontology) ApplyFromPackage(ctx context.Context, namespace string, change domain.OntologyDoc, author string, pack domain.PackRef, dryRun bool) (domain.OntologyApplyResult, error) {
+	if err := pack.Validate(); err != nil {
+		return domain.OntologyApplyResult{}, fmt.Errorf("%w: %w", domain.ErrOntologyChangeRefused, err)
+	}
+	return o.applyAs(ctx, namespace, change, author, pack, dryRun, nil)
+}
+
+// applyAs is the one body of every declarations change; pack is the change's
+// package provenance, zero when it is not from a package.
+func (o *Ontology) applyAs(ctx context.Context, namespace string, change domain.OntologyDoc, author string, pack domain.PackRef, dryRun bool, check applyCheck) (domain.OntologyApplyResult, error) {
 	ns := orDefault(namespace)
 	if ns == domain.OntologyBaseNamespace {
 		return domain.OntologyApplyResult{}, fmt.Errorf("%w: namespace %q holds the boot declarations; "+
@@ -471,7 +507,7 @@ func (o *Ontology) apply(ctx context.Context, namespace string, change domain.On
 			"(changed by another process); restart to reload", domain.ErrOntologyChangeRefused, ns, latest, cur.Version)
 	}
 	version := maxVersion + 1
-	createdAt, err := insertRow(ctx, tx, version, ns, change, author)
+	createdAt, err := insertRow(ctx, tx, version, ns, change, author, pack)
 	if err != nil {
 		return res, err
 	}
@@ -489,7 +525,7 @@ func (o *Ontology) apply(ctx context.Context, namespace string, change domain.On
 	if err := tx.Commit(ctx); err != nil {
 		return res, err
 	}
-	o.swap(ns, snap, row{version: version, namespace: ns, doc: change, createdAt: createdAt})
+	o.swap(ns, snap, row{version: version, namespace: ns, doc: change, createdAt: createdAt, author: author, pack: pack})
 	res.Version, res.Applied = version, true
 	if err := o.rebuild(ctx, stale); err != nil {
 		// The change is applied; the rows of a stale table are rebuilt on the

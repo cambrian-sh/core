@@ -132,10 +132,13 @@ func (s *Substrate) LinkReview(observers ...domain.LinkObserver) operator.LinkWr
 // Ontology is the live ontology declarations as the kernel composes them
 // (ADR-0149 D2): Live is what the substrate stores take (NewSubstrate's kinds and
 // relations), Seam is what plugins get (KernelServices.Ontology), with the
-// violations report scoped by the authorizer.
+// violations report scoped by the authorizer. Packages is what the premium
+// package manager gets (KernelServices.OntologyPackages, ADR-0172 D11): Apply
+// with pack@version provenance and the provenance reads.
 type Ontology struct {
-	Live *ontology.Ontology
-	Seam domain.Ontology
+	Live     *ontology.Ontology
+	Seam     domain.Ontology
+	Packages domain.OntologyPackages
 }
 
 // LoadOntology seeds and loads the live declarations over pool: seed is what code
@@ -148,7 +151,7 @@ func LoadOntology(ctx context.Context, pool *pgxpool.Pool, seed domain.OntologyD
 	if err != nil {
 		return Ontology{}, err
 	}
-	return Ontology{Live: live, Seam: authz.ScopedOntology(authorizer, live, slog.Default())}, nil
+	return Ontology{Live: live, Seam: authz.ScopedOntology(authorizer, live, slog.Default()), Packages: live}, nil
 }
 
 // Ingestor composes evidence capture over this substrate (ADR-0105): the bytes
