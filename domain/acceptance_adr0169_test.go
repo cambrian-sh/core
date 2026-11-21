@@ -17,11 +17,15 @@ package domain
 //
 // A pending test skips naming the M8 ticket that turns it green; with
 // CAMBRIAN_ACCEPTANCE_RED=1 it runs on and fails: U5 is a real assertion over
-// today's ActionState table, U1 an explicit failure (no declaration type yet).
+// today's ActionState table. U1 runs (ENG-2527 built the declaration type).
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
+	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -44,12 +48,81 @@ func a9Pending(t *testing.T, ticket, missing string) {
 // confirmation predicate (an A3 rule), compensation path; a missing
 // confirmation predicate is refused (D1).
 func TestA9_U1_ActionTypeDeclarationValidates(t *testing.T) {
-	a9Pending(t, a9T2, "no ActionType declaration in core")
-	// Intended: a complete declaration (id, version, the fields above,
-	// confirmation deadline, preconditions as A3 rule ids) validates; removing
-	// each required field in turn is refused naming the field; a declaration
-	// without a confirmation predicate is refused with a sentinel error.
-	t.Fatal("ADR-0169 U1: no action-type declaration type")
+	complete := func() ActionType {
+		return ActionType{
+			ID: "expedite_order", Version: 1,
+			IntendedOutcome: "the order ships by its promised date",
+			Operations: []ActionOperation{{Name: "sale.order.write",
+				ParameterSchema: json.RawMessage(`{"type":"object","properties":{"commitment_date":{"type":"string"}}}`)}},
+			AffectedKinds:         []string{"order"},
+			CostModel:             ActionCostModel{Basis: "fixed", Amount: 40, Currency: "EUR"},
+			RequiredPermissions:   []string{"sales.order.edit"},
+			ExpectedTransitions:   []ActionTransition{{Kind: "order", Property: "commitment_date", To: "requested"}},
+			Cancellation:          "before dispatch: withdraw; after: none",
+			RiskClass:             "moderate",
+			HazardClass:           "none",
+			ConfirmationPredicate: "order.commitment_date_matches",
+			ConfirmationDeadline:  2 * time.Hour,
+			Compensation:          "restore_commitment_date",
+			Preconditions:         []string{"order.not_shipped"},
+		}
+	}
+	if err := complete().Validate(); err != nil {
+		t.Fatalf("a complete declaration is refused: %v", err)
+	}
+	if got := complete().Key(); got != "expedite_order@1" {
+		t.Errorf("key = %q", got)
+	}
+	// Without a confirmation predicate: the sentinel, whatever else is there.
+	a := complete()
+	a.ConfirmationPredicate = "  "
+	if err := a.Validate(); !errors.Is(err, ErrActionTypeNoConfirmation) || !errors.Is(err, ErrActionTypeInvalid) {
+		t.Fatalf("no confirmation predicate: %v, want ErrActionTypeNoConfirmation", err)
+	}
+	// Each required field removed in turn is refused, naming the field.
+	for field, drop := range map[string]func(*ActionType){
+		"id":                             func(a *ActionType) { a.ID = "" },
+		"version":                        func(a *ActionType) { a.Version = 0 },
+		"intended_outcome":               func(a *ActionType) { a.IntendedOutcome = "" },
+		"operations":                     func(a *ActionType) { a.Operations = nil },
+		"operations[0].name":             func(a *ActionType) { a.Operations[0].Name = "" },
+		"operations[0].parameter_schema": func(a *ActionType) { a.Operations[0].ParameterSchema = nil },
+		"affected_kinds":                 func(a *ActionType) { a.AffectedKinds = nil },
+		"affected_kinds[0]":              func(a *ActionType) { a.AffectedKinds = []string{"Order/X"} },
+		"cost_model":                     func(a *ActionType) { a.CostModel = ActionCostModel{} },
+		"required_permissions":           func(a *ActionType) { a.RequiredPermissions = nil },
+		"expected_transitions":           func(a *ActionType) { a.ExpectedTransitions = nil },
+		"expected_transitions[0]":        func(a *ActionType) { a.ExpectedTransitions[0].Property = "" },
+		"cancellation":                   func(a *ActionType) { a.Cancellation = "" },
+		"risk_class":                     func(a *ActionType) { a.RiskClass = "" },
+		"hazard_class":                   func(a *ActionType) { a.HazardClass = "" },
+		"confirmation_deadline":          func(a *ActionType) { a.ConfirmationDeadline = 0 },
+		"compensation":                   func(a *ActionType) { a.Compensation = "" },
+		"preconditions[0]":               func(a *ActionType) { a.Preconditions = []string{""} },
+	} {
+		a := complete()
+		drop(&a)
+		err := a.Validate()
+		if !errors.Is(err, ErrActionTypeInvalid) || errors.Is(err, ErrActionTypeNoConfirmation) {
+			t.Errorf("without %s: %v, want ErrActionTypeInvalid", field, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), field+":") {
+			t.Errorf("without %s: %q does not name the field", field, err)
+		}
+	}
+	// A cost declared by an estimating method instead of a fixed amount.
+	m := complete()
+	m.CostModel = ActionCostModel{Basis: "estimated", Method: "expedite_cost@2"}
+	if err := m.Validate(); err != nil {
+		t.Errorf("a method-estimated cost is refused: %v", err)
+	}
+	// Preconditions are optional.
+	p := complete()
+	p.Preconditions = nil
+	if err := p.Validate(); err != nil {
+		t.Errorf("no preconditions is refused: %v", err)
+	}
 }
 
 // U5 Lifecycle: only the transitions of D5 are allowed; a timeout after the
