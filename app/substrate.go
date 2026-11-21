@@ -67,10 +67,14 @@ func (s *Substrate) ObjectsSeam(authorizer domain.Authorizer) domain.Objects {
 // for a namespace: the kernel passes its live ontology (ADR-0149 D2), a test or a
 // tool may pass fixed registries. Either way they were validated by their own
 // constructors before they get here.
-func NewSubstrate(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.RelationSource) *Substrate {
+//
+// repair are the plugins' "inputs repaired" participants (Registry.
+// AddInputsRepairedParticipant): a mapping repair's retirement marks their
+// records in its own transaction, as it marks run-ledger entries (ADR-0161 D10).
+func NewSubstrate(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.RelationSource, repair ...domain.InputsRepairedParticipant) *Substrate {
 	s := &Substrate{
 		Evidence:  postgres.NewPgEvidenceStore(pool),
-		Events:    postgres.NewPgEventStore(pool, kinds),
+		Events:    postgres.NewPgEventStore(pool, kinds, postgres.WithRepairParticipants(repair...)),
 		Knowledge: postgres.NewPgKnowledgeStore(pool, kinds),
 		Entities:  postgres.NewPgEntityStore(pool, kinds),
 		Links:     postgres.NewPgLinkStore(pool, relations),

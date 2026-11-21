@@ -239,6 +239,7 @@ type Registry struct {
 	hookObs          []domain.HookObserver
 	transformers     []domain.EvidenceTransformer
 	erasureParts     []domain.ErasureParticipant
+	repairParts      []domain.InputsRepairedParticipant
 	erasureObs       []domain.ErasureObserver
 	erasureTails     []domain.ErasureTailStep
 	kinds            []domain.KindSpec
@@ -736,6 +737,17 @@ func (r *Registry) AddErasureParticipant(p domain.ErasureParticipant) {
 	}
 }
 
+// AddInputsRepairedParticipant registers a plugin's participant in a mapping
+// repair's retirement transaction (ADR-0161 D10): it marks the plugin's own
+// records that cite a (source, mapping revision) the repair replaced, as the
+// event store marks run-ledger entries. Add-many. Failing the participant
+// fails (rolls back) the retirement.
+func (r *Registry) AddInputsRepairedParticipant(p domain.InputsRepairedParticipant) {
+	if p != nil {
+		r.repairParts = append(r.repairParts, p)
+	}
+}
+
 // AddErasureObserver registers a receiver for every executed erasure's content-free
 // receipt, after commit (ADR-0137 D8). Add-many. MUST return promptly, MUST NOT panic.
 func (r *Registry) AddErasureObserver(o domain.ErasureObserver) {
@@ -1224,6 +1236,7 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 	// Erasure participants and observers (ADR-0137 S7/D8): participants appended in
 	// registration order; observers fan out like the other observer seams.
 	opts.ErasureParticipants = append(opts.ErasureParticipants, reg.erasureParts...)
+	opts.InputsRepairedParticipants = append(opts.InputsRepairedParticipants, reg.repairParts...)
 	opts.ErasureTailSteps = append(opts.ErasureTailSteps, reg.erasureTails...)
 	if len(reg.erasureObs) > 0 {
 		fan := make(domain.MultiErasureObserver, 0, len(reg.erasureObs)+1)

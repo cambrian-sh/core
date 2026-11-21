@@ -21,6 +21,26 @@ import (
 type PgEventStore struct {
 	pool  *pgxpool.Pool
 	kinds domain.KindSource
+	// repair are the plugins' "inputs repaired" participants, run inside a
+	// superseded retirement's transaction (ADR-0161 D10; WithRepairParticipants).
+	repair []domain.InputsRepairedParticipant
+}
+
+// EventStoreOption configures a PgEventStore at construction.
+type EventStoreOption func(*PgEventStore)
+
+// WithRepairParticipants adds plugin participants (app.Registry.
+// AddInputsRepairedParticipant) that mark their own records built on rows a
+// mapping repair replaces, in the retirement's transaction. nil ones are
+// skipped.
+func WithRepairParticipants(ps ...domain.InputsRepairedParticipant) EventStoreOption {
+	return func(s *PgEventStore) {
+		for _, p := range ps {
+			if p != nil {
+				s.repair = append(s.repair, p)
+			}
+		}
+	}
 }
 
 // ObservationKind is the reserved registry kind observations about an entity of
@@ -29,11 +49,15 @@ const ObservationKind = domain.ObservationKind
 
 // NewPgEventStore wraps an existing pool. kinds is the live ontology or a fixed
 // *domain.KindRegistry; nil means no declared kinds.
-func NewPgEventStore(pool *pgxpool.Pool, kinds domain.KindSource) *PgEventStore {
+func NewPgEventStore(pool *pgxpool.Pool, kinds domain.KindSource, opts ...EventStoreOption) *PgEventStore {
 	if kinds == nil {
 		kinds = (*domain.KindRegistry)(nil)
 	}
-	return &PgEventStore{pool: pool, kinds: kinds}
+	s := &PgEventStore{pool: pool, kinds: kinds}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 var _ domain.EventStore = (*PgEventStore)(nil)
@@ -608,7 +632,7 @@ func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace st
 	// "inputs repaired" in this transaction, so no repair path can retire
 	// without marking. A source-side deletion is not a repair.
 	if n > 0 && reason == domain.RetireSuperseded {
-		if _, err := markInputsRepairedTx(ctx, tx, namespace, k, retiredBy); err != nil {
+		if _, err := markInputsRepairedTx(ctx, tx, namespace, k, retiredBy, s.repair); err != nil {
 			return 0, err
 		}
 	}

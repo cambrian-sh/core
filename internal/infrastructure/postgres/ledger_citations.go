@@ -101,12 +101,50 @@ func (s *PgLedgerStore) fillCitedRevisions(ctx context.Context, entries []domain
 // retirement's own transaction, every ledger entry citing a (source, mapping
 // revision) whose rows the identities k name: a superseded retirement is a
 // mapping repair replacing those rows. Entries already marked keep their first
-// mark. by is the retirement's retired_by ("mapping_revision:<n>"). Returns how
-// many entries it marked.
-func markInputsRepairedTx(ctx context.Context, tx pgx.Tx, namespace string, k identityKeys, by string) (int64, error) {
+// mark. by is the retirement's retired_by ("mapping_revision:<n>").
+//
+// The same repaired pairs are then handed to the plugins' participants
+// (domain.InputsRepairedParticipant, e.g. premium's method citations), in the
+// same transaction: one lookup of what a repair replaced, every record built
+// on it marked or the retirement rolled back. Returns how many ledger entries
+// it marked.
+func markInputsRepairedTx(ctx context.Context, tx pgx.Tx, namespace string, k identityKeys, by string,
+	participants []domain.InputsRepairedParticipant) (int64, error) {
+	repaired, err := repairedRevisionsTx(ctx, tx, namespace, k)
+	if err != nil {
+		return 0, err
+	}
+	if len(repaired) == 0 {
+		return 0, nil
+	}
+	sources := make([]string, len(repaired))
+	revs := make([]int32, len(repaired))
+	for i, r := range repaired {
+		sources[i], revs[i] = r.Source, int32(r.Revision)
+	}
 	tag, err := tx.Exec(ctx, `
-WITH i AS (SELECT * FROM unnest($2::text[], $4::int[], $5::bytea[], $6::text[]) AS i(base, rev, key, txt)),
-repaired AS (
+UPDATE ledger_entries le SET inputs_repaired_at = now(), inputs_repaired_by = $2
+WHERE le.inputs_repaired_at IS NULL AND le.id IN (
+    SELECT c.entry_id FROM ledger_cited_revisions c
+    JOIN unnest($3::text[], $4::int[]) AS r(source, rev) ON c.source = r.source AND c.mapping_revision = r.rev
+    WHERE c.namespace_id = $1)`, namespace, by, sources, revs)
+	if err != nil {
+		return 0, fmt.Errorf("mark ledger inputs repaired: %w", err)
+	}
+	for _, p := range participants {
+		if _, err := p.MarkInputsRepaired(ctx, erasureTx{tx: tx}, namespace, repaired, by); err != nil {
+			return 0, fmt.Errorf("mark inputs repaired (%s): %w", p.Name(), err)
+		}
+	}
+	return tag.RowsAffected(), nil
+}
+
+// repairedRevisionsTx lists the (source, mapping revision) pairs the rows the
+// identities k name were written by, sorted.
+func repairedRevisionsTx(ctx context.Context, tx pgx.Tx, namespace string, k identityKeys) ([]domain.LedgerCitedRevision, error) {
+	rows, err := tx.Query(ctx, `
+WITH i AS (SELECT * FROM unnest($2::text[], $3::int[], $4::bytea[], $5::text[]) AS i(base, rev, key, txt))
+SELECT source, rev FROM (
     SELECT COALESCE(ev.source_id, '') AS source, o.mapping_revision AS rev
     FROM i JOIN observations o ON o.namespace_id = $1 AND `+identityMatchesKeys("o", "i")+`
     LEFT JOIN evidence ev ON ev.id = o.evidence_id
@@ -115,14 +153,19 @@ repaired AS (
     SELECT COALESCE(ev.source_id, ''), t.mapping_revision
     FROM i JOIN events t ON t.namespace_id = $1 AND `+identityMatchesKeys("t", "i")+`
     LEFT JOIN evidence ev ON ev.id = t.evidence_id
-    WHERE t.mapping_revision > 0)
-UPDATE ledger_entries le SET inputs_repaired_at = now(), inputs_repaired_by = $3
-WHERE le.inputs_repaired_at IS NULL AND le.id IN (
-    SELECT c.entry_id FROM ledger_cited_revisions c JOIN repaired r
-      ON c.source = r.source AND c.mapping_revision = r.rev
-    WHERE c.namespace_id = $1)`, namespace, k.bases, by, k.revs, k.keys, k.texts)
+    WHERE t.mapping_revision > 0) x
+ORDER BY source, rev`, namespace, k.bases, k.revs, k.keys, k.texts)
 	if err != nil {
-		return 0, fmt.Errorf("mark ledger inputs repaired: %w", err)
+		return nil, fmt.Errorf("repaired revisions: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	defer rows.Close()
+	var out []domain.LedgerCitedRevision
+	for rows.Next() {
+		var r domain.LedgerCitedRevision
+		if err := rows.Scan(&r.Source, &r.Revision); err != nil {
+			return nil, fmt.Errorf("repaired revisions: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

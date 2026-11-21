@@ -196,6 +196,12 @@ type Options struct {
 	// erase transaction, before the evidence rows go (S7: premium ingress studio).
 	// Plugins contribute through Registry.AddErasureParticipant. OSS default nil.
 	ErasureParticipants []domain.ErasureParticipant
+	// InputsRepairedParticipants mark a plugin's own records built on object
+	// reads (premium's method citations) when a mapping repair replaces the
+	// rows behind them, inside the retirement transaction, as run-ledger
+	// entries are marked (ADR-0161 D10). Plugins contribute through
+	// Registry.AddInputsRepairedParticipant. OSS default nil.
+	InputsRepairedParticipants []domain.InputsRepairedParticipant
 	// ErasureObserver receives every executed erasure's content-free receipt after
 	// commit (ADR-0137 D8: the premium signed receipt). Plugins contribute through
 	// Registry.AddErasureObserver (fanned into one). OSS default nil — the OSS record

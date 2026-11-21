@@ -75,6 +75,27 @@ type LedgerReadCitation struct {
 // bound keeps the first ones and its stated revisions.
 const CitationMaxEntities = 2000
 
+// InputsRepairedParticipant marks a plugin's own records that cite object
+// reads (premium's method citations, ADR-0164 D5) when a mapping repair
+// replaces the rows they were built from: the same "inputs repaired" mark the
+// event store puts on run-ledger entries (ADR-0161 D10), handed to plugins
+// whose records live outside the ledger. Add-many (app.Registry.
+// AddInputsRepairedParticipant).
+//
+// It runs INSIDE the retirement transaction, after the ledger entries are
+// marked, so no repair path can retire rows without marking; returning an
+// error rolls the retirement back. repaired lists every (source, mapping
+// revision) the retired rows were written by (non-empty, sorted); by is the
+// retirement's retired_by ("mapping_revision:<n>"). A participant marks only
+// records citing one of those pairs and keeps a record's first mark.
+type InputsRepairedParticipant interface {
+	// Name identifies the participant in errors and logs.
+	Name() string
+	// MarkInputsRepaired marks the participant's records through tx and
+	// returns how many it newly marked.
+	MarkInputsRepaired(ctx context.Context, tx ErasureTx, namespace string, repaired []LedgerCitedRevision, by string) (int64, error)
+}
+
 // LedgerInputsRepaired marks an entry whose cited inputs were written by a
 // mapping revision that a repair has since replaced (ADR-0161 D10). By names
 // the repair (the retirement's retired_by, "mapping_revision:<n>").

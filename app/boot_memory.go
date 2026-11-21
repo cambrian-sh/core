@@ -69,7 +69,7 @@ func (b *kernelBuild) buildSubstrate() error {
 	// ADR-0147 D15: the substrate's stores and its one query plane, composed
 	// through app.NewSubstrate — the same function premium's end-to-end tests
 	// build them with, so there is one construction path.
-	substrate := NewSubstrate(vec.Pool(), onto, onto)
+	substrate := NewSubstrate(vec.Pool(), onto, onto, opts.InputsRepairedParticipants...)
 	knowledgeStore := substrate.Knowledge
 	factReader := postgres.NewPgFactItemReader(knowledgeStore, "default", cfg.Embedder.Model, cfg.Embedder.Dimensions)
 	// ADR-0138 document lifecycle over the knowledge store's pool. It also owns the
