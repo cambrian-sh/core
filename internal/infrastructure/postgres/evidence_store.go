@@ -299,7 +299,8 @@ func getEvidence(ctx context.Context, q rowQuerier, id domain.EvidenceID) (*doma
 // LatestBySourceKey returns the newest evidence row for one source artifact, or
 // nil when the source never sent that key (ADR-0147 D7). Newest is INGEST
 // order: source_revision is a content digest and orders nothing.
-// idx_evidence_source (namespace_id, source_id, source_key) serves the lookup.
+// The unique evidence_source_revision_unique (namespace_id, source_id, source_key,
+// source_revision) serves the lookup through its leading prefix (migration 0077).
 func (s *PgEvidenceStore) LatestBySourceKey(ctx context.Context, namespace, sourceID, sourceKey string) (*domain.Evidence, error) {
 	return latestEvidenceBySourceKey(ctx, s.pool, namespace, sourceID, sourceKey)
 }
