@@ -495,6 +495,22 @@ func classifyDimensions(ov, nv ValueSpec, populated func() bool, subject string,
 	if ov.Freshness != nv.Freshness {
 		add(ChangeAdditive, subject, "freshness %q -> %q", ov.Freshness, nv.Freshness)
 	}
+	if ou, nu := uncertaintyKey(ov.MeasurementUncertainty), uncertaintyKey(nv.MeasurementUncertainty); ou != nu {
+		add(ChangeAdditive, subject, "measurement uncertainty %s -> %s", ou, nu)
+	}
+}
+
+// uncertaintyKey names a declared measurement uncertainty for a change
+// report. Declaring or changing it re-interprets no stored value (it only
+// states how precise they are), so the change is additive (ADR-0164 D1).
+func uncertaintyKey(u *PropertyUncertainty) string {
+	if u == nil {
+		return "none"
+	}
+	if u.Kind == PropertyUncertaintyExpanded {
+		return fmt.Sprintf("%s(k=%g) %g", u.Kind, u.K, u.Value)
+	}
+	return fmt.Sprintf("%s %g", u.Kind, u.Value)
 }
 
 func originKey(o *PropertyOrigin) string {

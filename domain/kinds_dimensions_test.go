@@ -129,3 +129,61 @@ func TestStampNewNumberAggregation(t *testing.T) {
 		t.Error("StampNewNumberAggregation modified its input")
 	}
 }
+
+// ADR-0164 D1: a property may declare its measurement uncertainty (standard,
+// expanded with k, tolerance); the registry refuses one it cannot read, and the
+// JSON form round-trips.
+func TestNewKindRegistry_ValidatesMeasurementUncertainty(t *testing.T) {
+	spec := func(v ValueSpec) []KindSpec {
+		return []KindSpec{{Kind: "k", Predicates: map[string]ValueSpec{"x": v}}}
+	}
+	for name, u := range map[string]PropertyUncertainty{
+		"standard":  {Kind: PropertyUncertaintyStandard, Value: 0.002},
+		"expanded":  {Kind: PropertyUncertaintyExpanded, Value: 0.004, K: 2},
+		"tolerance": {Kind: PropertyUncertaintyTolerance, Value: 0.01},
+	} {
+		u := u
+		if _, err := NewKindRegistry(spec(ValueSpec{Type: "number", MeasurementUncertainty: &u}), nil); err != nil {
+			t.Errorf("%s refused: %v", name, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		v    ValueSpec
+		want string
+	}{
+		"on text":            {ValueSpec{Type: "text", MeasurementUncertainty: &PropertyUncertainty{Kind: "standard", Value: 1}}, "only valid on a number"},
+		"unknown kind":       {ValueSpec{Type: "number", MeasurementUncertainty: &PropertyUncertainty{Kind: "vibes", Value: 1}}, "unknown measurement uncertainty kind"},
+		"expanded without k": {ValueSpec{Type: "number", MeasurementUncertainty: &PropertyUncertainty{Kind: "expanded", Value: 1}}, "coverage factor k > 0"},
+		"k on standard":      {ValueSpec{Type: "number", MeasurementUncertainty: &PropertyUncertainty{Kind: "standard", Value: 1, K: 2}}, "only valid on an expanded"},
+		"zero value":         {ValueSpec{Type: "number", MeasurementUncertainty: &PropertyUncertainty{Kind: "tolerance"}}, "positive finite"},
+		"negative value":     {ValueSpec{Type: "decimal", MeasurementUncertainty: &PropertyUncertainty{Kind: "standard", Value: -1}}, "positive finite"},
+	} {
+		_, err := NewKindRegistry(spec(tc.v), nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want one naming %q", name, err, tc.want)
+		}
+	}
+	in := `{"type":"number","measurement_uncertainty":{"kind":"expanded","value":0.004,"k":2}}`
+	var v ValueSpec
+	if err := json.Unmarshal([]byte(in), &v); err != nil {
+		t.Fatal(err)
+	}
+	if u := v.MeasurementUncertainty; u == nil || u.Kind != "expanded" || u.Value != 0.004 || u.K != 2 {
+		t.Fatalf("decoded %+v", v.MeasurementUncertainty)
+	}
+	if out, _ := json.Marshal(v); string(out) != in {
+		t.Errorf("round trip = %s", out)
+	}
+}
+
+// Declaring or changing a measurement uncertainty re-interprets no stored
+// value, so the change is additive even on a populated property.
+func TestClassify_MeasurementUncertaintyIsAdditive(t *testing.T) {
+	old := OntologyDoc{Kinds: []KindSpec{{Kind: "part", Predicates: map[string]ValueSpec{"d": {Type: "number"}}}}}
+	nw := OntologyDoc{Kinds: []KindSpec{{Kind: "part", Predicates: map[string]ValueSpec{"d": {Type: "number",
+		MeasurementUncertainty: &PropertyUncertainty{Kind: PropertyUncertaintyExpanded, Value: 0.004, K: 2}}}}}}
+	changes := ClassifyOntologyChangeWith(old, nw, func(string, string) bool { return true })
+	if len(changes) != 1 || changes[0].Class != ChangeAdditive || !strings.Contains(changes[0].Detail, "measurement uncertainty none -> expanded(k=2) 0.004") {
+		t.Fatalf("changes = %+v", changes)
+	}
+}

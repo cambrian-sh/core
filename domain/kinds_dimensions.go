@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -119,6 +120,51 @@ type Quantity struct {
 	Reference map[string]string `json:"reference,omitempty"`
 }
 
+// Property measurement uncertainty kinds (PropertyUncertainty.Kind, ADR-0164 D1).
+const (
+	// PropertyUncertaintyStandard: a standard uncertainty (one standard
+	// deviation of the measurement).
+	PropertyUncertaintyStandard = "standard"
+	// PropertyUncertaintyExpanded: an expanded uncertainty U = k * u with its
+	// coverage factor k.
+	PropertyUncertaintyExpanded = "expanded"
+	// PropertyUncertaintyTolerance: a tolerance half-width (the value lies
+	// within plus or minus Value).
+	PropertyUncertaintyTolerance = "tolerance"
+)
+
+// PropertyUncertainty is a property's declared measurement uncertainty
+// (ADR-0164 D1): how far a stored value may be from the true one because of
+// how it was measured. Value is in the property's unit; K is the coverage
+// factor of an expanded uncertainty and zero for the other kinds.
+type PropertyUncertainty struct {
+	Kind  string  `json:"kind"`
+	Value float64 `json:"value"`
+	K     float64 `json:"k,omitempty"`
+}
+
+// validate refuses an uncertainty that cannot be read: an unknown kind, a
+// value that is not a positive finite number, a coverage factor missing on an
+// expanded uncertainty or present on another kind.
+func (u *PropertyUncertainty) validate() error {
+	switch u.Kind {
+	case PropertyUncertaintyStandard, PropertyUncertaintyTolerance:
+		if u.K != 0 {
+			return fmt.Errorf("a coverage factor k is only valid on an expanded uncertainty, not %q", u.Kind)
+		}
+	case PropertyUncertaintyExpanded:
+		if !(u.K > 0) || math.IsInf(u.K, 0) {
+			return fmt.Errorf("an expanded uncertainty names its coverage factor k > 0")
+		}
+	default:
+		return fmt.Errorf("unknown measurement uncertainty kind %q (standard, expanded, tolerance)", u.Kind)
+	}
+	if !(u.Value > 0) || math.IsInf(u.Value, 0) {
+		return fmt.Errorf("a measurement uncertainty is a positive finite number in the property's unit (got %v)", u.Value)
+	}
+	return nil
+}
+
 // IsNumeric reports whether the spec declares a number or a decimal — the
 // types aggregation, quantity and the numeric metrics apply to.
 func (v ValueSpec) IsNumeric() bool { return v.Type == "number" || v.Type == ValueTypeDecimal }
@@ -207,6 +253,14 @@ func validateDimensions(kind, pred string, v ValueSpec, preds map[string]ValueSp
 		}
 		if strings.TrimSpace(q.Kind) == "" {
 			return fmt.Errorf("%s: a quantity names its kind (length, mass, temperature, …)", where)
+		}
+	}
+	if u := v.MeasurementUncertainty; u != nil {
+		if !v.IsNumeric() {
+			return fmt.Errorf("%s: a measurement uncertainty is only valid on a number or decimal property, not %q", where, v.Type)
+		}
+		if err := u.validate(); err != nil {
+			return fmt.Errorf("%s: %w", where, err)
 		}
 	}
 	if v.Freshness != "" {

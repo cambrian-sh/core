@@ -66,6 +66,12 @@ type ValueSpec struct {
 	// Freshness is the maximum age of the winning value (a Go duration,
 	// "24h"); "" = no limit. Read by the freshness check (D9, M1-T10).
 	Freshness string `json:"freshness,omitempty"`
+	// MeasurementUncertainty is the property's declared measurement
+	// uncertainty (ADR-0164 D1, the field ADR-0161 D1 deferred): standard,
+	// expanded with its coverage factor k, or a tolerance half-width, in the
+	// property's unit. nil = not declared. Methods carry it into their results
+	// as measurement uncertainty; it changes no validation of written values.
+	MeasurementUncertainty *PropertyUncertainty `json:"measurement_uncertainty,omitempty"`
 }
 
 // KindSpec declares one kind's shape: which predicates it may carry, with what
