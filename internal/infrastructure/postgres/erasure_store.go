@@ -679,8 +679,10 @@ func (s *PgErasureStore) eraseEvidenceRows(ctx context.Context, run *erasureRun,
 		// A link goes when its cited evidence OR any evidence it was derived from
 		// is erased (ENG-2032): an identity producer's proposal, and the
 		// confirmation inheriting it, record their supporting rows, so "E-17 same_as
-		// P" does not outlive a forgotten row it was built from. Served by
-		// idx_links_supporting_evidence (0056).
+		// P" does not outlive a forgotten row it was built from. Served by a
+		// BitmapOr of idx_links_evidence and the whole-table GIN
+		// idx_links_supporting_evidence (0085; the 0056 GIN was partial on
+		// supporting_evidence <> '{}', which `&&` cannot prove, so it never served).
 		{eraseLinks, `DELETE FROM links WHERE evidence_id = ANY(evidence_id_keys($1::text[])) OR supporting_evidence && evidence_id_keys($1::text[])`},
 		{eraseEvidenceOutbox, `DELETE FROM evidence_outbox WHERE evidence_id = ANY(evidence_id_keys($1::text[]))`},
 		{eraseEvidence, `DELETE FROM evidence WHERE id = ANY(evidence_id_keys($1::text[]))`},
