@@ -183,6 +183,41 @@ func declVersionOf(kinds domain.KindSource, ns string) int64 {
 // declarations, the logical source and learned time from the evidence row,
 // the declarations version.
 func (t *pgTypedRowTx) RecordOntologyChanges(ctx context.Context, changes []domain.ObjectChange) error {
+	if t.emitted == nil {
+		t.emitted = emittedSet{}
+	}
+	return recordObjectChangesTx(ctx, t.tx, t.s.kinds, ontologyKeyTypedRow, changes, t.emitted)
+}
+
+// emittedSet maps "<namespace>|<object>" to the key of the event a typed-row
+// transaction already wrote for that object: a later emitter in the same
+// transaction (a retirement or reinstatement of the delivery's other rows)
+// adds its properties to that event instead of writing a second one — one
+// event per changed object per write (ADR-0168 D1).
+type emittedSet map[string]string
+
+// Key families of the object-change events (the first part of the event key).
+const (
+	ontologyKeyTypedRow  = "typed_row"
+	ontologyKeyRetire    = "retire"
+	ontologyKeyReinstate = "reinstate"
+	ontologyKeyRederive  = "knowledge_rederive"
+	ontologyKeyErase     = "erase"
+)
+
+// recordObjectChangesTx is the one function every writer that names the
+// objects it changed goes through (ADR-0168 D1): the projector's typed-row
+// transaction, a standalone typed-row write, a retirement or reinstatement,
+// a knowledge re-derivation and an erasure. It fills what the writer cannot
+// know — the object kind from the declarations, the logical source and
+// learned time from the evidence row, the declarations version — and writes
+// the events with insertOntologyEvents in tx. keyKind keeps the families'
+// keys apart.
+//
+// seen (nil outside a typed-row transaction) holds the objects this
+// transaction already has an event for; their new properties are merged into
+// that event, and every object written is added.
+func recordObjectChangesTx(ctx context.Context, tx pgx.Tx, kinds domain.KindSource, keyKind string, changes []domain.ObjectChange, seen emittedSet) error {
 	if len(changes) == 0 {
 		return nil
 	}
@@ -206,7 +241,7 @@ func (t *pgTypedRowTx) RecordOntologyChanges(ctx context.Context, changes []doma
 			}
 			keys = append(keys, k)
 		}
-		rows, err := t.tx.Query(ctx, `SELECT 'ev_' || id::text, source_id, ingested_at FROM evidence WHERE id = ANY($1::uuid[])`, keys)
+		rows, err := tx.Query(ctx, `SELECT 'ev_' || id::text, source_id, ingested_at FROM evidence WHERE id = ANY($1::uuid[])`, keys)
 		if err != nil {
 			return fmt.Errorf("ontology change: read evidence: %w", err)
 		}
@@ -227,9 +262,17 @@ func (t *pgTypedRowTx) RecordOntologyChanges(ctx context.Context, changes []doma
 	evs := make([]domain.OntologyChangeEvent, 0, len(changes))
 	for _, c := range changes {
 		ns := orDefaultNamespace(c.NamespaceID)
+		if key, ok := seen[ns+"|"+c.ObjectID]; ok {
+			if _, err := tx.Exec(ctx, `UPDATE ontology_change_outbox SET changed_properties =
+					ARRAY(SELECT DISTINCT p FROM unnest(changed_properties || $2::text[]) AS p ORDER BY p)
+				WHERE event_key = $1`, key, domain.SortedProperties(c.Properties)); err != nil {
+				return fmt.Errorf("ontology change: merge into %s: %w", key, err)
+			}
+			continue
+		}
 		kind := c.Kind
 		if kind == "" {
-			k, err := ontologyKindOf(t.s.kinds, ns, c.ObjectID)
+			k, err := ontologyKindOf(kinds, ns, c.ObjectID)
 			if errors.Is(err, errNoKindStem) {
 				continue // not an ontology object: no event
 			}
@@ -240,15 +283,18 @@ func (t *pgTypedRowTx) RecordOntologyChanges(ctx context.Context, changes []doma
 		if src == "" {
 			src = in.source
 		}
+		if src == "" {
+			continue // no evidence behind it: not an evidence-backed write (ADR-0168 D1)
+		}
 		if learned.IsZero() {
 			learned = in.learned
 		}
 		decl := c.DeclVersion
 		if decl == 0 {
-			decl = declVersionOf(t.s.kinds, ns)
+			decl = declVersionOf(kinds, ns)
 		}
 		evs = append(evs, domain.OntologyChangeEvent{
-			Key:               domain.OntologyEventKey("typed_row", ns, c.WriteKey, c.ObjectID),
+			Key:               domain.OntologyEventKey(keyKind, ns, c.WriteKey, c.ObjectID),
 			NamespaceID:       ns,
 			ObjectID:          c.ObjectID,
 			Kind:              kind,
@@ -260,5 +306,13 @@ func (t *pgTypedRowTx) RecordOntologyChanges(ctx context.Context, changes []doma
 			DeclVersion:       decl,
 		})
 	}
-	return insertOntologyEvents(ctx, t.tx, evs)
+	if err := insertOntologyEvents(ctx, tx, evs); err != nil {
+		return err
+	}
+	if seen != nil {
+		for _, e := range evs {
+			seen[e.NamespaceID+"|"+e.ObjectID] = e.Key
+		}
+	}
+	return nil
 }

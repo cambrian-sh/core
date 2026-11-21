@@ -342,7 +342,7 @@ func (s *PgKnowledgeStore) PutAssessment(ctx context.Context, a domain.Assessmen
 		return false, tx.Commit(ctx) // replay: the verdict is already on record
 	}
 	for _, k := range keys {
-		if err := s.rederive(ctx, tx, ns, a.Kind, k.entity, k.actor); err != nil {
+		if err := s.rederiveEmitting(ctx, tx, ns, a.Kind, k.entity, k.actor, ontologyKeyRederive, nil, true, nil); err != nil {
 			return false, err
 		}
 	}
@@ -548,7 +548,7 @@ func (s *PgKnowledgeStore) rederiveOne(ctx context.Context, ns, kind string, k r
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, resolutionLockKey(ns, kind, k.entity, k.actor)); err != nil {
 		return err
 	}
-	if err := s.rederive(ctx, tx, ns, kind, k.entity, k.actor); err != nil {
+	if err := s.rederiveEmitting(ctx, tx, ns, kind, k.entity, k.actor, ontologyKeyRederive, nil, true, nil); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

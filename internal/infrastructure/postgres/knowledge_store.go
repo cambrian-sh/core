@@ -851,6 +851,16 @@ func (s *PgKnowledgeStore) EraseItemsTx(ctx context.Context, tx pgx.Tx, namespac
 		}
 	}
 
+	// The keys' resolution states before anything is deleted: the change an
+	// erasure makes is measured against them (rederiveEmitting below).
+	before := make(map[resolutionKey]string, len(sortedKeys))
+	for _, k := range sortedKeys {
+		st, err := resolutionState(ctx, tx, namespace, kind, k.entity, k.actor)
+		if err != nil {
+			return 0, err
+		}
+		before[k] = st
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_assessments WHERE input_item_ids && $1::text[]`, ids); err != nil {
 		return 0, err
 	}
@@ -868,8 +878,26 @@ func (s *PgKnowledgeStore) EraseItemsTx(ctx context.Context, tx pgx.Tx, namespac
 			return 0, fmt.Errorf("knowledge erase: sentinel: %w", err)
 		}
 	}
+	// ADR-0168 D1: every other entity whose resolution the erasure changed
+	// gets its event; an erased subject does not (naming it in a signal
+	// would outlive its erasure, ADR-0137).
+	erasedSubject := map[string]bool{}
+	for _, e := range sel.Entities {
+		erasedSubject[e] = true
+	}
+	if sel.ValueEntityRef != "" {
+		erasedSubject[sel.ValueEntityRef] = true
+	}
+	victimProps := map[string][]string{}
+	for _, v := range victims {
+		for _, val := range v.Values {
+			victimProps[v.EntityID] = append(victimProps[v.EntityID], val.Predicate)
+		}
+	}
 	for _, k := range sortedKeys {
-		if err := s.rederive(ctx, tx, namespace, kind, k.entity, k.actor); err != nil {
+		st := before[k]
+		props := victimProps[k.entity] // nil (a key an erased assessment cited) = the kind's predicates
+		if err := s.rederiveEmitting(ctx, tx, namespace, kind, k.entity, k.actor, ontologyKeyErase, props, !erasedSubject[k.entity], &st); err != nil {
 			return 0, err
 		}
 	}

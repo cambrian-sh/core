@@ -67,7 +67,15 @@ var _ domain.EventStore = (*PgEventStore)(nil)
 func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (id domain.EventID, inserted bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		id, inserted, err = s.recordEventTx(ctx, tx, ev)
-		return err
+		if err != nil || !inserted {
+			return err
+		}
+		// ADR-0168 D1: a standalone write emits its own ontology change
+		// events in its transaction (a typed-row transaction's writer names
+		// its changes itself, RecordOntologyChanges).
+		e := ev
+		e.ID = id
+		return recordObjectChangesTx(ctx, tx, s.kinds, ontologyKeyTypedRow, standaloneRowChanges(ctx, orDefaultNamespace(ev.NamespaceID), nil, &e), nil)
 	})
 	if err != nil {
 		return "", false, err
@@ -134,7 +142,11 @@ func (s *PgEventStore) recordEventTx(ctx context.Context, tx pgx.Tx, ev domain.E
 func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observation) (inserted bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		inserted, err = s.recordObservationTx(ctx, tx, ob, nil)
-		return err
+		if err != nil || !inserted {
+			return err
+		}
+		// ADR-0168 D1: as RecordEvent.
+		return recordObjectChangesTx(ctx, tx, s.kinds, ontologyKeyTypedRow, standaloneRowChanges(ctx, orDefaultNamespace(ob.NamespaceID), &ob, nil), nil)
 	})
 	if err != nil {
 		return false, err
@@ -588,7 +600,7 @@ func eventRoles(ctx context.Context, q pgxQuerier, eventIDs []string) (map[strin
 // one indexed lookup.
 func (s *PgEventStore) RetireRows(ctx context.Context, namespace string, sourceRefs []string, reason, retiredBy string) (n int, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		n, err = s.retireRowsTx(ctx, tx, namespace, sourceRefs, reason, retiredBy)
+		n, err = s.retireRowsTx(ctx, tx, namespace, sourceRefs, reason, retiredBy, nil)
 		return err
 	})
 	if err != nil {
@@ -597,7 +609,7 @@ func (s *PgEventStore) RetireRows(ctx context.Context, namespace string, sourceR
 	return n, nil
 }
 
-func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace string, sourceRefs []string, reason, retiredBy string) (int, error) {
+func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace string, sourceRefs []string, reason, retiredBy string, seen emittedSet) (int, error) {
 	switch reason {
 	case domain.RetireSuperseded, domain.RetireSourceDeleted:
 	default:
@@ -611,7 +623,7 @@ func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace st
 	namespace = orDefaultNamespace(namespace)
 	// Keyed on the identity's parts (ADR-0147 D17), as the typed rows are.
 	k := identityKeysOf(refs)
-	n, err := s.retirementTx(ctx, tx, namespace, k, `
+	n, err := s.retirementTx(ctx, tx, namespace, k, ontologyKeyRetire, reason, retiredBy, seen, `
 		WITH changed AS (
 			INSERT INTO typed_row_retirements (namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, reason, retired_by)
 			SELECT $1, i.base, i.rev, i.key, i.txt, $6, $7
@@ -622,7 +634,8 @@ func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace st
 			WHERE typed_row_retirements.reinstated_at IS NOT NULL
 			RETURNING namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, reason, retired_by, retired_at)
 		INSERT INTO typed_row_retirement_log (namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, kind, reason, retired_by, at)
-		SELECT namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, 'retire', reason, retired_by, retired_at FROM changed`,
+		SELECT namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, 'retire', reason, retired_by, retired_at FROM changed
+		RETURNING base_ref, mapping_revision, source_revision_key, source_revision_text, at`,
 		namespace, k.bases, k.revs, k.keys, k.texts, reason, retiredBy)
 	if err != nil {
 		return 0, fmt.Errorf("retire rows: %w", err)
@@ -640,16 +653,26 @@ func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace st
 }
 
 // retirementTx runs one retirement statement (it changes the current state and
-// appends the log entries; its row count is the log entries appended) and, in
-// the same transaction, re-derives the object rows of the entities whose
-// observations the identities name (ADR-0149 D3): a retired observation no
-// longer counts toward "current".
-func (s *PgEventStore) retirementTx(ctx context.Context, tx pgx.Tx, namespace string, k identityKeys, stmt string, args ...any) (int, error) {
-	tag, err := tx.Exec(ctx, stmt, args...)
+// appends the log entries, returning each appended entry's identity and time;
+// its count is the entries appended) and, in the same transaction, re-derives
+// the object rows of the entities whose observations the identities name
+// (ADR-0149 D3): a retired observation no longer counts toward "current". The
+// objects whose rows the statement changed get their ontology change events
+// in the same transaction (ADR-0168 D1; op is retire or reinstate).
+func (s *PgEventStore) retirementTx(ctx context.Context, tx pgx.Tx, namespace string, k identityKeys, op, reason, retiredBy string, seen emittedSet, stmt string, args ...any) (int, error) {
+	logRows, err := tx.Query(ctx, stmt, args...)
 	if err != nil {
 		return 0, err
 	}
-	affected := int(tag.RowsAffected())
+	changed, err := pgx.CollectRows(logRows, func(r pgx.CollectableRow) (retirementChange, error) {
+		var c retirementChange
+		err := r.Scan(&c.base, &c.rev, &c.key, &c.txt, &c.at)
+		return c, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	affected := len(changed)
 	if affected == 0 {
 		return 0, nil
 	}
@@ -667,6 +690,9 @@ func (s *PgEventStore) retirementTx(ctx context.Context, tx pgx.Tx, namespace st
 	if err := objects.ApplyStateTx(ctx, tx, s.kinds, namespace, entities...); err != nil {
 		return 0, err
 	}
+	if err := s.emitRetirementChanges(ctx, tx, namespace, op, reason, retiredBy, changed, seen); err != nil {
+		return 0, err
+	}
 	return affected, nil
 }
 
@@ -675,7 +701,7 @@ func (s *PgEventStore) retirementTx(ctx context.Context, tx pgx.Tx, namespace st
 // (ADR-0161 D5): the row counts again from now.
 func (s *PgEventStore) ReinstateRows(ctx context.Context, namespace string, sourceRefs []string) (n int, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		n, err = s.reinstateRowsTx(ctx, tx, namespace, sourceRefs)
+		n, err = s.reinstateRowsTx(ctx, tx, namespace, sourceRefs, nil)
 		return err
 	})
 	if err != nil {
@@ -684,7 +710,7 @@ func (s *PgEventStore) ReinstateRows(ctx context.Context, namespace string, sour
 	return n, nil
 }
 
-func (s *PgEventStore) reinstateRowsTx(ctx context.Context, tx pgx.Tx, namespace string, sourceRefs []string) (int, error) {
+func (s *PgEventStore) reinstateRowsTx(ctx context.Context, tx pgx.Tx, namespace string, sourceRefs []string, seen emittedSet) (int, error) {
 	refs := nonEmpty(sourceRefs) // fact_backfill_lister.go; an empty ref cannot be retired
 	if len(refs) == 0 {
 		return 0, nil
@@ -694,7 +720,7 @@ func (s *PgEventStore) reinstateRowsTx(ctx context.Context, tx pgx.Tx, namespace
 	// it ends, so the log alone tells which interval closed (ReinstateRows
 	// names no actor of its own).
 	k := identityKeysOf(refs)
-	n, err := s.retirementTx(ctx, tx, namespace, k, `
+	n, err := s.retirementTx(ctx, tx, namespace, k, ontologyKeyReinstate, "", "", seen, `
 		WITH changed AS (
 			UPDATE typed_row_retirements rt SET reinstated_at = now()
 			FROM unnest($2::text[], $3::int[], $4::bytea[], $5::text[]) AS i(base, rev, key, txt)
@@ -703,7 +729,8 @@ func (s *PgEventStore) reinstateRowsTx(ctx context.Context, tx pgx.Tx, namespace
 			RETURNING rt.namespace_id, rt.base_ref, rt.mapping_revision, rt.source_revision_key, rt.source_revision_text,
 				rt.reason, rt.retired_by, rt.reinstated_at)
 		INSERT INTO typed_row_retirement_log (namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, kind, reason, retired_by, at)
-		SELECT namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, 'reinstate', reason, retired_by, reinstated_at FROM changed`,
+		SELECT namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, 'reinstate', reason, retired_by, reinstated_at FROM changed
+		RETURNING base_ref, mapping_revision, source_revision_key, source_revision_text, at`,
 		namespace, k.bases, k.revs, k.keys, k.texts)
 	if err != nil {
 		return 0, fmt.Errorf("reinstate rows: %w", err)

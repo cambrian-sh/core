@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -166,6 +167,9 @@ type erasureRun struct {
 	// requestID is the erase request's id: the writer of record of the revision a
 	// memory-notes erase writes (content-free, and it names the receipt).
 	requestID string
+	// subjects are the entities the request erases by name: no ontology change
+	// event names them (a signal would outlive the erasure, ADR-0137).
+	subjects map[string]bool
 	// ledgerChecked/hasLedger cache whether ledger_entries exists (a kernel
 	// with the ledger off may never have migrated past 0034… it always has).
 	ledgerChecked, hasLedger bool
@@ -212,7 +216,11 @@ func (s *PgErasureStore) Erase(ctx context.Context, req domain.ErasureRequest) (
 		return rec, tx.Commit(ctx)
 	}
 
-	run := &erasureRun{tx: tx, counts: map[string]int{}, cids: map[string]bool{}, bodies: map[string]bool{}, requestID: id}
+	run := &erasureRun{tx: tx, counts: map[string]int{}, cids: map[string]bool{}, bodies: map[string]bool{}, requestID: id,
+		subjects: map[string]bool{}}
+	for _, e := range req.Selector.EntityRefs {
+		run.subjects[strings.TrimPrefix(e, "entity:")] = true
+	}
 	matched, err := s.eraseTx(ctx, run, req.Selector)
 	if err != nil {
 		return domain.ErasureReceipt{}, err
@@ -631,6 +639,12 @@ func (s *PgErasureStore) eraseEvidence(ctx context.Context, run *erasureRun, evi
 	if err := obsRows.Err(); err != nil {
 		return err
 	}
+	// ADR-0168 D1: the objects the erased typed rows described, with their
+	// properties and sources, read before the rows go.
+	changes, err := erasedRowChanges(ctx, run, evidenceIDs)
+	if err != nil {
+		return err
+	}
 	if err := s.eraseEvidenceRows(ctx, run, evidenceIDs); err != nil {
 		return err
 	}
@@ -644,7 +658,52 @@ func (s *PgErasureStore) eraseEvidence(ctx context.Context, run *erasureRun, evi
 			return fmt.Errorf("erase: object rows (%s): %w", ns, err)
 		}
 	}
-	return nil
+	return recordObjectChangesTx(ctx, run.tx, s.l.k.kinds, ontologyKeyErase, changes, nil)
+}
+
+// erasedRowChanges are the object changes an evidence erasure makes to typed
+// rows (ADR-0168 D1): per (namespace, object) the predicates of its erased
+// observations and the "event:<type>" of erased events it took part in, the
+// logical source of the erased evidence, dated now. The write key is the
+// erase request, so a retried erase maps onto the same events. An entity the
+// request erases by name gets none.
+func erasedRowChanges(ctx context.Context, run *erasureRun, evidenceIDs []string) ([]domain.ObjectChange, error) {
+	rows, err := run.tx.Query(ctx, `
+		SELECT o.namespace_id, o.entity_id, o.predicate, ev.source_id
+		FROM observations o JOIN evidence ev ON ev.id = o.evidence_id
+		WHERE o.evidence_id = ANY(evidence_id_keys($1::text[]))
+		UNION ALL
+		SELECT e.namespace_id, r.entity_id, 'event:' || e.event_type, ev.source_id
+		FROM events e JOIN event_roles r ON r.event_id = e.id JOIN evidence ev ON ev.id = e.evidence_id
+		WHERE e.evidence_id = ANY(evidence_id_keys($1::text[]))
+		ORDER BY 1, 2, 3`, evidenceIDs)
+	if err != nil {
+		return nil, fmt.Errorf("erase: ontology changes: %w", err)
+	}
+	defer rows.Close()
+	now := time.Now().UTC()
+	origin := domain.OntologyOriginFrom(ctx, domain.OntologyOriginLive)
+	var out []domain.ObjectChange
+	idx := map[string]int{}
+	for rows.Next() {
+		var ns, entity, prop, src string
+		if err := rows.Scan(&ns, &entity, &prop, &src); err != nil {
+			return nil, fmt.Errorf("erase: ontology changes: %w", err)
+		}
+		if run.subjects[entity] {
+			continue
+		}
+		k := ns + "|" + entity
+		i, ok := idx[k]
+		if !ok {
+			i = len(out)
+			idx[k] = i
+			out = append(out, domain.ObjectChange{NamespaceID: ns, ObjectID: entity, LogicalSource: src,
+				WriteKey: "erasure:" + run.requestID, Origin: origin, EventTime: now, LearnedAt: now})
+		}
+		out[i].Properties = append(out[i].Properties, prop)
+	}
+	return out, rows.Err()
 }
 
 func (s *PgErasureStore) eraseEvidenceRows(ctx context.Context, run *erasureRun, evidenceIDs []string) error {

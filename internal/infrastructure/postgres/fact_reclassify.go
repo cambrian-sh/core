@@ -131,7 +131,7 @@ func (s *PgKnowledgeStore) reclassifyDocumentFactsTx(ctx context.Context, tx pgx
 		}
 	}
 	for _, k := range keys {
-		if err := s.rederive(ctx, tx, k.ns, kind, k.entity, k.actor); err != nil {
+		if err := s.rederiveEmitting(ctx, tx, k.ns, kind, k.entity, k.actor, ontologyKeyRederive, nil, true, nil); err != nil {
 			return 0, fmt.Errorf("fact reclassify: re-derive %s: %w", k.entity, err)
 		}
 	}

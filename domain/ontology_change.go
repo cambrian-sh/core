@@ -270,3 +270,26 @@ type ObjectChange struct {
 	LearnedAt     time.Time
 	DeclVersion   int64
 }
+
+// ontologyOriginKey carries a writer's origin to the store writes that emit
+// on their own (ADR-0168 D1): a retirement, a reinstatement, a standalone
+// typed-row write. The writer knows how the change came to happen (a fill, a
+// repair, a live delivery); the store knows which objects changed.
+type ontologyOriginKey struct{}
+
+// WithOntologyOrigin returns ctx carrying origin for the ontology change
+// events the store writes under it. An invalid origin is ignored.
+func WithOntologyOrigin(ctx context.Context, origin OntologyOrigin) context.Context {
+	if !origin.Valid() {
+		return ctx
+	}
+	return context.WithValue(ctx, ontologyOriginKey{}, origin)
+}
+
+// OntologyOriginFrom returns the origin WithOntologyOrigin set, or def.
+func OntologyOriginFrom(ctx context.Context, def OntologyOrigin) OntologyOrigin {
+	if o, ok := ctx.Value(ontologyOriginKey{}).(OntologyOrigin); ok {
+		return o
+	}
+	return def
+}

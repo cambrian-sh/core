@@ -43,6 +43,24 @@ type pgTypedRowTx struct {
 	// pending are the entities whose observations this transaction inserted
 	// and whose object rows flushObjects has not recomputed yet.
 	pending objectRowsPending
+	// emitted are the objects this transaction already wrote an ontology
+	// change event for (ADR-0168 D1: one per object per write).
+	emitted emittedSet
+}
+
+// emitting runs fn (a savepoint's writes) with a scratch copy of the
+// emitted set and keeps the copy only when fn succeeded: a rolled-back
+// savepoint's events are gone, so its entries must go too.
+func (t *pgTypedRowTx) emitting(fn func(seen emittedSet) error) error {
+	scratch := make(emittedSet, len(t.emitted))
+	for k, v := range t.emitted {
+		scratch[k] = v
+	}
+	if err := fn(scratch); err != nil {
+		return err
+	}
+	t.emitted = scratch
+	return nil
 }
 
 // objectRowsPending is a set of (namespace, entity) whose object row is
@@ -125,9 +143,11 @@ func (t *pgTypedRowTx) RecordObservation(ctx context.Context, ob domain.Observat
 }
 
 func (t *pgTypedRowTx) RetireRows(ctx context.Context, namespace string, sourceRefs []string, reason, retiredBy string) (n int, err error) {
-	err = t.savepoint(ctx, func(sp pgx.Tx) error {
-		n, err = t.s.retireRowsTx(ctx, sp, namespace, sourceRefs, reason, retiredBy)
-		return err
+	err = t.emitting(func(seen emittedSet) error {
+		return t.savepoint(ctx, func(sp pgx.Tx) error {
+			n, err = t.s.retireRowsTx(ctx, sp, namespace, sourceRefs, reason, retiredBy, seen)
+			return err
+		})
 	})
 	if err != nil {
 		return 0, err
@@ -136,9 +156,11 @@ func (t *pgTypedRowTx) RetireRows(ctx context.Context, namespace string, sourceR
 }
 
 func (t *pgTypedRowTx) ReinstateRows(ctx context.Context, namespace string, sourceRefs []string) (n int, err error) {
-	err = t.savepoint(ctx, func(sp pgx.Tx) error {
-		n, err = t.s.reinstateRowsTx(ctx, sp, namespace, sourceRefs)
-		return err
+	err = t.emitting(func(seen emittedSet) error {
+		return t.savepoint(ctx, func(sp pgx.Tx) error {
+			n, err = t.s.reinstateRowsTx(ctx, sp, namespace, sourceRefs, seen)
+			return err
+		})
 	})
 	if err != nil {
 		return 0, err
