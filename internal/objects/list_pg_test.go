@@ -111,13 +111,13 @@ func (e *lpEnv) seedEvidence(prefix string) map[string]evidenceRow {
 	e.t.Helper()
 	out := map[string]evidenceRow{}
 	for _, r := range lpEvidence {
-		id := prefix + r.id
+		id := string(fixtureEvidenceID(prefix + r.id))
 		parties := r.parties
 		if parties == nil {
 			parties = []string{}
 		}
 		if _, err := e.pool.Exec(e.ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties)
-			VALUES ($1,$2,$3,$1,'sha256:test',$4,$5) ON CONFLICT DO NOTHING`, id, e.ns, r.source, r.tags, parties); err != nil {
+			VALUES (evidence_id_key($1),$2,$3,$1,'sha256:test',$4,$5) ON CONFLICT DO NOTHING`, id, e.ns, r.source, r.tags, parties); err != nil {
 			e.t.Fatal(err)
 		}
 		r.id = id
@@ -526,10 +526,10 @@ func (e *lpEnv) readWorld(t *rapid.T, ev map[string]evidenceRow) refWorld {
 	cands := map[string][]objects.Candidate{}
 	rs, err := e.pool.Query(e.ctx, `
 		SELECT o.id, o.entity_id, o.predicate, o.value_type, o.value_text, o.value_number, o.value_date, o.value_entity_id,
-		       o.occurred_at, COALESCE(e.source_id,''), e.classification, e.parties, COALESCE(o.evidence_id, ''), o.classification
+		       o.occurred_at, COALESCE(e.source_id,''), e.classification, e.parties, COALESCE('ev_' || o.evidence_id::text, ''), o.classification
 		FROM observations o LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE o.namespace_id = $1 AND NOT EXISTS (SELECT 1 FROM typed_row_retirements r
-		  WHERE r.namespace_id = o.namespace_id AND r.source_ref = o.source_ref AND r.reinstated_at IS NULL)`, e.ns)
+		  WHERE `+objects.RetirementMatches("r", "o")+` AND r.reinstated_at IS NULL)`, e.ns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +585,7 @@ func (e *lpEnv) readWorld(t *rapid.T, ev map[string]evidenceRow) refWorld {
 		w.kinds[entity] = stem
 		w.states[entity] = objects.Current(lpSpec(stem), cs)
 	}
-	rs, err = e.pool.Query(e.ctx, `SELECT id, COALESCE(first_seen_evidence, ''), first_seen_classification FROM entities WHERE namespace_id = $1`, e.ns)
+	rs, err = e.pool.Query(e.ctx, `SELECT id, COALESCE('ev_' || first_seen_evidence::text, ''), first_seen_classification FROM entities WHERE namespace_id = $1`, e.ns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func (e *lpEnv) readWorld(t *rapid.T, ev map[string]evidenceRow) refWorld {
 		w.mintR[id] = mintR
 	}
 	rs.Close()
-	rs, err = e.pool.Query(e.ctx, `SELECT from_ref, to_ref, relation, family, COALESCE(evidence_id,''), state = 'confirmed', retracted_at IS NOT NULL, classification
+	rs, err = e.pool.Query(e.ctx, `SELECT from_ref, to_ref, relation, family, COALESCE('ev_' || evidence_id::text, ''), state = 'confirmed', retracted_at IS NOT NULL, classification
 		FROM links WHERE namespace_id = $1`, e.ns)
 	if err != nil {
 		t.Fatal(err)

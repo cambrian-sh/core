@@ -97,7 +97,7 @@ func newOwnerFencePool(t *testing.T) (*pgxpool.Pool, context.Context) {
 			`DELETE FROM documents WHERE id LIKE 'ownfence-%'`,
 			`DELETE FROM observations WHERE entity_id LIKE 'ownfence/%'`,
 			`DELETE FROM entities WHERE id LIKE 'ownfence/%'`,
-			`DELETE FROM evidence WHERE id LIKE 'ownfence-ev-%'`,
+			`DELETE FROM evidence WHERE source_id LIKE 'ownfence-%'`,
 		} {
 			_, _ = pool.Exec(c, q)
 		}
@@ -319,13 +319,13 @@ func TestPg_OwnerFence_QueryPlane(t *testing.T) {
 	} {
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-			VALUES ($1,'default','ownfence-source',$1,'sha256:test',$2)`, "ownfence-ev-"+id, tags); err != nil {
+			VALUES (evidence_id_key($1),'default','ownfence-source',$1,'sha256:test',$2)`, string(fixtureEvidenceID("ownfence-ev-"+id)), tags); err != nil {
 			t.Fatalf("seed evidence %s: %v", id, err)
 		}
 		if _, err := events.RecordObservation(ctx, domain.Observation{
 			NamespaceID: "default", EntityID: "ownfence/patient", Predicate: "visits",
 			Value:      domain.StatementValue{Type: "number", Number: 1},
-			OccurredAt: now, Confidence: 1, EvidenceID: domain.EvidenceID("ownfence-ev-" + id), SourceRef: "ownfence-" + id,
+			OccurredAt: now, Confidence: 1, EvidenceID: fixtureEvidenceID("ownfence-ev-" + id), SourceRef: "ownfence-" + id,
 		}); err != nil {
 			t.Fatalf("observation %s: %v", id, err)
 		}

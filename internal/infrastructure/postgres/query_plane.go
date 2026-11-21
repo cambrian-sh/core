@@ -262,7 +262,7 @@ func (p *PgQueryPlane) evidenceTags(ctx context.Context, ids []string) (map[stri
 		return out, nil
 	}
 	rows, err := p.pool.Query(ctx,
-		`SELECT id, classification, parties FROM evidence WHERE id = ANY($1)`, ids)
+		`SELECT 'ev_' || id::text, classification, parties FROM evidence WHERE id = ANY(evidence_id_keys($1::text[]))`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +373,7 @@ func retiredCond(q domain.KnowledgeQuery, alias string) string {
 	return notRetired(alias)
 }
 
-// markRetired stamps the rows whose source_ref has a LIVE retirement with
+// markRetired stamps the rows whose identity has a LIVE retirement with
 // retired:true, retired_reason, retired_by and retired_at, in one statement
 // (refs[i] is rows[i]'s source_ref). A no-op unless IncludeRetired: without the
 // flag no retired row can be in the answer.
@@ -385,22 +385,30 @@ func (p *PgQueryPlane) markRetired(ctx context.Context, q domain.KnowledgeQuery,
 		reason, by string
 		at         time.Time
 	}
+	// Keyed on the identity's parts (ADR-0147 D17); rendered back to the ref.
+	k := identityKeysOf(nonEmpty(refs))
 	sqlRows, err := p.pool.Query(ctx, `
-		SELECT source_ref, reason, retired_by, retired_at FROM typed_row_retirements
-		WHERE namespace_id = $1 AND source_ref = ANY($2::text[]) AND reinstated_at IS NULL`,
-		defaultNamespace, refs)
+		SELECT rt.base_ref, rt.mapping_revision, rt.source_revision_key, rt.source_revision_text,
+			rt.reason, rt.retired_by, rt.retired_at
+		FROM unnest($2::text[], $3::int[], $4::bytea[], $5::text[]) AS i(base, rev, key, txt)
+		JOIN typed_row_retirements rt ON rt.namespace_id = $1 AND rt.base_ref = i.base AND rt.mapping_revision = i.rev
+			AND rt.source_revision_key = i.key AND rt.source_revision_text = i.txt
+		WHERE rt.reinstated_at IS NULL`,
+		defaultNamespace, k.bases, k.revs, k.keys, k.texts)
 	if err != nil {
 		return fmt.Errorf("query: retirements: %w", err)
 	}
 	defer sqlRows.Close()
 	live := map[string]retirement{}
 	for sqlRows.Next() {
-		var ref string
+		var base, text string
+		var rev int32
+		var key []byte
 		var r retirement
-		if err := sqlRows.Scan(&ref, &r.reason, &r.by, &r.at); err != nil {
+		if err := sqlRows.Scan(&base, &rev, &key, &text, &r.reason, &r.by, &r.at); err != nil {
 			return err
 		}
-		live[ref] = r
+		live[retirementIdentity(base, rev, key, text)] = r
 	}
 	if err := sqlRows.Err(); err != nil {
 		return err

@@ -115,16 +115,18 @@ func (e *aoEnv) boundary() time.Time {
 }
 
 // evidence writes an evidence row received (ingested) at learned.
-func (e *aoEnv) evidence(ns, id, source string, tags []string, learned time.Time) domain.EvidenceID {
+// The stored id is fixtureEvidenceID(name); norm renders it back as name.
+func (e *aoEnv) evidence(ns, name, source string, tags []string, learned time.Time) domain.EvidenceID {
 	e.t.Helper()
 	if tags == nil {
 		tags = []string{}
 	}
+	id := fixtureEvidenceID(name)
 	if _, err := e.pool.Exec(e.ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties, ingested_at)
-		VALUES ($1,$2,$3,$1,'sha256:test',$4,'{}',$5) ON CONFLICT DO NOTHING`, id, ns, source, tags, learned); err != nil {
+		VALUES (evidence_id_key($1),$2,$3,$6,'sha256:test',$4,'{}',$5) ON CONFLICT DO NOTHING`, string(id), ns, source, tags, learned, name); err != nil {
 		e.t.Fatal(err)
 	}
-	return domain.EvidenceID(id)
+	return id
 }
 
 func (e *aoEnv) observe(ns, entity, pred string, v domain.StatementValue, at time.Time, ev domain.EvidenceID, ref string, rowTags []string) {
@@ -170,7 +172,7 @@ func (e *aoEnv) retractLink(ns, id string) {
 // namespace and evidence/link id prefixes stripped, applied clocks (written
 // per namespace at slightly different instants) and the updated time dropped.
 func norm(v domain.ObjectView, prefix string) string {
-	strip := func(s string) string { return strings.TrimPrefix(s, prefix) }
+	strip := func(s string) string { return strings.TrimPrefix(fixtureEvidenceName(s), prefix) }
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s kind=%s\n", v.EntityID, v.Kind)
 	for _, p := range v.Properties {
@@ -197,7 +199,7 @@ func norm(v domain.ObjectView, prefix string) string {
 func normSeries(s domain.ObjectSeries, prefix string) string {
 	var sb strings.Builder
 	for _, p := range s.Points {
-		fmt.Fprintf(&sb, "[%s@%s %s ev=%s]", renderValue(p.Value), p.At.Format(time.RFC3339Nano), p.Source, strings.TrimPrefix(p.EvidenceID, prefix))
+		fmt.Fprintf(&sb, "[%s@%s %s ev=%s]", renderValue(p.Value), p.At.Format(time.RFC3339Nano), p.Source, strings.TrimPrefix(fixtureEvidenceName(p.EvidenceID), prefix))
 	}
 	m := s.Summary
 	f := func(x *float64) string {

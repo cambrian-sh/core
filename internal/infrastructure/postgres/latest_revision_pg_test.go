@@ -29,15 +29,15 @@ func TestPg_EditedEventListedOnceAtItsLatestRevision(t *testing.T) {
 	}
 	prev := ""
 	for i, rev := range []string{"1", "2", "3"} {
-		ev := "ownleak-ev-edit-" + rev
+		ev := string(fixtureEvidenceID("ownleak-ev-edit-" + rev))
 		var revises any
 		if prev != "" {
 			revises = prev
 		}
 		exec(`INSERT INTO evidence (id, namespace_id, source_id, source_key, source_revision, content_hash, classification, revises_id)
-			VALUES ($1,'default','ownleak-src-edit','order-7',$2,'sha256:test','{mail}',$3)`, ev, rev, revises)
-		exec(`INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, source_ref)
-			VALUES ($1,'default','order_placed',now() - make_interval(mins => $2), $3, $4)`,
+			VALUES (evidence_id_key($1),'default','ownleak-src-edit','order-7',$2,'sha256:test','{mail}',evidence_id_key($3::text))`, ev, rev, revises)
+		exec(`INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, base_ref)
+			VALUES ($1,'default','order_placed',now() - make_interval(mins => $2), evidence_id_key($3), $4)`,
 			"ownleak-evt-edit-"+rev, 10-i, ev, "ownleak-edit-order-7#"+rev)
 		exec(`INSERT INTO event_roles (event_id, role, entity_id) VALUES ($1,'order',$2)`, "ownleak-evt-edit-"+rev, slShared)
 		prev = ev

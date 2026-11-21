@@ -165,8 +165,8 @@ type archived struct {
 func (h *batchPg) archive(t *testing.T, sourceID, arm string) []archived {
 	t.Helper()
 	rows, err := h.pool.Query(h.ctx, `
-		SELECT e.source_key, e.source_revision, coalesce(r.source_key || '@' || r.source_revision, ''),
-		       coalesce(d.source_key || '@' || d.source_revision, ''), e.classification, e.parties,
+		SELECT e.source_key, (CASE WHEN octet_length(e.source_revision_key) > 0 THEN encode(e.source_revision_key, 'hex') ELSE e.source_revision END), coalesce(r.source_key || '@' || (CASE WHEN octet_length(r.source_revision_key) > 0 THEN encode(r.source_revision_key, 'hex') ELSE r.source_revision END), ''),
+		       coalesce(d.source_key || '@' || (CASE WHEN octet_length(d.source_revision_key) > 0 THEN encode(d.source_revision_key, 'hex') ELSE d.source_revision END), ''), e.classification, e.parties,
 		       (SELECT count(*) FROM evidence_outbox o WHERE o.evidence_id = e.id)
 		FROM evidence e
 		LEFT JOIN evidence r ON r.id = e.revises_id

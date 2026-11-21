@@ -19,7 +19,7 @@ import (
 //
 // The view's test on the trace is the one its clocks allow: observed admits a
 // row applied and learned by T, reconstructed one learned by T. The rows'
-// retirement history went with them (it is keyed by their source_ref), so a
+// retirement history went with them (it is keyed by their identity), so a
 // row that was retired at T is still reported: the report may name an input
 // the answer would not have used, never miss one it would have.
 //

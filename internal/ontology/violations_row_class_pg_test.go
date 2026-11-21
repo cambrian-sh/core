@@ -32,10 +32,10 @@ func TestPg_Violations_RowClassificationNarrowsTheReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-		VALUES ('onto-rc-ev',$1,'test','onto-rc-ev','sha256:test','{team:a}')`, ns); err != nil {
+		VALUES (evidence_id_key($2),$1,'test','onto-rc-ev','sha256:test','{team:a}')`, ns, string(fixtureEvidenceID("onto-rc-ev"))); err != nil {
 		t.Fatal(err)
 	}
-	const ev = domain.EvidenceID("onto-rc-ev")
+	ev := fixtureEvidenceID("onto-rc-ev")
 	hr := []string{"hr"}
 	entities := postgres.NewPgEntityStore(pool, o)
 	for _, e := range []string{"order/2", "order/5"} {

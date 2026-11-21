@@ -340,7 +340,7 @@ func (g *gate) clean() {
 		`DELETE FROM knowledge_items WHERE namespace_id = '` + gateNS + `'`,
 		`DELETE FROM knowledge_extractions WHERE namespace_id = '` + gateNS + `'`,
 		`DELETE FROM memory_erasures WHERE principal LIKE 'eng411d-%'`,
-		`DELETE FROM evidence_outbox WHERE evidence_id LIKE 'ev-%` + g.stamp + `%'`,
+		`DELETE FROM evidence_outbox WHERE evidence_id IN (SELECT id FROM evidence WHERE source_key LIKE '` + like + `')`,
 		`DELETE FROM evidence WHERE source_key LIKE '` + like + `'`,
 		`DELETE FROM documents_legacy WHERE id LIKE '` + like + `'`,
 		`DELETE FROM chunks WHERE document_id LIKE '` + like + `' OR id LIKE '` + like + `'`,
@@ -489,9 +489,9 @@ func (g *gate) seedDerivatives(doc string, chunks []string, entity, secret, othe
 	if other != "" {
 		g.exec(`INSERT INTO document_edges (source_id, target_id, edge_type, weight) VALUES ($1, $2, 'co_activated', 0.9) ON CONFLICT DO NOTHING`, other, chunks[0])
 	}
-	ev := "ev-" + doc
-	g.exec(`INSERT INTO evidence (id, source_id, source_key, source_revision, content_hash) VALUES ($1, 'eng411d-src', $2, '1', $3)`, ev, doc, "cid-"+doc)
-	g.exec(`INSERT INTO evidence_outbox (evidence_id) VALUES ($1)`, ev)
+	ev := string(fixtureEvidenceID("ev-" + doc))
+	g.exec(`INSERT INTO evidence (id, source_id, source_key, source_revision, content_hash) VALUES (evidence_id_key($1), 'eng411d-src', $2, '1', $3)`, ev, doc, "cid-"+doc)
+	g.exec(`INSERT INTO evidence_outbox (evidence_id) VALUES (evidence_id_key($1))`, ev)
 	g.exec(`INSERT INTO documents_legacy (id, text, metadata) VALUES ($1, $2, jsonb_build_object('document_id', $3::text))`, doc+"-legacy", secret, doc)
 	g.exec(`INSERT INTO knowledge_extractions (namespace_id, extractor, document_id, content_hash) VALUES ($1, 'memory_fact', $2, 'h')`, gateNS, doc)
 	for i, c := range chunks {

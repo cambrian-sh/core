@@ -503,7 +503,7 @@ func (s *PgErasureStore) eraseDocuments(ctx context.Context, run *erasureRun, do
 		}
 	}
 	// ADR-0105: a document's evidence is keyed by its document id (captureEvidence).
-	evRows, err := tx.Query(ctx, `SELECT id, source_key, content_hash FROM evidence WHERE source_key = ANY($1) ORDER BY id`, docs)
+	evRows, err := tx.Query(ctx, `SELECT 'ev_' || id::text, source_key, `+objects.EvidenceDigestSQL("", "content_hash")+` FROM evidence WHERE source_key = ANY($1) ORDER BY id`, docs)
 	if err != nil {
 		return false, fmt.Errorf("erase: evidence ids: %w", err)
 	}
@@ -615,7 +615,7 @@ func (s *PgErasureStore) eraseEvidence(ctx context.Context, run *erasureRun, evi
 	// those rows to principals).
 	obsEntities := map[string][]string{}
 	obsRows, err := run.tx.Query(ctx, `SELECT DISTINCT namespace_id, entity_id FROM observations
-		WHERE evidence_id = ANY($1) ORDER BY 1, 2`, evidenceIDs)
+		WHERE evidence_id = ANY(evidence_id_keys($1::text[])) ORDER BY 1, 2`, evidenceIDs)
 	if err != nil {
 		return fmt.Errorf("erase: observation entities: %w", err)
 	}
@@ -661,7 +661,7 @@ func (s *PgErasureStore) eraseEvidenceRows(ctx context.Context, run *erasureRun,
 			}
 		}
 	}
-	if _, err := s.eraseItemsWhere(ctx, run, `ki.evidence_id = ANY($1)`, []any{evidenceIDs},
+	if _, err := s.eraseItemsWhere(ctx, run, `ki.evidence_id = ANY(evidence_id_keys($1::text[]))`, []any{evidenceIDs},
 		domain.KnowledgeErasure{EvidenceIDs: evidenceIDs}); err != nil {
 		return err
 	}
@@ -671,18 +671,19 @@ func (s *PgErasureStore) eraseEvidenceRows(ctx context.Context, run *erasureRun,
 		return err
 	}
 	for _, st := range []struct{ store, sql string }{
-		{eraseEvents, `DELETE FROM events WHERE evidence_id = ANY($1)`},
+		{eraseEvents, `DELETE FROM events WHERE evidence_id = ANY(evidence_id_keys($1::text[]))`},
 		// The judgements of the observations below go with them (ADR-0161 D12).
+		// conformance_evaluations.evidence_id stays text ("ev_<uuid>", '' = none; migration 0082).
 		{eraseConformanceEvaluations, `DELETE FROM conformance_evaluations WHERE evidence_id = ANY($1)`},
-		{eraseObservations, `DELETE FROM observations WHERE evidence_id = ANY($1)`},
+		{eraseObservations, `DELETE FROM observations WHERE evidence_id = ANY(evidence_id_keys($1::text[]))`},
 		// A link goes when its cited evidence OR any evidence it was derived from
 		// is erased (ENG-2032): an identity producer's proposal, and the
 		// confirmation inheriting it, record their supporting rows, so "E-17 same_as
 		// P" does not outlive a forgotten row it was built from. Served by
 		// idx_links_supporting_evidence (0056).
-		{eraseLinks, `DELETE FROM links WHERE evidence_id = ANY($1) OR supporting_evidence && $1::text[]`},
-		{eraseEvidenceOutbox, `DELETE FROM evidence_outbox WHERE evidence_id = ANY($1)`},
-		{eraseEvidence, `DELETE FROM evidence WHERE id = ANY($1)`},
+		{eraseLinks, `DELETE FROM links WHERE evidence_id = ANY(evidence_id_keys($1::text[])) OR supporting_evidence && evidence_id_keys($1::text[])`},
+		{eraseEvidenceOutbox, `DELETE FROM evidence_outbox WHERE evidence_id = ANY(evidence_id_keys($1::text[]))`},
+		{eraseEvidence, `DELETE FROM evidence WHERE id = ANY(evidence_id_keys($1::text[]))`},
 	} {
 		if err := run.exec(ctx, st.store, st.sql, evidenceIDs); err != nil {
 			return err

@@ -307,7 +307,7 @@ func (r *Reader) GetAsOf(ctx context.Context, scope *domain.TagPredicate, namesp
 func readTimelineAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns, entityID string, a asOfSpec, view *domain.ObjectView) error {
 	b := &sqlb{scope: scope}
 	t := b.arg(a.At)
-	sql := `SELECT ev.id, ev.event_type, ev.occurred_at, COALESCE(ev.evidence_id, '') FROM events ev
+	sql := `SELECT ev.id, ev.event_type, ev.occurred_at, COALESCE('ev_' || ev.evidence_id::text, '') FROM events ev
 		WHERE ev.namespace_id = ` + b.arg(ns) + ` AND EXISTS (SELECT 1 FROM event_roles r WHERE r.event_id = ev.id AND r.entity_id = ` + b.arg(entityID) + `)` +
 		viewPredicate("ev", t+"::timestamptz", a.View)
 	if a.Window != nil {
@@ -345,7 +345,7 @@ func readTimelineAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate
 	}
 	b = &sqlb{scope: scope}
 	t = b.arg(a.At)
-	sql = `SELECT o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text, o.occurred_at, COALESCE(o.evidence_id, '')
+	sql = `SELECT o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text, o.occurred_at, COALESCE('ev_' || o.evidence_id::text, '')
 		FROM observations o WHERE o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = ` + b.arg(entityID) +
 		viewPredicate("o", t+"::timestamptz", a.View)
 	if a.Window != nil {

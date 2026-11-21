@@ -110,8 +110,10 @@ func runR1Erasure(rt *rapid.T, e *aoEnv, ns string, round int) {
 		}
 		_, _ = e.pool.Exec(bg, `DELETE FROM memory_erasures WHERE request_id = $1`, rec.RequestID) // test-only: lets a later round erase again
 		var left int
-		if err := e.pool.QueryRow(e.ctx, `SELECT (SELECT count(*) FROM typed_row_retirement_log WHERE namespace_id = $1 AND source_ref = ANY($2))
-			+ (SELECT count(*) FROM typed_row_retirements WHERE namespace_id = $1 AND source_ref = ANY($2))`, ns, refs).Scan(&left); err != nil || left != 0 {
+		// Keyed on the identity's parts (ADR-0147 D17), rendered back to the ref.
+		const retiredRef = `base_ref || CASE WHEN mapping_revision > 0 THEN '@r' || mapping_revision || COALESCE('#' || COALESCE(NULLIF(encode(source_revision_key, 'hex'), ''), NULLIF(source_revision_text, '')), '') ELSE '' END`
+		if err := e.pool.QueryRow(e.ctx, `SELECT (SELECT count(*) FROM typed_row_retirement_log WHERE namespace_id = $1 AND `+retiredRef+` = ANY($2))
+			+ (SELECT count(*) FROM typed_row_retirements WHERE namespace_id = $1 AND `+retiredRef+` = ANY($2))`, ns, refs).Scan(&left); err != nil || left != 0 {
 			rt.Fatalf("the retirement state/log kept %d rows of erased typed rows (%v)", left, err)
 		}
 	}

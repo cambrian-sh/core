@@ -59,9 +59,9 @@ func newRelFixture(t *testing.T) *relFixture {
 	clean := func() {
 		bg := context.Background()
 		for _, q := range []string{
-			`DELETE FROM typed_row_retirements WHERE source_ref LIKE 'rel148-%'`,
+			`DELETE FROM typed_row_retirements WHERE base_ref LIKE 'rel148-%'`,
 			`DELETE FROM event_roles WHERE entity_id LIKE 'rel148/%'`,
-			`DELETE FROM events WHERE source_ref LIKE 'rel148-%'`,
+			`DELETE FROM events WHERE base_ref LIKE 'rel148-%'`,
 			`DELETE FROM evidence_outbox WHERE evidence_id IN (SELECT id FROM evidence WHERE source_id = 'rel148-src')`,
 			`DELETE FROM evidence WHERE source_id = 'rel148-src'`,
 		} {

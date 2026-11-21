@@ -28,6 +28,12 @@ import (
 // principal: it reads and writes typed-row columns only, never a value the
 // fences decide on, and no read path waits for it (a NULL clock reads as
 // unknown). Rows written by the current store are complete at insert.
+//
+// Migration 0079 (ADR-0147 D17, ENG-2475) finishes whatever it has not reached
+// and marks both tables done before 0080 drops source_ref, so on a database at
+// 0080 Step only reads its finished progress row: the batch statement below,
+// which parses source_ref, runs only on a schema older than 0080 (its tests'
+// scratch schemas).
 type PgTypedRowClockBackfill struct {
 	pool *pgxpool.Pool
 	// BatchSize is how many rows one transaction walks; <= 0 means

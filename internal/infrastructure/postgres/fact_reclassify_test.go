@@ -41,7 +41,7 @@ func itemSnapshot(t *testing.T, ks *PgKnowledgeStore, ctx context.Context, id st
 	var neg bool
 	var vf, vt *time.Time
 	var schema int
-	if err := ks.pool.QueryRow(ctx, `SELECT namespace_id, kind, evidence_id, asserted_by, asserted_at, source_ref,
+	if err := ks.pool.QueryRow(ctx, `SELECT namespace_id, kind, evidence_id::text, asserted_by, asserted_at, source_ref,
 		negation, valid_from, valid_to, schema_version, created_at FROM knowledge_items WHERE id = $1`, id).
 		Scan(&ns, &kind, &evidence, &actor, &assertedAt, &sourceRef, &neg, &vf, &vt, &schema, &createdAt); err != nil {
 		t.Fatalf("snapshot %s: %v", id, err)

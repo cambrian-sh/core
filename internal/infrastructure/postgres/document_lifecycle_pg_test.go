@@ -291,17 +291,20 @@ func TestPg_DocumentLifecycle_LegacyWriterOfRecordFromChunks(t *testing.T) {
 // evidence, inside the caller's transaction (rolled back: nothing changes).
 func TestPg_EraseItemsTx_EvidenceSelectorAndCallerTransaction(t *testing.T) {
 	a, ks, _, ctx := newLifecycleStores(t)
+	ev1 := fixtureEvidenceID("lctest-ev1") // stored as uuid (ADR-0147 D17 step 3)
 	if _, err := a.pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash)
-		VALUES ('lctest-ev1', 'default', 'lctest', 'lctest-evdoc', 'h') ON CONFLICT DO NOTHING`); err != nil {
+		VALUES (evidence_id_key($1), 'default', 'lctest', 'lctest-evdoc', 'h') ON CONFLICT DO NOTHING`, string(ev1)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = a.pool.Exec(context.Background(), `DELETE FROM evidence WHERE id = 'lctest-ev1'`) })
+	t.Cleanup(func() {
+		_, _ = a.pool.Exec(context.Background(), `DELETE FROM evidence WHERE id = evidence_id_key($1)`, string(ev1))
+	})
 	f := domain.Fact{Subject: "s", Attribute: "p", Value: "v", SubjectKey: "s", AttributeKey: "p", ValueNorm: "v",
-		AssertedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Actor: "agent:a", SourceChunkID: "lctest-evdoc-chunk-1", EvidenceID: "lctest-ev1"}
+		AssertedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Actor: "agent:a", SourceChunkID: "lctest-evdoc-chunk-1", EvidenceID: string(ev1)}
 	if _, _, err := ks.PutItem(ctx, f.ToItem(lcNS)); err != nil {
 		t.Fatal(err)
 	}
-	sel := domain.KnowledgeErasure{EvidenceIDs: []string{"lctest-ev1"}}
+	sel := domain.KnowledgeErasure{EvidenceIDs: []string{string(ev1)}}
 	tx, err := a.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -311,7 +314,7 @@ func TestPg_EraseItemsTx_EvidenceSelectorAndCallerTransaction(t *testing.T) {
 		t.Fatalf("EraseItemsTx = %d %v", n, err)
 	}
 	_ = tx.Rollback(ctx)
-	if c := countRows(t, a, ctx, `SELECT count(*) FROM knowledge_items WHERE namespace_id = $1 AND evidence_id = 'lctest-ev1'`, lcNS); c != 1 {
+	if c := countRows(t, a, ctx, `SELECT count(*) FROM knowledge_items WHERE namespace_id = $1 AND evidence_id = evidence_id_key($2)`, lcNS, string(ev1)); c != 1 {
 		t.Fatalf("rolled-back erase removed the item (%d left)", c)
 	}
 	if n, err := ks.EraseItems(ctx, lcNS, domain.KindMemoryFact, sel); err != nil || n != 1 {

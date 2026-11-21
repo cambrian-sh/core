@@ -187,10 +187,10 @@ func newLineagePlane(t *testing.T) (*PgQueryPlane, *pgxpool.Pool, context.Contex
 	clean := func() {
 		bg := context.Background()
 		_, _ = pool.Exec(bg, `DELETE FROM event_roles WHERE entity_id LIKE 'k5why/%'`)
-		_, _ = pool.Exec(bg, `DELETE FROM events WHERE source_ref LIKE 'k5why-%'`)
+		_, _ = pool.Exec(bg, `DELETE FROM events WHERE base_ref LIKE 'k5why-%'`)
 		_, _ = pool.Exec(bg, `DELETE FROM links WHERE from_ref LIKE '%k5why/%' OR to_ref LIKE '%k5why/%'`)
 		_, _ = pool.Exec(bg, `DELETE FROM entities WHERE id LIKE 'k5why/%'`)
-		_, _ = pool.Exec(bg, `DELETE FROM evidence WHERE id LIKE 'k5why-ev-%'`)
+		_, _ = pool.Exec(bg, `DELETE FROM evidence WHERE source_id = 'k5why-source'`)
 	}
 	clean()
 	t.Cleanup(clean)
@@ -205,15 +205,17 @@ func newLineagePlane(t *testing.T) (*PgQueryPlane, *pgxpool.Pool, context.Contex
 	return plane, pool, ctx
 }
 
-func seedK5Evidence(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id string, tags []string) domain.EvidenceID {
+// The row's id is fixtureEvidenceID(name) (stored as uuid, ADR-0147 D17 step 3).
+func seedK5Evidence(t *testing.T, ctx context.Context, pool *pgxpool.Pool, name string, tags []string) domain.EvidenceID {
 	t.Helper()
+	id := fixtureEvidenceID(name)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-		VALUES ($1,'default','k5why-source',$1,'sha256:test',$2)
-		ON CONFLICT (id) DO NOTHING`, id, tags); err != nil {
-		t.Fatalf("seed evidence %s: %v", id, err)
+		VALUES (evidence_id_key($1),'default','k5why-source',$3,'sha256:test',$2)
+		ON CONFLICT (id) DO NOTHING`, string(id), tags, name); err != nil {
+		t.Fatalf("seed evidence %s: %v", name, err)
 	}
-	return domain.EvidenceID(id)
+	return id
 }
 
 // The lane D-W5-6 adds: asked about an ENTITY, `why` finds the occurrences that

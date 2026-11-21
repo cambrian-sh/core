@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/objects"
 )
 
 // The substrate catalog's three LISTINGS (domain.SubstrateCatalog Links, Events,
@@ -101,11 +102,14 @@ func (c pgCatalog) Events(ctx context.Context, f domain.EventListFilter) (domain
 	}
 	limit := boundLimit(f.Limit)
 	a := &sqlArgs{}
-	q := `SELECT x.id, x.event_type, x.source_ref, x.occurred_at FROM events x
-		WHERE x.namespace_id=` + a.add(f.Namespace) + ` AND x.source_ref <> ''
+	// The identity is stored as its parts (ADR-0147 D17): rendered in Go for
+	// the answer, and in SQL (objects.SourceRefSQL, the same rule) only for
+	// the prefix filter, which may reach past the base into "@r…".
+	q := `SELECT x.id, x.event_type, x.base_ref, x.mapping_revision, x.source_revision_key, x.source_revision, x.occurred_at FROM events x
+		WHERE x.namespace_id=` + a.add(f.Namespace) + ` AND x.base_ref <> ''
 		  AND x.id > ` + a.add(f.AfterID)
 	if f.SourceRefPrefix != "" {
-		q += ` AND x.source_ref LIKE ` + a.add(likePrefix(f.SourceRefPrefix)) + ` ESCAPE '\'`
+		q += ` AND ` + objects.SourceRefSQL("x") + ` LIKE ` + a.add(likePrefix(f.SourceRefPrefix)) + ` ESCAPE '\'`
 	}
 	q += notRetired("x") + latestRevision("x") + a.viaTypedRow(c.scope, "x.evidence_id", "x.classification") +
 		` ORDER BY x.id LIMIT ` + a.add(limit)
@@ -115,7 +119,12 @@ func (c pgCatalog) Events(ctx context.Context, f domain.EventListFilter) (domain
 	}
 	evs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (domain.CatalogEvent, error) {
 		var e domain.CatalogEvent
-		err := r.Scan(&e.ID, &e.EventType, &e.SourceRef, &e.OccurredAt)
+		var base string
+		var rev *int32
+		var key []byte
+		var text *string
+		err := r.Scan(&e.ID, &e.EventType, &base, &rev, &key, &text, &e.OccurredAt)
+		e.SourceRef = domain.TypedRowIdentityOf(base, rev, key, text).SourceRef()
 		return e, err
 	})
 	if err != nil {

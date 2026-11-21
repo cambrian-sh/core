@@ -27,8 +27,8 @@ func newErasureStore(t *testing.T) (*PgVectorAdapter, *PgKnowledgeStore, *PgEras
 			`DROP TABLE IF EXISTS lctest_premium_ref`,
 			`DELETE FROM memory_erasures WHERE principal LIKE 'lctest-%'`,
 			`DELETE FROM events WHERE id LIKE 'lctest-%'`,
-			`DELETE FROM evidence_outbox WHERE evidence_id LIKE 'lctest-%'`,
-			`DELETE FROM evidence WHERE id LIKE 'lctest-%'`,
+			`DELETE FROM evidence_outbox WHERE evidence_id IN (SELECT id FROM evidence WHERE source_id LIKE 'lctest%')`,
+			`DELETE FROM evidence WHERE source_id LIKE 'lctest%'`,
 			`DELETE FROM documents_legacy WHERE id LIKE 'lctest-%'`,
 			`DELETE FROM chunks WHERE id LIKE 'source_doc:lctest-%' OR experience_id LIKE 'lctest-%'`,
 			`DELETE FROM experiences WHERE id LIKE 'lctest-%'`,
@@ -53,11 +53,11 @@ func execSQL(t *testing.T, a *PgVectorAdapter, ctx context.Context, sql string, 
 // a source-doc entity stub whose body lives in the CAS.
 func seedErasureEvidence(t *testing.T, a *PgVectorAdapter, ctx context.Context, id string) {
 	t.Helper()
-	ev := id + "-ev"
+	ev := string(fixtureEvidenceID(id + "-ev")) // stored as uuid (ADR-0147 D17 step 3)
 	execSQL(t, a, ctx, `INSERT INTO evidence (id, source_id, source_key, source_revision, content_hash)
-		VALUES ($1, 'lctest-src', $2, '1', $3)`, ev, id, "cid-ev-"+id)
-	execSQL(t, a, ctx, `INSERT INTO evidence_outbox (evidence_id) VALUES ($1)`, ev)
-	execSQL(t, a, ctx, `INSERT INTO events (id, event_type, occurred_at, evidence_id) VALUES ($1, 'lctest', now(), $2)`, id+"-event", ev)
+		VALUES (evidence_id_key($1), 'lctest-src', $2, '1', $3)`, ev, id, "cid-ev-"+id)
+	execSQL(t, a, ctx, `INSERT INTO evidence_outbox (evidence_id) VALUES (evidence_id_key($1))`, ev)
+	execSQL(t, a, ctx, `INSERT INTO events (id, event_type, occurred_at, evidence_id) VALUES ($1, 'lctest', now(), evidence_id_key($2))`, id+"-event", ev)
 	execSQL(t, a, ctx, `INSERT INTO documents_legacy (id, text, metadata) VALUES ($1, $2, jsonb_build_object('document_id', $3::text))`,
 		id+"-legacy-1", erasureSecret, id)
 	execSQL(t, a, ctx, `INSERT INTO chunks (id, document_id, text, metadata) VALUES ($1, $2, $3,
@@ -184,8 +184,8 @@ func TestPg_Erase_MidTransactionFailureRollsBack(t *testing.T) {
 	a, ks, er, ctx := newErasureStore(t)
 	seedLifecycleDoc(t, a, ks, ctx, "lctest-rb", "agent:a", erasureSecret, "dg-rb", 2)
 	seedErasureEvidence(t, a, ctx, "lctest-rb")
-	execSQL(t, a, ctx, `CREATE TABLE lctest_premium_ref (evidence_id TEXT REFERENCES evidence(id))`)
-	execSQL(t, a, ctx, `INSERT INTO lctest_premium_ref VALUES ('lctest-rb-ev')`)
+	execSQL(t, a, ctx, `CREATE TABLE lctest_premium_ref (evidence_id UUID REFERENCES evidence(id))`)
+	execSQL(t, a, ctx, `INSERT INTO lctest_premium_ref VALUES (evidence_id_key($1))`, string(fixtureEvidenceID("lctest-rb-ev")))
 	before := derivativeCounts(t, a, ctx, "lctest-rb")
 
 	_, err := er.Erase(ctx, erasureReq("lctest-op", domain.ErasureSelector{DocumentIDs: []string{"lctest-rb"}}))
@@ -197,7 +197,7 @@ func TestPg_Erase_MidTransactionFailureRollsBack(t *testing.T) {
 			t.Errorf("rolled-back erase changed %s: %d -> %d", k, before[k], v)
 		}
 	}
-	if n := countRows(t, a, ctx, `SELECT count(*) FROM evidence WHERE id = 'lctest-rb-ev'`) +
+	if n := countRows(t, a, ctx, `SELECT count(*) FROM evidence WHERE id = evidence_id_key($1)`, string(fixtureEvidenceID("lctest-rb-ev"))) +
 		countRows(t, a, ctx, `SELECT count(*) FROM documents_legacy WHERE id = 'lctest-rb-legacy-1'`); n != 2 {
 		t.Errorf("evidence / legacy rows lost in a rolled-back erase (%d of 2)", n)
 	}

@@ -415,6 +415,7 @@ func (b *kernelBuild) buildKernelServices() {
 		// ADR-0112 §6: the raw-delivery lane's split of the same ordering
 		// contract — stage bytes now, journal a CID, ingest on the watch side.
 		kernelSvc.StageEvidenceContent = evIngestor.Stage
+		kernelSvc.StageEvidenceContentBatch = evIngestor.StageMany // ENG-2480: one commit per page
 		kernelSvc.FetchEvidenceContent = evIngestor.FetchStaged
 	}
 	// ADR-0112: name-at-a-time credential resolution for plugin lanes. Reads

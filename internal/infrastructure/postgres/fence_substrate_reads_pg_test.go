@@ -79,11 +79,11 @@ func newSubstrateLeakFixture(t *testing.T) *slFixture {
 			`DELETE FROM links WHERE from_ref LIKE 'entity:ownleak/%' OR to_ref LIKE 'entity:ownleak/%'`,
 			`DELETE FROM resolutions WHERE entity_id LIKE 'ownleak/%'`,
 			`DELETE FROM knowledge_items WHERE entity_id LIKE 'ownleak/%'`,
-			`DELETE FROM events WHERE source_ref LIKE 'ownleak-%'`,
+			`DELETE FROM events WHERE base_ref LIKE 'ownleak-%'`,
 			`DELETE FROM observations WHERE entity_id LIKE 'ownleak/%'`,
 			`DELETE FROM entities WHERE id LIKE 'ownleak/%'`,
-			`DELETE FROM evidence_outbox WHERE evidence_id LIKE 'ownleak-ev-%'`,
-			`DELETE FROM evidence WHERE id LIKE 'ownleak-ev-%'`,
+			`DELETE FROM evidence_outbox WHERE evidence_id IN (SELECT id FROM evidence WHERE source_id LIKE 'ownleak-src-%')`,
+			`DELETE FROM evidence WHERE source_id LIKE 'ownleak-src-%'`,
 		} {
 			if _, err := pool.Exec(bg, q); err != nil {
 				t.Logf("cleanup %q: %v", q, err)
@@ -106,18 +106,21 @@ func newSubstrateLeakFixture(t *testing.T) *slFixture {
 	}
 }
 
-func (f *slFixture) evidence(t *testing.T, id, source string, tags []string) domain.EvidenceID {
+// evidence seeds the evidence row named name; its id is fixtureEvidenceID(name)
+// (evidence ids are stored as uuid, ADR-0147 D17 step 3), its source_key the name.
+func (f *slFixture) evidence(t *testing.T, name, source string, tags []string) domain.EvidenceID {
 	t.Helper()
+	id := fixtureEvidenceID(name)
 	if _, err := f.pool.Exec(f.ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-		VALUES ($1,'default',$2,$1,'sha256:test',$3)`, id, source, tags); err != nil {
-		t.Fatalf("seed evidence %s: %v", id, err)
+		VALUES (evidence_id_key($1),'default',$2,$4,'sha256:test',$3)`, string(id), source, tags, name); err != nil {
+		t.Fatalf("seed evidence %s: %v", name, err)
 	}
 	// An unprocessed outbox row, so the backlog figure has something to count.
-	if _, err := f.pool.Exec(f.ctx, `INSERT INTO evidence_outbox (evidence_id) VALUES ($1)`, id); err != nil {
-		t.Fatalf("seed outbox %s: %v", id, err)
+	if _, err := f.pool.Exec(f.ctx, `INSERT INTO evidence_outbox (evidence_id) VALUES (evidence_id_key($1))`, string(id)); err != nil {
+		t.Fatalf("seed outbox %s: %v", name, err)
 	}
-	return domain.EvidenceID(id)
+	return id
 }
 
 func (f *slFixture) observe(t *testing.T, ev domain.EvidenceID, entity, pred string, v float64, at time.Time) {

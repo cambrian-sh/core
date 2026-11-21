@@ -99,8 +99,17 @@ func staleAt(limit time.Duration, confirmed *time.Time, at time.Time) (bool, tim
 // winner's in the row): every delivery counts, retired or not — a retirement
 // says a value no longer counts, not that the source did not deliver.
 func readConfirmations(ctx context.Context, tx pgx.Tx, ns, entity string) (map[string]time.Time, error) {
-	rows, err := tx.Query(ctx, `
-		SELECT COALESCE(e.source_id, ''), max(`+learnedExpr("o")+`)
+	rows, err := tx.Query(ctx, confirmationsSQL, ns, entity)
+	if err != nil {
+		return nil, err
+	}
+	return scanConfirmations(rows)
+}
+
+// confirmationsSQL is readConfirmations' read ($1 namespace, $2 entity); the
+// batched recompute (ApplyLockedStatesTx) queues the same statement.
+var confirmationsSQL = `
+		SELECT COALESCE(e.source_id, ''), max(` + learnedExpr("o") + `)
 		FROM observations o LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE o.namespace_id = $1 AND o.entity_id = $2
 		GROUP BY 1
@@ -108,10 +117,10 @@ func readConfirmations(ctx context.Context, tx pgx.Tx, ns, entity string) (map[s
 		SELECT ki.asserted_by, max(r.system_from)
 		FROM resolutions r JOIN knowledge_items ki ON ki.id = r.item_id
 		WHERE r.namespace_id = $1 AND r.entity_id = $2
-		GROUP BY 1`, ns, entity)
-	if err != nil {
-		return nil, err
-	}
+		GROUP BY 1`
+
+// scanConfirmations reads confirmationsSQL's rows and closes them.
+func scanConfirmations(rows pgx.Rows) (map[string]time.Time, error) {
 	defer rows.Close()
 	out := map[string]time.Time{}
 	for rows.Next() {

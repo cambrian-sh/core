@@ -26,12 +26,12 @@ func TestPg_Violations_SupportingEvidenceNarrowsTheReport(t *testing.T) {
 	}
 	for _, ev := range []struct{ id, tags string }{{"onto-ls-ev", "{team:a}"}, {"onto-ls-ev-hr", "{team:a,hr}"}} {
 		if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-			VALUES ($1,$2,'test',$1,'sha256:test',$3::text[])`, ev.id, ns, ev.tags); err != nil {
+			VALUES (evidence_id_key($1),$2,'test',$1,'sha256:test',$3::text[])`, string(fixtureEvidenceID(ev.id)), ns, ev.tags); err != nil {
 			t.Fatal(err)
 		}
 	}
-	const ev = domain.EvidenceID("onto-ls-ev")
-	support := []domain.EvidenceID{"onto-ls-ev-hr"}
+	ev := fixtureEvidenceID("onto-ls-ev")
+	support := []domain.EvidenceID{fixtureEvidenceID("onto-ls-ev-hr")}
 	entities := postgres.NewPgEntityStore(pool, o)
 	for _, e := range []string{"order/2", "order/5"} {
 		if _, err := entities.EnsureEntity(ctx, domain.Entity{ID: e, NamespaceID: ns, FirstSeenEvidence: ev}); err != nil {

@@ -43,10 +43,10 @@ func TestPg_HiddenPropertyIsAbsentEverywhere(t *testing.T) {
 	e := newLPEnv(t, "lptest-hidden")
 	ev := e.seedEvidence("hid-")
 	_ = ev
-	e.mustObserve("lporder/o1", "total", num(100), 0, "hid-north", "a1") // only north may see
-	e.mustObserve("lporder/o1", "status", txt("open"), 0, "hid-south", "a2")
-	e.mustObserve("lporder/o2", "total", num(5), 0, "hid-south", "b1")
-	e.mustObserve("lporder/o3", "total", num(50), 0, "hid-restr", "c1") // restricted: nobody south
+	e.mustObserve("lporder/o1", "total", num(100), 0, fixtureEvidenceID("hid-north"), "a1") // only north may see
+	e.mustObserve("lporder/o1", "status", txt("open"), 0, fixtureEvidenceID("hid-south"), "a2")
+	e.mustObserve("lporder/o2", "total", num(5), 0, fixtureEvidenceID("hid-south"), "b1")
+	e.mustObserve("lporder/o3", "total", num(50), 0, fixtureEvidenceID("hid-restr"), "c1") // restricted: nobody south
 
 	// values: o1 shows status, not total.
 	res := e.list(t, southOnly, domain.ObjectsQuery{Kind: lpOrder})
@@ -85,11 +85,11 @@ func TestPg_HiddenPropertyIsAbsentEverywhere(t *testing.T) {
 		}
 	}
 	// ...until the caller can read the evidence that minted it (ADR-0128 D12).
-	if _, err := e.entities.EnsureEntity(e.ctx, domain.Entity{ID: "lporder/o3", NamespaceID: e.ns, FirstSeenEvidence: "hid-global"}); err != nil {
+	if _, err := e.entities.EnsureEntity(e.ctx, domain.Entity{ID: "lporder/o3", NamespaceID: e.ns, FirstSeenEvidence: fixtureEvidenceID("hid-global")}); err != nil {
 		t.Fatal(err)
 	}
 	v, err := e.reader.Get(e.ctx, southOnly, e.ns, "lporder/o3")
-	if err != nil || len(v.Properties) != 0 || v.FirstSeenEvidence != "hid-global" || v.CreatedAt == nil {
+	if err != nil || len(v.Properties) != 0 || v.FirstSeenEvidence != string(fixtureEvidenceID("hid-global")) || v.CreatedAt == nil {
 		t.Fatalf("minted by readable evidence: %+v %v", v, err)
 	}
 	if r := e.list(t, southOnly, domain.ObjectsQuery{Kind: lpOrder}); fmt.Sprint(ids(r.Rows)) != "[lporder/o1 lporder/o2 lporder/o3]" {
@@ -102,17 +102,18 @@ func TestPg_HiddenPropertyIsAbsentEverywhere(t *testing.T) {
 func TestPg_GetObjectPage(t *testing.T) {
 	e := newLPEnv(t, "lptest-get")
 	e.seedEvidence("get-")
-	e.mustObserve("lporder/o1", "status", txt("open"), 0, "get-south", "s1")
-	e.mustObserve("lporder/o1", "status", txt("picking"), time.Hour, "get-north", "s2") // newer, other source: wins, conflict
-	e.mustObserve("lporder/o1", "total", num(42), 0, "get-south", "t1")
-	e.mustObserve("lpcust/c1", "segment", txt("hospital"), 0, "get-south", "c1")
+	e.mustObserve("lporder/o1", "status", txt("open"), 0, fixtureEvidenceID("get-south"), "s1")
+	e.mustObserve("lporder/o1", "status", txt("picking"), time.Hour, fixtureEvidenceID("get-north"), "s2") // newer, other source: wins, conflict
+	e.mustObserve("lporder/o1", "total", num(42), 0, fixtureEvidenceID("get-south"), "t1")
+	e.mustObserve("lpcust/c1", "segment", txt("hospital"), 0, fixtureEvidenceID("get-south"), "c1")
 	if _, err := e.links.PutLink(e.ctx, domain.Link{NamespaceID: e.ns, FromRef: "entity:lporder/o1", ToRef: "entity:lpcust/c1",
-		Relation: lpVerb, State: domain.LinkStateConfirmed, Mechanism: domain.LinkMechanismRecord, EvidenceID: "get-south",
+		Relation: lpVerb, State: domain.LinkStateConfirmed, Mechanism: domain.LinkMechanismRecord, EvidenceID: fixtureEvidenceID("get-south"),
 		AssertedBy: "t", AssertedAt: base, SourceRef: "l1"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.pool.Exec(e.ctx, `INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, source_ref) VALUES
-		('lpget-ev1', $1, 'shipped', $2, 'get-south', 'e1'), ('lpget-ev2', $1, 'audited', $2, 'get-restr', 'e2')`, e.ns, base.Add(2*time.Hour)); err != nil {
+	if _, err := e.pool.Exec(e.ctx, `INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, base_ref) VALUES
+		('lpget-ev1', $1, 'shipped', $2, evidence_id_key($3), 'e1'), ('lpget-ev2', $1, 'audited', $2, evidence_id_key($4), 'e2')`,
+		e.ns, base.Add(2*time.Hour), string(fixtureEvidenceID("get-south")), string(fixtureEvidenceID("get-restr"))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.pool.Exec(e.ctx, `INSERT INTO event_roles VALUES ('lpget-ev1','order','lporder/o1'), ('lpget-ev2','order','lporder/o1')`); err != nil {
@@ -167,7 +168,7 @@ func TestPg_GetObjectPage(t *testing.T) {
 		v.Links[0].OtherRef != "entity:lporder/o1" || v.Links[0].OtherKind != lpOrder {
 		t.Fatalf("incoming link: %+v", v.Links)
 	}
-	if fmt.Sprint(v.Evidence) != "[get-south]" {
+	if want := fmt.Sprint([]string{string(fixtureEvidenceID("get-south"))}); fmt.Sprint(v.Evidence) != want {
 		t.Fatalf("evidence: %v", v.Evidence)
 	}
 }
@@ -186,7 +187,7 @@ func TestPg_GetObjectLifecycle(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = e.pool.Exec(context.WithoutCancel(e.ctx), `DROP TABLE IF EXISTS objects_lpcase`) }) // test-only; e.ctx is the test's, cancelled before cleanups
 	e.seedEvidence("life-")
-	e.mustObserve("lpcase/k1", "state", txt("triage"), 0, "life-south", "k1")
+	e.mustObserve("lpcase/k1", "state", txt("triage"), 0, fixtureEvidenceID("life-south"), "k1")
 	v, err := e.reader.Get(e.ctx, southOnly, e.ns, "lpcase/k1")
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +204,7 @@ func TestPg_KeysetStableUnderConcurrentInserts(t *testing.T) {
 	e := newLPEnv(t, "lptest-keyset")
 	e.seedEvidence("ks-")
 	for i := 0; i < 20; i++ {
-		e.mustObserve(fmt.Sprintf("lporder/k%02d", i), "total", num(float64(i%7)), 0, "ks-south", fmt.Sprintf("k%d", i))
+		e.mustObserve(fmt.Sprintf("lporder/k%02d", i), "total", num(float64(i%7)), 0, fixtureEvidenceID("ks-south"), fmt.Sprintf("k%d", i))
 	}
 	q := domain.ObjectsQuery{Kind: lpOrder, Namespace: e.ns, OrderBy: []domain.ObjectOrder{{Property: "total"}}, PageSize: 3}
 	seen := map[string]int{}
@@ -218,7 +219,7 @@ func TestPg_KeysetStableUnderConcurrentInserts(t *testing.T) {
 			order = append(order, r.EntityID)
 		}
 		// Between pages: new objects at every sort position, and a value change.
-		e.mustObserve(fmt.Sprintf("lporder/n%02d", page), "total", num(float64(page%7)), 0, "ks-south", fmt.Sprintf("n%d", page))
+		e.mustObserve(fmt.Sprintf("lporder/n%02d", page), "total", num(float64(page%7)), 0, fixtureEvidenceID("ks-south"), fmt.Sprintf("n%d", page))
 		if res.NextPageToken == "" {
 			break
 		}
@@ -259,10 +260,10 @@ func TestPg_NilScopeRefused(t *testing.T) {
 func TestPg_GetObjectShowsFencedExtras(t *testing.T) {
 	e := newLPEnv(t, "lptest-extra")
 	e.seedEvidence("ext-")
-	e.mustObserve("lporder/o1", "status", txt("open"), 0, "ext-south", "x1")
-	e.mustObserve("lporder/o1", "weight", num(7), 0, "ext-south", "x2")      // undeclared → extra, south
-	e.mustObserve("lporder/o1", "carrier", txt("dhl"), 0, "ext-north", "x3") // undeclared → extra, north only
-	e.mustObserve("lporder/o1", "hazmat", txt("no"), 0, "ext-restr", "x4")   // undeclared → extra, restricted
+	e.mustObserve("lporder/o1", "status", txt("open"), 0, fixtureEvidenceID("ext-south"), "x1")
+	e.mustObserve("lporder/o1", "weight", num(7), 0, fixtureEvidenceID("ext-south"), "x2")      // undeclared → extra, south
+	e.mustObserve("lporder/o1", "carrier", txt("dhl"), 0, fixtureEvidenceID("ext-north"), "x3") // undeclared → extra, north only
+	e.mustObserve("lporder/o1", "hazmat", txt("no"), 0, fixtureEvidenceID("ext-restr"), "x4")   // undeclared → extra, restricted
 
 	names := func(ps []domain.ObjectProperty) string {
 		var out []string
@@ -283,7 +284,7 @@ func TestPg_GetObjectShowsFencedExtras(t *testing.T) {
 		t.Fatal(err)
 	}
 	if names(v.Extras) != "[weight]" || v.Extras[0].Value.Type != "number" || v.Extras[0].Value.Number != 7 ||
-		v.Extras[0].Source != "erp" || v.Extras[0].EvidenceID != "ext-south" {
+		v.Extras[0].Source != "erp" || v.Extras[0].EvidenceID != string(fixtureEvidenceID("ext-south")) {
 		t.Fatalf("south extras (carrier is north's, hazmat restricted): %+v", v.Extras)
 	}
 	for _, p := range v.Properties {

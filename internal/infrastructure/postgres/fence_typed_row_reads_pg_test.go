@@ -37,9 +37,8 @@ const (
 	trHRPred  = "ownleak_hr_salary"
 	trHRAlias = "ownleak_hr_alias" // a text predicate, so the alias scan reads it
 	trHRTag   = "hr"
-	trEvPub   = "ownleak-ev-pub" // seedShared's public evidence
-	trHRSrc   = "ownleak-hr-"    // source_ref prefix of every restricted row
-	trHRLinks = "ownleak-hr@1"   // producer of the restricted links
+	trHRSrc   = "ownleak-hr-"  // source_ref prefix of every restricted row
+	trHRLinks = "ownleak-hr@1" // producer of the restricted links
 )
 
 var (
@@ -108,7 +107,7 @@ func (f *slFixture) seedRestricted(t *testing.T, tags []string) {
 func (f *slFixture) eventID(t *testing.T, sourceRef string) string {
 	t.Helper()
 	var id string
-	if err := f.pool.QueryRow(f.ctx, `SELECT id FROM events WHERE source_ref = $1`, sourceRef).Scan(&id); err != nil {
+	if err := f.pool.QueryRow(f.ctx, `SELECT id FROM events WHERE `+refSQL("events")+` = $1`, sourceRef).Scan(&id); err != nil {
 		t.Fatalf("event id of %s: %v", sourceRef, err)
 	}
 	return id
@@ -195,7 +194,7 @@ func TestPg_TypedRowReads_RowClassificationNarrowsEveryReadPath(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = f.pool.Exec(f.ctx, `DELETE FROM links WHERE producer = $1`, trHRLinks) // best effort: also matched by the fixture's own cleanup
 	})
-	pubEvent := f.eventID(t, "ownleak-"+trEvPub+"-"+slPubType)
+	pubEvent := f.eventID(t, "ownleak-"+string(trEvPub)+"-"+slPubType)
 	readers := []struct {
 		name  string
 		scope *domain.TagPredicate
@@ -274,7 +273,7 @@ func TestPg_TypedRowReads_EmptyRowClassificationReadsAsToday(t *testing.T) {
 	f := newSubstrateLeakFixture(t)
 	f.seedShared(t)
 	f.seedRestricted(t, nil)
-	pubEvent := f.eventID(t, "ownleak-"+trEvPub+"-"+slPubType)
+	pubEvent := f.eventID(t, "ownleak-"+string(trEvPub)+"-"+slPubType)
 	a := f.typedSnapshot(t, trNoGrant, pubEvent)
 	b := f.typedSnapshot(t, trGranted, pubEvent)
 	if a != b {
@@ -296,25 +295,25 @@ func TestPg_TypedRowReads_RestrictedRowsLendNoParties(t *testing.T) {
 	f.evidence(t, "ownleak-ev-mint", "ownleak-src-mint", []string{"mail"})
 	if _, err := f.pool.Exec(f.ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties)
-		VALUES ('ownleak-ev-party','default','ownleak-src-party','ownleak-ev-party','sha256:test','{mail}',$1)`,
-		[]string{party}); err != nil {
+		VALUES (evidence_id_key($2),'default','ownleak-src-party','ownleak-ev-party','sha256:test','{mail}',$1)`,
+		[]string{party}, string(fixtureEvidenceID("ownleak-ev-party"))); err != nil {
 		t.Fatalf("party evidence: %v", err)
 	}
 	if _, err := NewPgEntityStore(f.pool, nil).EnsureEntity(f.ctx, domain.Entity{
-		ID: trHROnly, NamespaceID: "default", FirstSeenEvidence: "ownleak-ev-mint",
+		ID: trHROnly, NamespaceID: "default", FirstSeenEvidence: fixtureEvidenceID("ownleak-ev-mint"),
 	}); err != nil {
 		t.Fatalf("entity: %v", err)
 	}
 	if _, err := f.events.RecordObservation(f.ctx, domain.Observation{
 		NamespaceID: "default", EntityID: trHROnly, Predicate: trHRPred,
 		Value:      domain.StatementValue{Type: "number", Number: 1},
-		OccurredAt: f.now, Confidence: 1, EvidenceID: "ownleak-ev-party",
+		OccurredAt: f.now, Confidence: 1, EvidenceID: fixtureEvidenceID("ownleak-ev-party"),
 		SourceRef: trHRSrc + "party-obs", Classification: []string{trHRTag},
 	}); err != nil {
 		t.Fatalf("observation: %v", err)
 	}
 	if _, _, err := f.events.RecordEvent(f.ctx, domain.Event{
-		NamespaceID: "default", Type: trHRType, OccurredAt: f.now, EvidenceID: "ownleak-ev-party",
+		NamespaceID: "default", Type: trHRType, OccurredAt: f.now, EvidenceID: fixtureEvidenceID("ownleak-ev-party"),
 		SourceRef: trHRSrc + "party-event", Classification: []string{trHRTag},
 		Roles: []domain.EventRole{{Role: "r0", EntityID: trHROnly}},
 	}); err != nil {
@@ -340,3 +339,6 @@ func TestPg_TypedRowReads_RestrictedRowsLendNoParties(t *testing.T) {
 		}
 	}
 }
+
+// trEvPub is seedShared's public evidence (slFixture.evidence names it).
+var trEvPub = fixtureEvidenceID("ownleak-ev-pub")

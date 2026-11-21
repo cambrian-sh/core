@@ -72,28 +72,28 @@ func TestPgScale_A1_S1S2S4_AsOfReads(t *testing.T) {
 	seedStart := time.Now()
 	for _, q := range []string{
 		`INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties, ingested_at)
-		 SELECT 'bs-ev-' || k, $1, 'erp', 'bs-ev-' || k, 'sha256:test', '{public}', '{}', $2 FROM generate_series(0, 3) k`,
+		 SELECT ('00000000-0000-4000-8000-' || lpad(k::text, 12, '0'))::uuid, $1, 'erp', 'bs-ev-' || k, 'sha256:test', '{public}', '{}', $2 FROM generate_series(0, 3) k`,
 		// objects × 20 properties × 10 observations
 		`INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_number, occurred_at, evidence_id,
-		   source_ref, learned_at, created_at, clocks_backfill_pending)
+		   base_ref, learned_at, created_at, clocks_backfill_pending)
 		 SELECT $1, 'bsorder/O-' || i, 'p' || lpad(p::text, 2, '0'), 'number', (i * 7 + p * 3 + k) % 1000,
-		   $2::timestamptz + make_interval(mins => i) + make_interval(hours => k), 'bs-ev-' || (k % 4), '', $2, $2::timestamptz + make_interval(mins => k), false
+		   $2::timestamptz + make_interval(mins => i) + make_interval(hours => k), ('00000000-0000-4000-8000-' || lpad((k % 4)::text, 12, '0'))::uuid, '', $2, $2::timestamptz + make_interval(mins => k), false
 		 FROM generate_series(0, $3 - 1) i, generate_series(0, 19) p, generate_series(0, 9) k`,
 		`INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_text, occurred_at, evidence_id,
-		   source_ref, learned_at, created_at, clocks_backfill_pending)
-		 SELECT $1, 'bscust/C-' || j, 'segment', 'text', CASE WHEN j = 0 THEN 'gold' ELSE 'std' END, $2, 'bs-ev-0', '', $2, $2, false
+		   base_ref, learned_at, created_at, clocks_backfill_pending)
+		 SELECT $1, 'bscust/C-' || j, 'segment', 'text', CASE WHEN j = 0 THEN 'gold' ELSE 'std' END, $2, '00000000-0000-4000-8000-000000000000'::uuid, '', $2, $2, false
 		 FROM generate_series(0, 99) j`,
 		`INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_number, occurred_at, evidence_id,
-		   source_ref, learned_at, created_at, clocks_backfill_pending)
-		 SELECT $1, 'bsorder/BIG', 'temp', 'number', 20 + (k % 50) / 10.0, $2::timestamptz + make_interval(secs => k * 60), 'bs-ev-' || (k % 4), '', $2, $2, false
+		   base_ref, learned_at, created_at, clocks_backfill_pending)
+		 SELECT $1, 'bsorder/BIG', 'temp', 'number', 20 + (k % 50) / 10.0, $2::timestamptz + make_interval(secs => k * 60), ('00000000-0000-4000-8000-' || lpad((k % 4)::text, 12, '0'))::uuid, '', $2, $2, false
 		 FROM generate_series(0, 9999) k`,
 		`INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_number, occurred_at, evidence_id,
-		   source_ref, learned_at, created_at, clocks_backfill_pending)
-		 SELECT $1, 'bsorder/BIG', 'p' || lpad(p::text, 2, '0'), 'number', p, $2, 'bs-ev-0', '', $2, $2, false
+		   base_ref, learned_at, created_at, clocks_backfill_pending)
+		 SELECT $1, 'bsorder/BIG', 'p' || lpad(p::text, 2, '0'), 'number', p, $2, '00000000-0000-4000-8000-000000000000'::uuid, '', $2, $2, false
 		 FROM generate_series(0, 19) p`,
 		`INSERT INTO links (id, namespace_id, family, from_ref, to_ref, relation, state, mechanism, evidence_id, asserted_by, asserted_at, recorded_at, source_ref)
 		 SELECT 'bsl-' || i, $1, 'relation', 'entity:bsorder/O-' || i, 'entity:bscust/C-' || (i % 100), 'bs_rel', 'confirmed', 'record',
-		   'bs-ev-0', 'bench', $2, $2, 'bsl-' || i
+		   '00000000-0000-4000-8000-000000000000'::uuid, 'bench', $2, $2, 'bsl-' || i
 		 FROM generate_series(0, $3 - 1) i`,
 	} {
 		args := []any{ns, base}

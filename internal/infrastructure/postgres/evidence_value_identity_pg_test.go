@@ -57,10 +57,10 @@ func newValueIdentityFixture(t *testing.T) *viFixture {
 	t.Cleanup(pool.Close)
 	clean := func() {
 		for _, q := range []string{
-			`DELETE FROM typed_row_retirements WHERE source_ref LIKE 'vi-l0%'`,
-			`DELETE FROM typed_row_retirement_log WHERE source_ref LIKE 'vi-l0%'`,
-			`DELETE FROM events WHERE source_ref LIKE 'vi-l0%'`,
-			`DELETE FROM observations WHERE source_ref LIKE 'vi-l0%'`,
+			`DELETE FROM typed_row_retirements WHERE base_ref LIKE 'vi-l0%'`,
+			`DELETE FROM typed_row_retirement_log WHERE base_ref LIKE 'vi-l0%'`,
+			`DELETE FROM events WHERE base_ref LIKE 'vi-l0%'`,
+			`DELETE FROM observations WHERE base_ref LIKE 'vi-l0%'`,
 			`DELETE FROM evidence_outbox WHERE evidence_id IN (SELECT id FROM evidence WHERE source_id LIKE 'vi-l0%')`,
 			`DELETE FROM evidence WHERE source_id LIKE 'vi-l0%'`,
 		} {

@@ -56,19 +56,20 @@ func TestPg_IdentityScan_AliasObservationsApplyRetirementFenceAndNamespace(t *te
 	evidence := func(namespace, id string, tags []string) {
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-			VALUES ($1,$2,'pgtest',$1,'sha256:test',$3)`, id, namespace, tags); err != nil {
+			VALUES (evidence_id_key($1),$2,'pgtest',$1,'sha256:test',$3)`, id, namespace, tags); err != nil {
 			t.Fatalf("seed evidence %s: %v", id, err)
 		}
 	}
 	observe := func(namespace, entity, value, evidenceID, ref string) {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_text, occurred_at, evidence_id, source_ref)
-			VALUES ($1::text, $2::text, $3::text, 'text', $4::text, now(), $5::text, $6::text)`,
+			INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_text, occurred_at, evidence_id, base_ref)
+			VALUES ($1::text, $2::text, $3::text, 'text', $4::text, now(), evidence_id_key($5::text), $6::text)`,
 			namespace, entity, pred, value, evidenceID, ref); err != nil {
 			t.Fatalf("seed observation %s: %v", entity, err)
 		}
 	}
-	pub, priv, otherEv := ns+"-ev-pub", ns+"-ev-alice", ns+"-ev-other"
+	// Evidence ids are stored as uuid (ADR-0147 D17 step 3).
+	pub, priv, otherEv := string(fixtureEvidenceID(ns+"-ev-pub")), string(fixtureEvidenceID(ns+"-ev-alice")), string(fixtureEvidenceID(ns+"-ev-other"))
 	// Untagged evidence is an EMPTY classification, never NULL: the column is
 	// NOT NULL DEFAULT '{}' (0011_evidence.sql) and a nil Go slice binds as NULL.
 	evidence(ns, pub, []string{})
@@ -79,7 +80,7 @@ func TestPg_IdentityScan_AliasObservationsApplyRetirementFenceAndNamespace(t *te
 	observe(ns, "pgtest/private", "Acme Private", priv, ns+"-ref-private")
 	observe(other, "pgtest/elsewhere", "Acme Elsewhere", otherEv, ns+"-ref-other")
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO typed_row_retirements (namespace_id, source_ref, reason, retired_by)
+		INSERT INTO typed_row_retirements (namespace_id, base_ref, reason, retired_by)
 		VALUES ($1::text, $2::text, 'source_deleted', 'pgtest')`, ns, ns+"-ref-gone"); err != nil {
 		t.Fatalf("seed retirement: %v", err)
 	}

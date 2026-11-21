@@ -65,3 +65,6 @@ History of golden updates:
   the ADR-0161 D7 source history coverage store the ingress studio drafts into and Arm reads.
 - ENG-2327: `+ Conformance *postgres.PgConformanceStore` (KernelServices, both goldens) — the
   ADR-0161 D3 conformance storage port the premium characteristic evaluator writes.
+- ENG-2480: `+ StageEvidenceContentBatch: func(context.Context, [][]uint8) ([]domain.CID, error)`
+  (KernelServices, both goldens) — `evIngestor.StageMany`, the page-at-a-time twin of
+  StageEvidenceContent: a history fill stages a page of bodies in one content-store commit.

@@ -44,8 +44,8 @@ func TestCheckTypedRowIdentity(t *testing.T) {
 	}{
 		{"x@r3#d1", TypedRowClocks{MappingRevision: 3, SourceRevision: "d1"}},
 		{"x@r2", TypedRowClocks{MappingRevision: 2}},
-		{"x@r2#d", TypedRowClocks{}},                                       // no typed revision given
-		{"plain", TypedRowClocks{MappingRevision: 4, SourceRevision: "z"}}, // ref not qualified
+		{"x@r2#d", TypedRowClocks{}}, // no typed revision given: the store takes the ref's
+		{"plain", TypedRowClocks{}},  // ref not qualified, no clocks
 	}
 	for _, tc := range ok {
 		if err := CheckTypedRowIdentity(tc.ref, tc.c); err != nil {
@@ -60,6 +60,12 @@ func TestCheckTypedRowIdentity(t *testing.T) {
 		{"x@r3#d1", "source_revision \"d2\"", TypedRowClocks{MappingRevision: 3, SourceRevision: "d2"}},
 		{"x@r3", "source_revision \"d\"", TypedRowClocks{MappingRevision: 3, SourceRevision: "d"}},
 		{"x", "negative", TypedRowClocks{MappingRevision: -1}},
+		// ADR-0147 D17: the revision columns are the identity's parts, so an
+		// unqualified ref may carry none and a source revision alone must agree.
+		{"plain", "not revision-qualified", TypedRowClocks{MappingRevision: 4, SourceRevision: "z"}},
+		{"plain", "not revision-qualified", TypedRowClocks{SourceRevision: "z"}},
+		{"x@r007", "not revision-qualified", TypedRowClocks{MappingRevision: 7}}, // non-canonical: a whole base
+		{"x@r2#d", "source_revision \"e\"", TypedRowClocks{SourceRevision: "e"}},
 	}
 	for _, tc := range bad {
 		err := CheckTypedRowIdentity(tc.ref, tc.c)

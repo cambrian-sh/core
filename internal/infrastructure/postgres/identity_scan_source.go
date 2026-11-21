@@ -73,7 +73,7 @@ func (s *PgIdentityScanSource) AliasObservations(ctx context.Context, scope *dom
 		return nil, nil
 	}
 	a := &sqlArgs{}
-	q := `SELECT o.id, o.entity_id, o.value_text, COALESCE(o.evidence_id, ''), o.occurred_at, o.classification
+	q := `SELECT o.id, o.entity_id, o.value_text, COALESCE('ev_' || o.evidence_id::text, ''), o.occurred_at, o.classification
 		 FROM observations o
 		 WHERE o.namespace_id=` + a.add(namespace) + `::text
 		   AND o.predicate = ANY(` + a.add(predicates) + `::text[])
@@ -142,7 +142,7 @@ func (s *PgIdentityScanSource) PartiesForEntity(ctx context.Context, scope *doma
 			  WHERE x.namespace_id=` + ns + `::text AND r.entity_id=` + ent + `::text AND x.evidence_id IS NOT NULL` + notRetired("x") +
 		a.viaTypedRow(scope, "x.evidence_id", "x.classification") + `
 		)
-		SELECT DISTINCT ON (p.party, e.id) p.party, e.id, COALESCE(ev.cls, '{}')
+		SELECT DISTINCT ON (p.party, e.id) p.party, 'ev_' || e.id::text, COALESCE(ev.cls, '{}')
 		FROM evidence e
 		JOIN ev ON ev.id = e.id
 		CROSS JOIN LATERAL unnest(e.parties) AS p(party)
@@ -202,9 +202,9 @@ func (s *PgIdentityScanSource) EntitiesWithParty(ctx context.Context, scope *dom
 			SELECT DISTINCT ON (entity_id) entity_id, COALESCE(cls, '{}') AS cls, evid FROM ent
 			ORDER BY entity_id, ` + leastRestrictedOrder("cls") + `, evid
 		)
-		SELECT en.id, en.kind, en.created_at, COALESCE(en.first_seen_evidence, ''),
+		SELECT en.id, en.kind, en.created_at, COALESCE('ev_' || en.first_seen_evidence::text, ''),
 		       ARRAY(SELECT DISTINCT u.t FROM unnest(COALESCE(en.first_seen_classification, '{}') || route.cls) AS u(t) ORDER BY u.t),
-		       route.evid
+		       'ev_' || route.evid::text
 		FROM entities en
 		JOIN route ON route.entity_id = en.id
 		WHERE en.namespace_id=` + ns + `::text AND en.kind=` + a.add(kind) + `::text` +
@@ -250,7 +250,7 @@ func (s *PgIdentityScanSource) EventsSince(ctx context.Context, scope *domain.Ta
 		return nil, err
 	}
 	a := &sqlArgs{}
-	q := `SELECT x.id, x.event_type, x.occurred_at, COALESCE(x.evidence_id, ''), x.classification
+	q := `SELECT x.id, x.event_type, x.occurred_at, COALESCE('ev_' || x.evidence_id::text, ''), x.classification
 		 FROM events x
 		 WHERE x.namespace_id=` + a.add(namespace) + `::text
 		   AND (x.occurred_at, x.id) > (` + a.add(after.At) + `::timestamptz, ` + a.add(after.ID) + `::text)` +
@@ -293,7 +293,7 @@ func (s *PgIdentityScanSource) PriorEventsSharingEntity(ctx context.Context, sco
 		return nil, nil
 	}
 	a := &sqlArgs{}
-	q := `SELECT DISTINCT x.id, x.event_type, x.occurred_at, COALESCE(x.evidence_id, ''), x.classification
+	q := `SELECT DISTINCT x.id, x.event_type, x.occurred_at, COALESCE('ev_' || x.evidence_id::text, ''), x.classification
 		 FROM events x
 		 JOIN event_roles r ON r.event_id = x.id
 		 WHERE x.namespace_id=` + a.add(namespace) + `::text
@@ -324,13 +324,13 @@ func (s *PgIdentityScanSource) events(ctx context.Context, what, q string, args 
 }
 
 const identityScanLinkColumns = `l.id, l.namespace_id, l.family, l.from_ref, l.to_ref, l.relation, l.state, l.mechanism,
-		        l.producer, l.confidence, COALESCE(l.evidence_id, ''), l.asserted_by, l.asserted_at,
+		        l.producer, l.confidence, COALESCE('ev_' || l.evidence_id::text, ''), l.asserted_by, l.asserted_at,
 		        l.recorded_at, l.valid_from, l.valid_to, l.source_ref, l.classification`
 
 // identityScanEntityColumns is the projection of the scans that read an entity on
 // its own: the mint's classification is the row classification such a row rests
 // on.
-const identityScanEntityColumns = `en.id, en.kind, en.created_at, COALESCE(en.first_seen_evidence, ''), en.first_seen_classification`
+const identityScanEntityColumns = `en.id, en.kind, en.created_at, COALESCE('ev_' || en.first_seen_evidence::text, ''), en.first_seen_classification`
 
 // leastRestrictedOrder orders route rows so DISTINCT ON keeps the least
 // restricted one: fewest tags, then the tag text for a stable choice.

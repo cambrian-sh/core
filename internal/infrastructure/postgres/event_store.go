@@ -39,7 +39,7 @@ func NewPgEventStore(pool *pgxpool.Pool, kinds domain.KindSource) *PgEventStore 
 var _ domain.EventStore = (*PgEventStore)(nil)
 
 // RecordEvent inserts the event and its roles in one transaction, idempotent
-// on (namespace, source_ref).
+// on (namespace, identity): the parts of its source_ref (ADR-0147 D17).
 func (s *PgEventStore) RecordEvent(ctx context.Context, ev domain.Event) (id domain.EventID, inserted bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		id, inserted, err = s.recordEventTx(ctx, tx, ev)
@@ -62,27 +62,31 @@ func (s *PgEventStore) recordEventTx(ctx context.Context, tx pgx.Tx, ev domain.E
 	if id == "" {
 		id = domain.EventID("evt_" + uuid.NewString())
 	}
-	var evidenceID *string
-	if ev.EvidenceID != "" {
-		e := string(ev.EvidenceID)
-		evidenceID = &e
+	// ADR-0147 D17 step 3: the evidence id is stored as its uuid.
+	evidenceID, err := optionalEvidenceKey(ev.EvidenceID)
+	if err != nil {
+		return "", false, fmt.Errorf("event record: %w", err)
 	}
 
+	// The identity is stored as its parts (ADR-0147 D17): the mapping and
+	// source revision columns come from the ref, never from a second input
+	// (checkEvent refused clocks that disagree with it).
+	ident := identityArgsOf(ev.SourceRef)
 	var gotID string
 	err = tx.QueryRow(ctx, `
-		INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, source_ref, time_basis, decl_version, classification,
+		INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, base_ref, source_revision_key, time_basis, decl_version, classification,
 			mapping_revision, source_revision, source_recorded_at, learned_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11::text, ''),$12,`+learnedAtExpr("$5::text")+`)
-		ON CONFLICT (namespace_id, source_ref) WHERE source_ref <> '' DO NOTHING
+		VALUES ($1,$2,$3,$4,$5::text::uuid,$6,$7,$8,$9,$10,$11,$12,$13,`+learnedAtExpr("$5::text::uuid")+`)
+		ON CONFLICT `+objects.IdentityConflictTarget(false)+` DO NOTHING
 		RETURNING id`,
-		string(id), ns, ev.Type, ev.OccurredAt.UTC(), evidenceID, ev.SourceRef, ev.TimeBasis,
+		string(id), ns, ev.Type, ev.OccurredAt.UTC(), evidenceID, ident.base, ident.key, ev.TimeBasis,
 		declVersionOrNil(declVersion), rowClassificationArg(rowTags),
-		mappingRevisionArg(ev.MappingRevision), ev.SourceRevision, timeOrNil(ev.SourceRecordedAt),
+		ident.rev, ident.text, timeOrNil(ev.SourceRecordedAt),
 	).Scan(&gotID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.QueryRow(ctx,
-			`SELECT id FROM events WHERE namespace_id=$1 AND source_ref=$2`,
-			ns, ev.SourceRef).Scan(&gotID); err != nil {
+			`SELECT id FROM events WHERE namespace_id=$1 AND `+identityEquals("", 2),
+			ns, ident.base, ident.revKey(), ident.keyKey(), ident.textKey()).Scan(&gotID); err != nil {
 			return "", false, fmt.Errorf("event replay lookup: %w", err)
 		}
 		return domain.EventID(gotID), false, nil
@@ -100,7 +104,9 @@ func (s *PgEventStore) recordEventTx(ctx context.Context, tx pgx.Tx, ev domain.E
 	return domain.EventID(gotID), true, nil
 }
 
-// RecordObservation appends one observation, idempotent on (namespace, source_ref).
+// RecordObservation appends one observation, idempotent on (namespace,
+// identity, occurred_at): the identity is the parts of its source_ref
+// (ADR-0147 D17).
 func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observation) (inserted bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		inserted, err = s.recordObservationTx(ctx, tx, ob, nil)
@@ -127,10 +133,10 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 	if conf == 0 {
 		conf = 1.0
 	}
-	var evidenceID *string
-	if ob.EvidenceID != "" {
-		e := string(ob.EvidenceID)
-		evidenceID = &e
+	// ADR-0147 D17 step 3: the evidence id is stored as its uuid.
+	evidenceID, err := optionalEvidenceKey(ob.EvidenceID)
+	if err != nil {
+		return false, fmt.Errorf("observation record: %w", err)
 	}
 	// One transaction: the history row and the object row it may change commit
 	// together (ADR-0149 D3). The entity's object lock is taken INSIDE the
@@ -140,22 +146,23 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 	// for an entity no table kind declares today, because a live ontology
 	// Apply may make it one (the rebuild then waits for this writer, or this
 	// writer sees the new declarations after its lock).
+	ident := identityArgsOf(ob.SourceRef) // ADR-0147 D17: the identity's parts
 	tag, err := tx.Exec(ctx, objects.LockedInsertCTE("$17")+`
 		INSERT INTO observations (namespace_id, entity_id, predicate, value_type,
 			value_date, value_number, value_text, value_entity_id,
-			location, occurred_at, confidence, evidence_id, source_ref, time_basis, decl_version, classification,
-			mapping_revision, source_revision, unit, source_recorded_at, learned_at, measurement, value_decimal)
+			location, occurred_at, confidence, evidence_id, base_ref, time_basis, decl_version, classification,
+			mapping_revision, source_revision, unit, source_recorded_at, learned_at, measurement, value_decimal, source_revision_key)
 		SELECT $1::text, $2::text, $3::text, $4::text, $5::timestamptz, $6::double precision, $7::text, $8::text,
-			$9::text, $10::timestamptz, $11::double precision, $12::text, $13::text, $14::text, $15::bigint, $16::text[],
-			$18::integer, NULLIF($19::text, ''), $20::text, $21::timestamptz, `+learnedAtExpr("$12::text")+`, $22::jsonb, $23::numeric
+			$9::text, $10::timestamptz, $11::double precision, $12::text::uuid, $13::text, $14::text, $15::bigint, $16::text[],
+			$18::integer, $19::text, $20::text, $21::timestamptz, `+learnedAtExpr("$12::text::uuid")+`, $22::jsonb, $23::numeric, $24::bytea
 		FROM l
-		ON CONFLICT (namespace_id, source_ref, occurred_at) WHERE source_ref <> '' DO NOTHING`,
+		ON CONFLICT `+objects.IdentityConflictTarget(true)+` DO NOTHING`,
 		ns, ob.EntityID, ob.Predicate, ob.Value.Type,
 		date, num, text, ent,
-		ob.Location, ob.OccurredAt.UTC(), conf, evidenceID, ob.SourceRef, ob.TimeBasis,
+		ob.Location, ob.OccurredAt.UTC(), conf, evidenceID, ident.base, ob.TimeBasis,
 		declVersionOrNil(declVersion), rowClassificationArg(rowTags),
 		objects.EntityLockKey(ns, ob.EntityID),
-		mappingRevisionArg(ob.MappingRevision), ob.SourceRevision, ob.Unit, timeOrNil(ob.SourceRecordedAt), measurement, dec)
+		ident.rev, ident.text, ob.Unit, timeOrNil(ob.SourceRecordedAt), measurement, dec, ident.key)
 	if err != nil {
 		return false, err
 	}
@@ -175,9 +182,12 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 	return inserted, nil
 }
 
+// observationColumns is the observation row as scanObservation reads it. The
+// identity is read as its parts (base_ref, source_revision_key, and the
+// revision columns) and rendered to source_ref in Go (ADR-0147 D17).
 const observationColumns = `namespace_id, entity_id, predicate, value_type,
 	value_date, value_number, value_text, value_entity_id, value_decimal::text,
-	location, occurred_at, confidence, evidence_id, source_ref, time_basis, classification,
+	location, occurred_at, confidence, evidence_id::text AS evidence_id, base_ref, source_revision_key, time_basis, classification,
 	mapping_revision, source_revision, unit, source_recorded_at, learned_at, created_at, measurement`
 
 // learnedAtExpr is the learned_at a typed-row insert writes (ADR-0161 D5): the
@@ -216,15 +226,6 @@ func measurementRead(raw []byte) (*domain.MeasurementContext, error) {
 	return &m, nil
 }
 
-// mappingRevisionArg stores "no mapping revision" (0) as NULL.
-func mappingRevisionArg(rev int) *int32 {
-	if rev <= 0 {
-		return nil
-	}
-	v := int32(rev)
-	return &v
-}
-
 // timeOrNil stores a zero time as NULL (unknown), never as year 1.
 func timeOrNil(t time.Time) *time.Time {
 	if t.IsZero() {
@@ -235,13 +236,12 @@ func timeOrNil(t time.Time) *time.Time {
 }
 
 // scanClocks fills the typed-row clocks from their nullable columns; NULL
-// (none or unknown) reads as the zero value.
-func scanClocks(c *domain.TypedRowClocks, rev *int32, srcRev *string, recorded, learned *time.Time, applied time.Time) {
-	if rev != nil {
-		c.MappingRevision = int(*rev)
-	}
-	if srcRev != nil {
-		c.SourceRevision = *srcRev
+// (none or unknown) reads as the zero value. The mapping and source revisions
+// are the identity's (ADR-0147 D17): id is the row's identity as read.
+func scanClocks(c *domain.TypedRowClocks, id domain.TypedRowIdentity, recorded, learned *time.Time, applied time.Time) {
+	c.MappingRevision = id.MappingRevision
+	if id.MappingRevision > 0 {
+		c.SourceRevision = id.SourceRevision()
 	}
 	if recorded != nil {
 		c.SourceRecordedAt = *recorded
@@ -253,9 +253,9 @@ func scanClocks(c *domain.TypedRowClocks, rev *int32, srcRev *string, recorded, 
 }
 
 // notRetired is the predicate every counted read of a typed row carries
-// (ADR-0147 D6): the row's source_ref has no live retirement. alias is the
+// (ADR-0147 D6): the row's identity has no live retirement. alias is the
 // table alias, or the table name when the query has none. A row with an empty
-// source_ref can never be retired, so it always passes.
+// identity can never be retired, so it always passes.
 func notRetired(alias string) string { return objects.NotRetired(alias) }
 
 // latestRevision keeps only the LATEST revision of an edited occurrence (owner
@@ -264,7 +264,7 @@ func notRetired(alias string) string { return objects.NotRetired(alias) }
 // row — so the latest revision is the event whose evidence no later evidence row
 // revises. Event LISTS and COUNTS (events, the catalog's event listing and counts,
 // related-event co-occurrence and df) apply it beside notRetired; history views do
-// not, they keep every revision. No source_ref parsing: the evidence chain is the
+// not, they keep every revision. No identity parsing: the evidence chain is the
 // identity of an edit. Served by idx_evidence_revises_id (migration 0050).
 func latestRevision(alias string) string {
 	return ` AND NOT EXISTS (SELECT 1 FROM evidence nv WHERE nv.revises_id = ` + alias + `.evidence_id)`
@@ -305,21 +305,25 @@ func scanObservation(row pgx.Row) (*domain.Observation, error) {
 	var num *float64
 	var text, ent, dec, evidenceID, srcRev, unit *string
 	var rev *int32
+	var base string
+	var key []byte
 	var recorded, learned *time.Time
 	var applied time.Time
 	var measurement []byte
 	if err := row.Scan(&ob.NamespaceID, &ob.EntityID, &ob.Predicate, &ob.Value.Type,
 		&date, &num, &text, &ent, &dec,
-		&ob.Location, &ob.OccurredAt, &ob.Confidence, &evidenceID, &ob.SourceRef, &ob.TimeBasis,
+		&ob.Location, &ob.OccurredAt, &ob.Confidence, &evidenceID, &base, &key, &ob.TimeBasis,
 		&ob.Classification, &rev, &srcRev, &unit, &recorded, &learned, &applied, &measurement); err != nil {
 		return nil, err
 	}
+	id := domain.TypedRowIdentityOf(base, rev, key, srcRev)
+	ob.SourceRef = id.SourceRef()
 	m, err := measurementRead(measurement)
 	if err != nil {
 		return nil, err
 	}
 	ob.Measurement = m
-	scanClocks(&ob.TypedRowClocks, rev, srcRev, recorded, learned, applied)
+	scanClocks(&ob.TypedRowClocks, id, recorded, learned, applied)
 	if unit != nil {
 		ob.Unit = *unit
 	}
@@ -337,7 +341,7 @@ func scanObservation(row pgx.Row) (*domain.Observation, error) {
 		ob.Value.EntityRef = *ent
 	}
 	if evidenceID != nil {
-		ob.EvidenceID = domain.EvidenceID(*evidenceID)
+		ob.EvidenceID = domain.EvidenceIDFromKey(*evidenceID)
 	}
 	return &ob, nil
 }
@@ -458,7 +462,7 @@ func (s *PgEventStore) EventsForEntities(ctx context.Context, namespace string, 
 // never scan different columns.
 func eventColumnsOn(alias string) string {
 	return alias + ".id, " + alias + ".namespace_id, " + alias + ".event_type, " + alias + ".occurred_at, " +
-		alias + ".evidence_id, " + alias + ".source_ref, " + alias + ".time_basis, " + alias + ".classification, " +
+		alias + ".evidence_id::text, " + alias + ".base_ref, " + alias + ".source_revision_key, " + alias + ".time_basis, " + alias + ".classification, " +
 		alias + ".mapping_revision, " + alias + ".source_revision, " + alias + ".source_recorded_at, " +
 		alias + ".learned_at, " + alias + ".created_at"
 }
@@ -470,18 +474,22 @@ func scanTypedEvent(rows pgx.Rows, lead ...any) (domain.Event, error) {
 	var id string
 	var evidenceID, srcRev *string
 	var rev *int32
+	var base string
+	var key []byte
 	var recorded, learned *time.Time
 	var applied time.Time
-	dest := append(lead, &id, &ev.NamespaceID, &ev.Type, &ev.OccurredAt, &evidenceID, &ev.SourceRef, &ev.TimeBasis,
+	dest := append(lead, &id, &ev.NamespaceID, &ev.Type, &ev.OccurredAt, &evidenceID, &base, &key, &ev.TimeBasis,
 		&ev.Classification, &rev, &srcRev, &recorded, &learned, &applied)
 	if err := rows.Scan(dest...); err != nil {
 		return domain.Event{}, err
 	}
-	scanClocks(&ev.TypedRowClocks, rev, srcRev, recorded, learned, applied)
+	ident := domain.TypedRowIdentityOf(base, rev, key, srcRev)
+	ev.SourceRef = ident.SourceRef()
+	scanClocks(&ev.TypedRowClocks, ident, recorded, learned, applied)
 	ev.Classification = rowClassificationRead(ev.Classification)
 	ev.ID = domain.EventID(id)
 	if evidenceID != nil {
-		ev.EvidenceID = domain.EvidenceID(*evidenceID)
+		ev.EvidenceID = domain.EvidenceIDFromKey(*evidenceID)
 	}
 	return ev, nil
 }
@@ -542,18 +550,21 @@ func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace st
 		return 0, nil
 	}
 	namespace = orDefaultNamespace(namespace)
-	n, err := s.retirementTx(ctx, tx, namespace, refs, `
+	// Keyed on the identity's parts (ADR-0147 D17), as the typed rows are.
+	k := identityKeysOf(refs)
+	n, err := s.retirementTx(ctx, tx, namespace, k, `
 		WITH changed AS (
-			INSERT INTO typed_row_retirements (namespace_id, source_ref, reason, retired_by)
-			SELECT $1, ref, $3, $4 FROM unnest($2::text[]) AS ref
-			ON CONFLICT (namespace_id, source_ref) DO UPDATE SET
+			INSERT INTO typed_row_retirements (namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, reason, retired_by)
+			SELECT $1, i.base, i.rev, i.key, i.txt, $6, $7
+			FROM unnest($2::text[], $3::int[], $4::bytea[], $5::text[]) AS i(base, rev, key, txt)
+			ON CONFLICT (namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text) DO UPDATE SET
 				reason = EXCLUDED.reason, retired_by = EXCLUDED.retired_by,
 				retired_at = now(), reinstated_at = NULL
 			WHERE typed_row_retirements.reinstated_at IS NOT NULL
-			RETURNING namespace_id, source_ref, reason, retired_by, retired_at)
-		INSERT INTO typed_row_retirement_log (namespace_id, source_ref, kind, reason, retired_by, at)
-		SELECT namespace_id, source_ref, 'retire', reason, retired_by, retired_at FROM changed`,
-		namespace, refs, reason, retiredBy)
+			RETURNING namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, reason, retired_by, retired_at)
+		INSERT INTO typed_row_retirement_log (namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, kind, reason, retired_by, at)
+		SELECT namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, 'retire', reason, retired_by, retired_at FROM changed`,
+		namespace, k.bases, k.revs, k.keys, k.texts, reason, retiredBy)
 	if err != nil {
 		return 0, fmt.Errorf("retire rows: %w", err)
 	}
@@ -562,7 +573,7 @@ func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace st
 	// "inputs repaired" in this transaction, so no repair path can retire
 	// without marking. A source-side deletion is not a repair.
 	if n > 0 && reason == domain.RetireSuperseded {
-		if _, err := markInputsRepairedTx(ctx, tx, namespace, refs, retiredBy); err != nil {
+		if _, err := markInputsRepairedTx(ctx, tx, namespace, k, retiredBy); err != nil {
 			return 0, err
 		}
 	}
@@ -572,9 +583,9 @@ func (s *PgEventStore) retireRowsTx(ctx context.Context, tx pgx.Tx, namespace st
 // retirementTx runs one retirement statement (it changes the current state and
 // appends the log entries; its row count is the log entries appended) and, in
 // the same transaction, re-derives the object rows of the entities whose
-// observations the refs name (ADR-0149 D3): a retired observation no longer
-// counts toward "current".
-func (s *PgEventStore) retirementTx(ctx context.Context, tx pgx.Tx, namespace string, refs []string, stmt string, args ...any) (int, error) {
+// observations the identities name (ADR-0149 D3): a retired observation no
+// longer counts toward "current".
+func (s *PgEventStore) retirementTx(ctx context.Context, tx pgx.Tx, namespace string, k identityKeys, stmt string, args ...any) (int, error) {
 	tag, err := tx.Exec(ctx, stmt, args...)
 	if err != nil {
 		return 0, err
@@ -583,8 +594,10 @@ func (s *PgEventStore) retirementTx(ctx context.Context, tx pgx.Tx, namespace st
 	if affected == 0 {
 		return 0, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT DISTINCT entity_id FROM observations
-		WHERE namespace_id = $1 AND source_ref = ANY($2::text[])`, namespace, refs)
+	rows, err := tx.Query(ctx, `SELECT DISTINCT o.entity_id
+		FROM unnest($2::text[], $3::int[], $4::bytea[], $5::text[]) AS i(base, rev, key, txt)
+		JOIN observations o ON o.namespace_id = $1 AND `+identityMatchesKeys("o", "i"),
+		namespace, k.bases, k.revs, k.keys, k.texts)
 	if err != nil {
 		return 0, err
 	}
@@ -621,14 +634,18 @@ func (s *PgEventStore) reinstateRowsTx(ctx context.Context, tx pgx.Tx, namespace
 	// The reinstate entry carries the reason and retired_by of the retirement
 	// it ends, so the log alone tells which interval closed (ReinstateRows
 	// names no actor of its own).
-	n, err := s.retirementTx(ctx, tx, namespace, refs, `
+	k := identityKeysOf(refs)
+	n, err := s.retirementTx(ctx, tx, namespace, k, `
 		WITH changed AS (
-			UPDATE typed_row_retirements SET reinstated_at = now()
-			WHERE namespace_id = $1 AND source_ref = ANY($2::text[]) AND reinstated_at IS NULL
-			RETURNING namespace_id, source_ref, reason, retired_by, reinstated_at)
-		INSERT INTO typed_row_retirement_log (namespace_id, source_ref, kind, reason, retired_by, at)
-		SELECT namespace_id, source_ref, 'reinstate', reason, retired_by, reinstated_at FROM changed`,
-		namespace, refs)
+			UPDATE typed_row_retirements rt SET reinstated_at = now()
+			FROM unnest($2::text[], $3::int[], $4::bytea[], $5::text[]) AS i(base, rev, key, txt)
+			WHERE rt.namespace_id = $1 AND rt.base_ref = i.base AND rt.mapping_revision = i.rev
+			  AND rt.source_revision_key = i.key AND rt.source_revision_text = i.txt AND rt.reinstated_at IS NULL
+			RETURNING rt.namespace_id, rt.base_ref, rt.mapping_revision, rt.source_revision_key, rt.source_revision_text,
+				rt.reason, rt.retired_by, rt.reinstated_at)
+		INSERT INTO typed_row_retirement_log (namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, kind, reason, retired_by, at)
+		SELECT namespace_id, base_ref, mapping_revision, source_revision_key, source_revision_text, 'reinstate', reason, retired_by, reinstated_at FROM changed`,
+		namespace, k.bases, k.revs, k.keys, k.texts)
 	if err != nil {
 		return 0, fmt.Errorf("reinstate rows: %w", err)
 	}
@@ -763,7 +780,7 @@ func (s *PgEventStore) refuseSourceValueOfDerived(ctx context.Context, q rowQuer
 	want := domain.DerivedSource(vs.Origin.Derived.Function)
 	var source string
 	if ob.EvidenceID != "" {
-		err := q.QueryRow(ctx, `SELECT source_id FROM evidence WHERE id = $1`, string(ob.EvidenceID)).Scan(&source)
+		err := q.QueryRow(ctx, `SELECT source_id FROM evidence WHERE id = evidence_id_key($1)`, string(ob.EvidenceID)).Scan(&source)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("observation record: reading the evidence source of a derived property: %w", err)
 		}

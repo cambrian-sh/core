@@ -48,34 +48,34 @@ func TestPg_RowRestrictedValuesAreHiddenEverywhere(t *testing.T) {
 	const o1, o2, c1 = "lporder/o1", "lporder/o2", "lpcust/c1"
 	// o1: status on south evidence, unrestricted; total on the SAME south
 	// evidence but restricted by its row (a closed tag south readers are denied).
-	e.mustObserveR(o1, "status", txt("open"), 0, "rt-south", "rt:1")
-	e.mustObserveR(o1, "total", num(40), 0, "rt-south", "rt:2", "cls:restricted")
+	e.mustObserveR(o1, "status", txt("open"), 0, fixtureEvidenceID("rt-south"), "rt:1")
+	e.mustObserveR(o1, "total", num(40), 0, fixtureEvidenceID("rt-south"), "rt:2", "cls:restricted")
 	// An extra, restricted by its row; another one not.
-	e.mustObserveR(o1, "colour", txt("red"), 0, "rt-south", "rt:3", "cls:restricted")
-	e.mustObserveR(o1, "size", txt("xl"), 0, "rt-south", "rt:4")
+	e.mustObserveR(o1, "colour", txt("red"), 0, fixtureEvidenceID("rt-south"), "rt:3", "cls:restricted")
+	e.mustObserveR(o1, "size", txt("xl"), 0, fixtureEvidenceID("rt-south"), "rt:4")
 	// A conflicting status from another source, restricted by its row: an
 	// alternative south readers may not see.
-	e.mustObserveR(o1, "status", txt("held"), -time.Minute, "rt-global", "rt:5", "cls:restricted")
+	e.mustObserveR(o1, "status", txt("held"), -time.Minute, fixtureEvidenceID("rt-global"), "rt:5", "cls:restricted")
 	// o2 exists only through a row-restricted value.
-	e.mustObserveR(o2, "total", num(10), 0, "rt-south", "rt:6", "cls:restricted")
+	e.mustObserveR(o2, "total", num(10), 0, fixtureEvidenceID("rt-south"), "rt:6", "cls:restricted")
 	// A row tag that would WIDEN under a plain union: north readers (any-of
 	// [[r:north]]) cannot read south evidence, and a row tag r:north must not
 	// change that.
-	e.mustObserveR(c1, "segment", txt("hospital"), 0, "rt-south", "rt:7", "r:north")
+	e.mustObserveR(c1, "segment", txt("hospital"), 0, fixtureEvidenceID("rt-south"), "rt:7", "r:north")
 	// A link and an event, restricted by their rows; one link not.
 	for i, l := range []struct {
 		to   string
 		tags []string
 	}{{c1, []string{"cls:restricted"}}, {"lpcust/c2", nil}} {
 		if _, err := e.links.PutLink(e.ctx, domain.Link{NamespaceID: e.ns, FromRef: domain.EntityRef(o1), ToRef: domain.EntityRef(l.to),
-			Relation: lpVerb, State: domain.LinkStateConfirmed, Mechanism: domain.LinkMechanismRecord, EvidenceID: "rt-south",
+			Relation: lpVerb, State: domain.LinkStateConfirmed, Mechanism: domain.LinkMechanismRecord, EvidenceID: fixtureEvidenceID("rt-south"),
 			AssertedBy: "t", AssertedAt: base, SourceRef: fmt.Sprintf("rtl:%d", i), Classification: l.tags}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	e.mustObserveR("lpcust/c2", "segment", txt("clinic"), 0, "rt-south", "rt:8")
+	e.mustObserveR("lpcust/c2", "segment", txt("clinic"), 0, fixtureEvidenceID("rt-south"), "rt:8")
 	if _, _, err := e.events.RecordEvent(e.ctx, domain.Event{ID: "rt-ev1", NamespaceID: e.ns, Type: "audited", OccurredAt: base.Add(time.Hour),
-		EvidenceID: "rt-south", SourceRef: "rte:1", Roles: []domain.EventRole{{Role: "order", EntityID: o1}},
+		EvidenceID: fixtureEvidenceID("rt-south"), SourceRef: "rte:1", Roles: []domain.EventRole{{Role: "order", EntityID: o1}},
 		Classification: []string{"cls:restricted"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -187,9 +187,9 @@ func TestPg_RowRestrictedValuesAreHiddenEverywhere(t *testing.T) {
 func TestPg_RowFormat3RebuildTouchesOnlyRowClassifiedRows(t *testing.T) {
 	e := newLPEnv(t, "lptest-rebuild3")
 	e.seedEvidence("rb-")
-	e.mustObserveR("lporder/o1", "status", txt("open"), 0, "rb-south", "rb:1")
-	e.mustObserveR("lporder/o1", "colour", txt("red"), 0, "rb-south", "rb:2")
-	e.mustObserveR("lporder/o2", "total", num(10), 0, "rb-south", "rb:3", "cls:restricted")
+	e.mustObserveR("lporder/o1", "status", txt("open"), 0, fixtureEvidenceID("rb-south"), "rb:1")
+	e.mustObserveR("lporder/o1", "colour", txt("red"), 0, fixtureEvidenceID("rb-south"), "rb:2")
+	e.mustObserveR("lporder/o2", "total", num(10), 0, fixtureEvidenceID("rb-south"), "rb:3", "cls:restricted")
 	// Simulate rows written by row format 2: no __rowtags, no extra row_tags,
 	// and the build recorded under another fingerprint.
 	if _, err := e.pool.Exec(e.ctx, `UPDATE objects_lporder SET total__rowtags = NULL WHERE namespace_id = $1`, e.ns); err != nil {
@@ -277,13 +277,13 @@ func TestPg_RowRestrictedMintIsAbsentForRestrictedReaders(t *testing.T) {
 	// evidence), so its object row exists and only the mint can reveal it to
 	// south — the ingress order: rows, then the link batch's mint.
 	for i, id := range []string{hidden, plain, widen} {
-		e.mustObserveR(id, "total", num(5), 0, "mr-restr", fmt.Sprintf("mr:r%d", i))
+		e.mustObserveR(id, "total", num(5), 0, fixtureEvidenceID("mr-restr"), fmt.Sprintf("mr:r%d", i))
 	}
 	for _, m := range []struct {
 		id   string
 		tags []string
 	}{{hidden, []string{"cls:restricted"}}, {plain, nil}, {widen, []string{"r:north"}}} {
-		if created, err := e.entities.EnsureEntity(e.ctx, domain.Entity{ID: m.id, NamespaceID: e.ns, FirstSeenEvidence: "mr-south",
+		if created, err := e.entities.EnsureEntity(e.ctx, domain.Entity{ID: m.id, NamespaceID: e.ns, FirstSeenEvidence: fixtureEvidenceID("mr-south"),
 			FirstSeenClassification: m.tags}); err != nil || !created {
 			t.Fatalf("mint %s: created=%v err=%v", m.id, created, err)
 		}
@@ -305,7 +305,7 @@ func TestPg_RowRestrictedMintIsAbsentForRestrictedReaders(t *testing.T) {
 			t.Fatalf("south GetObject %s: %v, want not found", id, err)
 		}
 	}
-	if v, err := e.reader.Get(e.ctx, southOnly, e.ns, plain); err != nil || v.FirstSeenEvidence != "mr-south" || v.CreatedAt == nil {
+	if v, err := e.reader.Get(e.ctx, southOnly, e.ns, plain); err != nil || v.FirstSeenEvidence != string(fixtureEvidenceID("mr-south")) || v.CreatedAt == nil {
 		t.Fatalf("south GetObject of the unrestricted mint: %+v %v", v, err)
 	}
 
@@ -314,7 +314,7 @@ func TestPg_RowRestrictedMintIsAbsentForRestrictedReaders(t *testing.T) {
 	if got := ids(e.list(t, cleared, domain.ObjectsQuery{Kind: lpOrder}).Rows); fmt.Sprint(got) != "[lporder/m1 lporder/m2 lporder/m3]" {
 		t.Fatalf("cleared list: %v", got)
 	}
-	if v, err := e.reader.Get(e.ctx, cleared, e.ns, hidden); err != nil || v.FirstSeenEvidence != "mr-south" || v.CreatedAt == nil {
+	if v, err := e.reader.Get(e.ctx, cleared, e.ns, hidden); err != nil || v.FirstSeenEvidence != string(fixtureEvidenceID("mr-south")) || v.CreatedAt == nil {
 		t.Fatalf("cleared GetObject of the restricted mint: %+v %v", v, err)
 	}
 
@@ -328,7 +328,7 @@ func TestPg_RowRestrictedMintIsAbsentForRestrictedReaders(t *testing.T) {
 
 	// A readable value reveals the restricted-mint entity legitimately (the
 	// other ADR-0128 D12 branch), without disclosing the handle meta.
-	e.mustObserveR(hidden, "status", txt("open"), 0, "mr-south", "mr:1")
+	e.mustObserveR(hidden, "status", txt("open"), 0, fixtureEvidenceID("mr-south"), "mr:1")
 	v, err := e.reader.Get(e.ctx, southOnly, e.ns, hidden)
 	if err != nil || propNames(v.Properties) != "[status]" || v.FirstSeenEvidence != "" || v.CreatedAt != nil {
 		t.Fatalf("south GetObject after a readable value: %+v %v", v, err)

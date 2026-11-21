@@ -294,7 +294,7 @@ func TestPgOutbox_ReplayDeadRunsTheNormalConsumerAgain(t *testing.T) {
 	}
 	evID := func(key string) domain.EvidenceID {
 		var id string
-		if err := f.pool.QueryRow(f.ctx, `SELECT id FROM evidence WHERE source_id LIKE 'outboxpg:%' AND source_key = $1`, key).Scan(&id); err != nil {
+		if err := f.pool.QueryRow(f.ctx, `SELECT 'ev_' || id::text FROM evidence WHERE source_id LIKE 'outboxpg:%' AND source_key = $1`, key).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		return domain.EvidenceID(id)

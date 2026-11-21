@@ -206,21 +206,21 @@ func currentResolvedItem(ctx context.Context, tx pgx.Tx, ns, kind, entity, actor
 // id) when (namespace, kind, entity, source_ref) already exists. declVersion is
 // the declarations version the item was validated against (0 = none, stored NULL).
 func insertItemTx(ctx context.Context, tx pgx.Tx, ns string, id domain.KnowledgeItemID, item domain.KnowledgeItem, declVersion int64) (string, bool, error) {
-	var evidenceID *string
-	if item.EvidenceID != "" {
-		e := string(item.EvidenceID)
-		evidenceID = &e
+	// The evidence id is stored as its uuid (ADR-0147 D17 step 3).
+	evidenceID, err := optionalEvidenceKey(item.EvidenceID)
+	if err != nil {
+		return "", false, fmt.Errorf("knowledge item: %w", err)
 	}
 	tags := item.Classification
 	if tags == nil {
 		tags = []string{}
 	}
 	var gotID string
-	err := tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO knowledge_items (id, namespace_id, kind, evidence_id, entity_id,
 			asserted_by, asserted_at, source_ref, negation, classification,
 			valid_from, valid_to, schema_version, decl_version)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,1,$13)
+		VALUES ($1,$2,$3,$4::text::uuid,$5,$6,$7,$8,$9,$10,$11,$12,1,$13)
 		ON CONFLICT (namespace_id, kind, entity_id, source_ref) WHERE source_ref <> ''
 		DO NOTHING
 		RETURNING id`,
@@ -517,7 +517,7 @@ func (s *PgKnowledgeStore) CurrentResolutions(ctx context.Context, namespace, ki
 // or a transaction. Values come in ONE batched query, not one per item.
 func loadItems(ctx context.Context, q pgxQuerier, where string, args ...any) ([]domain.KnowledgeItem, error) {
 	rows, err := q.Query(ctx, `
-		SELECT ki.id, ki.namespace_id, ki.kind, ki.evidence_id, ki.entity_id,
+		SELECT ki.id, ki.namespace_id, ki.kind, ki.evidence_id::text, ki.entity_id,
 			ki.asserted_by, ki.asserted_at, ki.source_ref, ki.negation,
 			ki.classification, ki.valid_from, ki.valid_to
 		FROM knowledge_items ki `+where, args...)
@@ -539,7 +539,7 @@ func loadItems(ctx context.Context, q pgxQuerier, where string, args ...any) ([]
 		it.ID = domain.KnowledgeItemID(itemID)
 		it.AssertedAt = it.AssertedAt.UTC()
 		if evidenceID != nil {
-			it.EvidenceID = domain.EvidenceID(*evidenceID)
+			it.EvidenceID = domain.EvidenceIDFromKey(*evidenceID)
 		}
 		if validFrom != nil {
 			it.ValidFrom = validFrom.UTC()
@@ -665,7 +665,7 @@ func (s *PgKnowledgeStore) EraseItemsTx(ctx context.Context, tx pgx.Tx, namespac
 			LEFT JOIN statement_values sv ON sv.item_id = k2.id AND sv.value_type = 'entity'
 			WHERE k2.namespace_id = $1 AND k2.kind = $2
 			  AND (k2.entity_id = ANY($3) OR ($4 <> '' AND sv.value_entity_id = $4)
-			       OR k2.evidence_id = ANY($5)
+			       OR k2.evidence_id = ANY(evidence_id_keys($5::text[]))
 			       OR EXISTS (SELECT 1 FROM statement_values st
 			                  WHERE st.item_id = k2.id AND st.predicate = $6 AND st.value_text = ANY($7))))`,
 		namespace, kind, entities, sel.ValueEntityRef, evidenceIDs, sel.ValuePredicate, valueTexts)

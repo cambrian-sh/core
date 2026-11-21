@@ -47,9 +47,10 @@ func newFrEnv(t *testing.T, ns string, tables []string, kinds ...domain.KindSpec
 		t.Fatal(err)
 	}
 	e := &frEnv{t: t, ctx: ctx, ns: ns, events: postgres.NewPgEventStore(pool, o)}
-	write := func(id, source string, learned time.Time) {
+	write := func(name, source string, learned time.Time) {
+		id := string(fixtureEvidenceID(name))
 		if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties, ingested_at)
-			VALUES ($1,$2,$3,$1,'sha256:test','{ops}','{}',$4)`, id, ns, source, learned); err != nil {
+			VALUES (evidence_id_key($1),$2,$3,$1,'sha256:test','{ops}','{}',$4)`, id, ns, source, learned); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -63,7 +64,7 @@ func (e *frEnv) observe(entity, pred string, v domain.StatementValue, at time.Ti
 	e.t.Helper()
 	v.Predicate = pred
 	if _, err := e.events.RecordObservation(e.ctx, domain.Observation{NamespaceID: e.ns, EntityID: entity, Predicate: pred,
-		Value: v, OccurredAt: at, EvidenceID: domain.EvidenceID(ev), SourceRef: ref, Unit: unit}); err != nil {
+		Value: v, OccurredAt: at, EvidenceID: fixtureEvidenceID(ev), SourceRef: ref, Unit: unit}); err != nil {
 		e.t.Fatal(err)
 	}
 }

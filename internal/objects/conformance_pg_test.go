@@ -20,13 +20,13 @@ func TestPg_GetObjectShowsTheCurrentValuesConformance(t *testing.T) {
 		_, _ = e.pool.Exec(context.Background(), `DELETE FROM conformance_evaluations WHERE namespace_id = $1`, e.ns)
 	})
 	_, _ = e.pool.Exec(e.ctx, `DELETE FROM conformance_evaluations WHERE namespace_id = $1`, e.ns)
-	e.mustObserve("lporder/o1", "total", num(40), 0, "cf-south", "t-old")
-	e.mustObserve("lporder/o1", "total", num(42), time.Hour, "cf-south", "t-new")
+	e.mustObserve("lporder/o1", "total", num(40), 0, fixtureEvidenceID("cf-south"), "t-old")
+	e.mustObserve("lporder/o1", "total", num(42), time.Hour, fixtureEvidenceID("cf-south"), "t-new")
 	store := postgres.NewPgConformanceStore(e.pool)
 	judge := func(ref, value string, at time.Time, verdict domain.ConformanceVerdict, ver int, supersedes string) string {
 		t.Helper()
 		ev := domain.ConformanceEvaluation{Namespace: e.ns, EntityID: "lporder/o1", Kind: "lporder", Property: "total",
-			ObservationRef: ref, EvidenceID: "cf-south", Value: value, ObservedAt: at, Verdict: verdict,
+			ObservationRef: ref, EvidenceID: fixtureEvidenceID("cf-south"), Value: value, ObservedAt: at, Verdict: verdict,
 			Characteristic: domain.CharacteristicRef{ID: "chr_t", Version: ver, Label: fmt.Sprintf("lporder.total v%d", ver)},
 			Supersedes:     supersedes}
 		if _, err := store.RecordEvaluation(e.ctx, ev); err != nil {

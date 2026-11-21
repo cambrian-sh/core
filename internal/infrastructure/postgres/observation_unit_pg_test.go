@@ -59,7 +59,7 @@ func TestPg_ObservationUnitAgainstDeclaredUnit(t *testing.T) {
 	if err := observe("packed", "box", "p-box", 3); err != nil {
 		t.Errorf("a count-like row in its source unit: %v", err)
 	}
-	rows, err := pool.Query(ctx, `SELECT source_ref, unit FROM observations WHERE namespace_id = $1 ORDER BY source_ref`, ns)
+	rows, err := pool.Query(ctx, `SELECT `+refSQL("o")+`, unit FROM observations o WHERE namespace_id = $1 ORDER BY 1`, ns)
 	if err != nil {
 		t.Fatal(err)
 	}

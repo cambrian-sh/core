@@ -64,7 +64,7 @@ func newWalkEqFixture(t *testing.T) *weFixture {
 		for _, q := range []string{
 			`DELETE FROM links WHERE source_ref LIKE 'walkeq-%'`,
 			`DELETE FROM event_roles WHERE entity_id LIKE 'walkeq/%'`,
-			`DELETE FROM events WHERE source_ref LIKE 'walkeq-%'`,
+			`DELETE FROM events WHERE base_ref LIKE 'walkeq-%'`,
 			`DELETE FROM entities WHERE id LIKE 'walkeq/%'`,
 			`DELETE FROM evidence_outbox WHERE evidence_id IN (SELECT id FROM evidence WHERE source_id = 'walkeq-src')`,
 			`DELETE FROM evidence WHERE source_id = 'walkeq-src'`,

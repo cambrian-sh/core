@@ -2,7 +2,9 @@ package domain
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -84,13 +86,15 @@ type Observation struct {
 // leaves what it cannot know empty.
 type TypedRowClocks struct {
 	// MappingRevision is the ingress mapping revision that wrote the row; 0
-	// when the row came from no mapping or the revision is unknown. Written as
-	// given; when set and SourceRef is revision-qualified the two must agree
-	// (CheckTypedRowIdentity) or the write is refused.
+	// when the row came from no mapping or the revision is unknown. Since
+	// ADR-0147 D17 it is a part of the row's identity: the store takes it from
+	// a revision-qualified SourceRef (SplitTypedRowRef); a value given here
+	// must agree with the ref, and a ref that is not revision-qualified
+	// carries none (CheckTypedRowIdentity), or the write is refused.
 	MappingRevision int
 	// SourceRevision is the evidence revision the row was projected from; ""
-	// when unknown (a legacy `@r<n>` row). Written as given, and checked
-	// against a revision-qualified SourceRef like MappingRevision.
+	// when unknown (a legacy `@r<n>` row). Taken from the ref and checked like
+	// MappingRevision.
 	SourceRevision string
 	// SourceRecordedAt is when the SOURCE system itself recorded the value
 	// (ADR-0161 D5, revision 4): declared per mapping (a record's creation time
@@ -107,6 +111,24 @@ type TypedRowClocks struct {
 	// AppliedAt is when the row was written: its insert time (created_at).
 	// Set by the store; ignored on input.
 	AppliedAt time.Time
+}
+
+// QualifySourceRef composes a typed-row identity from its parts: the inverse
+// of ParseRevisionQualifiedRef, and the core twin of the ingress mapping's
+// composer (premium ingressstudio.qualifySourceRef; a differential test there
+// pins the two). ADR-0147 D17 stores the parts as typed columns and renders
+// the string at the edge with this one function, so every external form of
+// the identity stays exactly what it is. mappingRevision <= 0 means the row is
+// not revision-qualified (a direct writer's ref): base is the whole identity.
+func QualifySourceRef(base string, mappingRevision int, sourceRevision string) string {
+	if mappingRevision <= 0 {
+		return base
+	}
+	ref := base + "@r" + strconv.Itoa(mappingRevision)
+	if sourceRevision != "" {
+		ref += "#" + sourceRevision
+	}
+	return ref
 }
 
 // ParseRevisionQualifiedRef splits a typed-row identity written by an ingress
@@ -146,28 +168,120 @@ func ParseRevisionQualifiedRef(ref string) (base string, mappingRevision int, so
 }
 
 // CheckTypedRowIdentity refuses typed-row identity columns that contradict the
-// row's revision-qualified source_ref (ADR-0161 D5). The ref is the row's
-// idempotency key; a typed column that disagreed with it would make the column
-// and the identity tell two stories. A row that sets no mapping revision, or
-// whose ref is not revision-qualified, passes.
+// row's source_ref (ADR-0161 D5, ADR-0147 D17). Since D17 the store keeps the
+// identity only as its parts (SplitTypedRowRef) and fills the mapping and
+// source revision columns from them, so a clock that disagreed with the ref
+// would either be lost or change the row's identity: it is refused. A
+// revision-qualified ref may come with no clocks (the store fills them from
+// the ref); a ref that is not revision-qualified must carry none.
 func CheckTypedRowIdentity(sourceRef string, c TypedRowClocks) error {
 	if c.MappingRevision < 0 {
 		return fmt.Errorf("mapping_revision %d is negative", c.MappingRevision)
 	}
-	if c.MappingRevision == 0 {
+	id := SplitTypedRowRef(sourceRef)
+	if id.MappingRevision == 0 {
+		if c.MappingRevision != 0 || c.SourceRevision != "" {
+			return fmt.Errorf("mapping_revision %d / source_revision %q on source_ref %q, which is not revision-qualified "+
+				"(ADR-0147 D17: the revision columns are the identity's parts)", c.MappingRevision, c.SourceRevision, sourceRef)
+		}
 		return nil
 	}
-	_, rev, srcRev, ok := ParseRevisionQualifiedRef(sourceRef)
-	if !ok {
-		return nil
+	if c.MappingRevision != 0 && c.MappingRevision != id.MappingRevision {
+		return fmt.Errorf("mapping_revision %d contradicts source_ref %q (revision %d)", c.MappingRevision, sourceRef, id.MappingRevision)
 	}
-	if rev != c.MappingRevision {
-		return fmt.Errorf("mapping_revision %d contradicts source_ref %q (revision %d)", c.MappingRevision, sourceRef, rev)
-	}
-	if srcRev != c.SourceRevision {
-		return fmt.Errorf("source_revision %q contradicts source_ref %q (source revision %q)", c.SourceRevision, sourceRef, srcRev)
+	if (c.MappingRevision != 0 || c.SourceRevision != "") && c.SourceRevision != id.SourceRevision() {
+		return fmt.Errorf("source_revision %q contradicts source_ref %q (source revision %q)", c.SourceRevision, sourceRef, id.SourceRevision())
 	}
 	return nil
+}
+
+// TypedRowIdentity is a typed row's identity as the store keeps it (ADR-0147
+// D17): the parts of `<base>@r<mapping revision>#<source revision>` as typed
+// columns instead of one packed string. SourceRef renders the string every
+// external form shows; SplitTypedRowRef is its exact inverse, so a row's
+// identity round-trips losslessly whatever ref its writer used.
+type TypedRowIdentity struct {
+	// BaseRef is the revision-independent part; the whole ref when the ref is
+	// not revision-qualified (a direct writer's ref, or "" for none).
+	BaseRef string
+	// MappingRevision is the ingress mapping revision; 0 when the ref is not
+	// revision-qualified.
+	MappingRevision int
+	// SourceRevisionKey is the source revision as 32 bytes when it is a
+	// lowercase 64-hex SHA-256 digest (every evidence body digest); nil
+	// otherwise.
+	SourceRevisionKey []byte
+	// SourceRevisionText is the source revision when it is not such a digest
+	// (a change-log id, ADR-0162 D6); "" when it is one, or none is known.
+	SourceRevisionText string
+}
+
+// SplitTypedRowRef splits a typed-row ref into its stored parts. A ref is
+// revision-qualified only when ParseRevisionQualifiedRef accepts it AND
+// QualifySourceRef renders the parts back to exactly the same string (so
+// "x@r007" — a non-canonical revision — stays a whole base): the split is
+// lossless for every string.
+func SplitTypedRowRef(ref string) TypedRowIdentity {
+	base, rev, srcRev, ok := ParseRevisionQualifiedRef(ref)
+	if !ok || QualifySourceRef(base, rev, srcRev) != ref {
+		return TypedRowIdentity{BaseRef: ref}
+	}
+	id := TypedRowIdentity{BaseRef: base, MappingRevision: rev}
+	if key, isDigest := sourceRevisionDigest(srcRev); isDigest {
+		id.SourceRevisionKey = key
+	} else {
+		id.SourceRevisionText = srcRev
+	}
+	return id
+}
+
+// TypedRowIdentityOf rebuilds an identity from its stored columns: a NULL
+// mapping revision reads as 0, a NULL key or text as none.
+func TypedRowIdentityOf(base string, mappingRevision *int32, key []byte, text *string) TypedRowIdentity {
+	id := TypedRowIdentity{BaseRef: base}
+	if mappingRevision != nil && *mappingRevision > 0 {
+		id.MappingRevision = int(*mappingRevision)
+	}
+	if len(key) > 0 {
+		id.SourceRevisionKey = key
+	} else if text != nil {
+		id.SourceRevisionText = *text
+	}
+	return id
+}
+
+// SourceRevision is the identity's source revision as text: the digest key in
+// lowercase hex, else the text form ("" when none).
+func (id TypedRowIdentity) SourceRevision() string {
+	if len(id.SourceRevisionKey) > 0 {
+		return hex.EncodeToString(id.SourceRevisionKey)
+	}
+	return id.SourceRevisionText
+}
+
+// SourceRef renders the identity as the string every external form shows.
+func (id TypedRowIdentity) SourceRef() string {
+	return QualifySourceRef(id.BaseRef, id.MappingRevision, id.SourceRevision())
+}
+
+// sourceRevisionDigest decodes a lowercase 64-hex SHA-256 digest; anything
+// else (uppercase, another length, a change id) is not one, so rendering the
+// key back to hex reproduces the original string exactly.
+func sourceRevisionDigest(s string) ([]byte, bool) {
+	if len(s) != 64 {
+		return nil, false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return nil, false
+		}
+	}
+	key, err := hex.DecodeString(s)
+	if err != nil {
+		return nil, false
+	}
+	return key, true
 }
 
 // Time bases (ADR-0147 D8). Which clock a typed row's occurred_at is.

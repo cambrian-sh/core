@@ -22,7 +22,7 @@ func (p lctestParticipant) EraseEvidence(ctx context.Context, tx domain.ErasureT
 	if p.fail {
 		return nil, errors.New("participant refused")
 	}
-	n, err := tx.Exec(ctx, `DELETE FROM lctest_premium_ref WHERE evidence_id = ANY($1)`, ids)
+	n, err := tx.Exec(ctx, `DELETE FROM lctest_premium_ref WHERE evidence_id = ANY(evidence_id_keys($1::text[]))`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -41,8 +41,9 @@ func TestPg_Erase_ParticipantObserverAndListing(t *testing.T) {
 	seedErasureEvidence(t, a, ctx, "lctest-p1")
 	seedLifecycleDoc(t, a, ks, ctx, "lctest-p2", "agent:a", "p2", "dg-p2", 1)
 	seedErasureEvidence(t, a, ctx, "lctest-p2")
-	execSQL(t, a, ctx, `CREATE TABLE lctest_premium_ref (evidence_id TEXT REFERENCES evidence(id))`)
-	execSQL(t, a, ctx, `INSERT INTO lctest_premium_ref VALUES ('lctest-p1-ev'), ('lctest-p2-ev')`)
+	execSQL(t, a, ctx, `CREATE TABLE lctest_premium_ref (evidence_id UUID REFERENCES evidence(id))`)
+	execSQL(t, a, ctx, `INSERT INTO lctest_premium_ref VALUES (evidence_id_key($1)), (evidence_id_key($2))`,
+		string(fixtureEvidenceID("lctest-p1-ev")), string(fixtureEvidenceID("lctest-p2-ev")))
 
 	// A failing participant rolls the erase back: nothing is gone, no receipt.
 	failing := NewPgErasureStore(er0.l, WithErasureParticipants(lctestParticipant{fail: true}))
@@ -63,8 +64,8 @@ func TestPg_Erase_ParticipantObserverAndListing(t *testing.T) {
 	if rec.Counts["lctest_premium_ref"] != 1 || rec.Counts[eraseEvidence] != 1 {
 		t.Fatalf("counts = %v, want the participant's row and the evidence", rec.Counts)
 	}
-	if countRows(t, a, ctx, `SELECT count(*) FROM lctest_premium_ref WHERE evidence_id = 'lctest-p1-ev'`) != 0 ||
-		countRows(t, a, ctx, `SELECT count(*) FROM lctest_premium_ref WHERE evidence_id = 'lctest-p2-ev'`) != 1 {
+	if countRows(t, a, ctx, `SELECT count(*) FROM lctest_premium_ref WHERE evidence_id = evidence_id_key($1)`, string(fixtureEvidenceID("lctest-p1-ev"))) != 0 ||
+		countRows(t, a, ctx, `SELECT count(*) FROM lctest_premium_ref WHERE evidence_id = evidence_id_key($1)`, string(fixtureEvidenceID("lctest-p2-ev"))) != 1 {
 		t.Fatal("the participant must delete exactly the erased evidence's rows")
 	}
 	if _, err := er.Erase(ctx, erasureReq("lctest-op", domain.ErasureSelector{DocumentIDs: []string{"lctest-p1"}})); err != nil {

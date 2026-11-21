@@ -99,25 +99,28 @@ func (s *PgLedgerStore) fillCitedRevisions(ctx context.Context, entries []domain
 
 // markInputsRepairedTx marks "inputs repaired" (ADR-0161 D10), in the
 // retirement's own transaction, every ledger entry citing a (source, mapping
-// revision) whose rows refs name: a superseded retirement is a mapping repair
-// replacing those rows. Entries already marked keep their first mark. by is
-// the retirement's retired_by ("mapping_revision:<n>"). Returns how many
-// entries it marked.
-func markInputsRepairedTx(ctx context.Context, tx pgx.Tx, namespace string, refs []string, by string) (int64, error) {
+// revision) whose rows the identities k name: a superseded retirement is a
+// mapping repair replacing those rows. Entries already marked keep their first
+// mark. by is the retirement's retired_by ("mapping_revision:<n>"). Returns how
+// many entries it marked.
+func markInputsRepairedTx(ctx context.Context, tx pgx.Tx, namespace string, k identityKeys, by string) (int64, error) {
 	tag, err := tx.Exec(ctx, `
-WITH repaired AS (
+WITH i AS (SELECT * FROM unnest($2::text[], $4::int[], $5::bytea[], $6::text[]) AS i(base, rev, key, txt)),
+repaired AS (
     SELECT COALESCE(ev.source_id, '') AS source, o.mapping_revision AS rev
-    FROM observations o LEFT JOIN evidence ev ON ev.id = o.evidence_id
-    WHERE o.namespace_id = $1 AND o.source_ref = ANY($2::text[]) AND o.mapping_revision > 0
+    FROM i JOIN observations o ON o.namespace_id = $1 AND `+identityMatchesKeys("o", "i")+`
+    LEFT JOIN evidence ev ON ev.id = o.evidence_id
+    WHERE o.mapping_revision > 0
     UNION
     SELECT COALESCE(ev.source_id, ''), t.mapping_revision
-    FROM events t LEFT JOIN evidence ev ON ev.id = t.evidence_id
-    WHERE t.namespace_id = $1 AND t.source_ref = ANY($2::text[]) AND t.mapping_revision > 0)
+    FROM i JOIN events t ON t.namespace_id = $1 AND `+identityMatchesKeys("t", "i")+`
+    LEFT JOIN evidence ev ON ev.id = t.evidence_id
+    WHERE t.mapping_revision > 0)
 UPDATE ledger_entries le SET inputs_repaired_at = now(), inputs_repaired_by = $3
 WHERE le.inputs_repaired_at IS NULL AND le.id IN (
     SELECT c.entry_id FROM ledger_cited_revisions c JOIN repaired r
       ON c.source = r.source AND c.mapping_revision = r.rev
-    WHERE c.namespace_id = $1)`, namespace, refs, by)
+    WHERE c.namespace_id = $1)`, namespace, k.bases, by, k.revs, k.keys, k.texts)
 	if err != nil {
 		return 0, fmt.Errorf("mark ledger inputs repaired: %w", err)
 	}

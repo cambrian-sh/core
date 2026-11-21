@@ -77,7 +77,7 @@ func newWalkPageFixture(t *testing.T) *wpFixture {
 		for _, q := range []string{
 			`DELETE FROM links WHERE source_ref LIKE 'walkpg-%'`,
 			`DELETE FROM event_roles WHERE entity_id LIKE 'walkpg/%'`,
-			`DELETE FROM events WHERE source_ref LIKE 'walkpg-%'`,
+			`DELETE FROM events WHERE base_ref LIKE 'walkpg-%'`,
 			`DELETE FROM evidence_outbox WHERE evidence_id IN (SELECT id FROM evidence WHERE source_id = 'walkpg-src')`,
 			`DELETE FROM evidence WHERE source_id = 'walkpg-src'`,
 		} {

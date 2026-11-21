@@ -25,8 +25,8 @@ import (
 // expression t (the pair's p.t):
 //
 //	observed       a.created_at <= t AND learned(a) <= t AND no retirement
-//	               interval of a.source_ref covers t (NotRetiredAt)
-//	reconstructed  learned(a) <= t AND a.source_ref is not retired as
+//	               interval of a's identity covers t (NotRetiredAt)
+//	reconstructed  learned(a) <= t AND a's identity is not retired as
 //	               'superseded' now AND no 'source_deleted' interval covers t,
 //	               a deletion counting from its tombstone's learned time (the
 //	               reconciler names the tombstone evidence in retired_by;
@@ -53,11 +53,11 @@ func viewPredicate(a, t, view string) string {
 	case domain.ObjectViewReconstructed:
 		return " AND " + learnedExpr(a) + " <= " + t +
 			` AND NOT EXISTS (SELECT 1 FROM typed_row_retirements rt
-			WHERE rt.namespace_id = ` + a + `.namespace_id AND rt.source_ref = ` + a + `.source_ref
+			WHERE ` + RetirementMatches("rt", a) + `
 			  AND rt.reinstated_at IS NULL AND rt.reason = '` + domain.RetireSuperseded + `')
 		  AND (` + neverRetired(a) + ` OR NOT EXISTS (SELECT 1 FROM (SELECT rl.kind, rl.reason FROM typed_row_retirement_log rl
-			LEFT JOIN evidence tomb ON rl.kind = 'retire' AND rl.reason = '` + domain.RetireSourceDeleted + `' AND tomb.id = rl.retired_by
-			WHERE rl.namespace_id = ` + a + `.namespace_id AND rl.source_ref = ` + a + `.source_ref
+			LEFT JOIN evidence tomb ON rl.kind = 'retire' AND rl.reason = '` + domain.RetireSourceDeleted + `' AND tomb.id = evidence_id_key(rl.retired_by)
+			WHERE ` + RetirementMatches("rl", a) + `
 			  AND COALESCE(tomb.ingested_at, rl.at) <= ` + t + `
 			ORDER BY COALESCE(tomb.ingested_at, rl.at) DESC, rl.id DESC LIMIT 1) last_rl
 			WHERE last_rl.kind = 'retire' AND last_rl.reason = '` + domain.RetireSourceDeleted + `'))`
@@ -66,7 +66,7 @@ func viewPredicate(a, t, view string) string {
 	}
 }
 
-// neverRetired renders "the row's source_ref was never retired": no
+// neverRetired renders "the row's identity was never retired": no
 // typed_row_retirements row, the current state every retirement-log entry's
 // ref has (RetireRows writes both in one statement; migration 0070 copied the
 // log from it). A cheap primary-key probe in front of the per-row interval
@@ -74,7 +74,7 @@ func viewPredicate(a, t, view string) string {
 // the interval is evaluated only for the few rows that were ever retired.
 func neverRetired(a string) string {
 	return `NOT EXISTS (SELECT 1 FROM typed_row_retirements rt0
-		WHERE rt0.namespace_id = ` + a + `.namespace_id AND rt0.source_ref = ` + a + `.source_ref)`
+		WHERE ` + RetirementMatches("rt0", a) + `)`
 }
 
 // ResolutionAsOf renders "the resolution row aliased a was the standing one at
@@ -192,7 +192,7 @@ func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 	sql := b.pairsCTE(pairs) + `
 		SELECT DISTINCT ON (p.ord, o.predicate, COALESCE(e.source_id, ''), o.value_type)
 			p.ord, o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
-			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE(o.evidence_id, ''), o.classification,
+			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE('ev_' || o.evidence_id::text, ''), o.classification,
 			o.learned_at, o.created_at, COALESCE(o.mapping_revision, 0), o.measurement, COALESCE(o.unit, '')
 		FROM p JOIN observations o ON o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = p.entity
 		LEFT JOIN evidence e ON e.id = o.evidence_id
@@ -254,7 +254,7 @@ func readItemCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, r
 	pairs []histPair, o histOpts, out []histRaw) error {
 	b := &sqlb{scope: scope}
 	sql := b.pairsCTE(pairs) + `
-		SELECT p.ord, r.kind, r.actor, ki.id, ki.asserted_by, ki.asserted_at, ki.classification, COALESCE(ki.evidence_id, ''),
+		SELECT p.ord, r.kind, r.actor, ki.id, ki.asserted_by, ki.asserted_at, ki.classification, COALESCE('ev_' || ki.evidence_id::text, ''),
 			sv.predicate, sv.value_type, sv.value_date, sv.value_number, sv.value_text, sv.value_entity_id, sv.value_decimal::text, r.system_from
 		FROM p JOIN resolutions r ON r.namespace_id = ` + b.arg(ns) + ` AND r.entity_id = p.entity AND ` + ResolutionAsOf("r", "p.t") + `
 		JOIN knowledge_items ki ON ki.id = r.item_id AND NOT ki.negation
@@ -309,7 +309,7 @@ func readMints(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns st
 	b := &sqlb{scope: scope}
 	sql := b.pairsCTE(pairs) + `
 		SELECT p.ord, en.created_at, en.created_at <= p.t, (TRUE` + b.typedRowVisible("en.first_seen_evidence", "en.first_seen_classification") + `),
-			COALESCE(en.first_seen_evidence, '')
+			COALESCE('ev_' || en.first_seen_evidence::text, '')
 		FROM p JOIN entities en ON en.id = p.entity AND en.namespace_id = ` + b.arg(ns)
 	rows, err := tx.Query(ctx, sql, b.args...)
 	if err != nil {
@@ -335,7 +335,7 @@ func readMints(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns st
 func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, pairs []histPair, out []histRaw) error {
 	b := &sqlb{scope: scope}
 	nsArg := b.arg(ns)
-	sel := `SELECT p.ord, l.id, l.relation, l.family, l.from_ref, l.to_ref, COALESCE(l.evidence_id, ''), l.asserted_at, l.valid_from, l.valid_to
+	sel := `SELECT p.ord, l.id, l.relation, l.family, l.from_ref, l.to_ref, COALESCE('ev_' || l.evidence_id::text, ''), l.asserted_at, l.valid_from, l.valid_to
 		FROM p JOIN links l ON l.namespace_id = ` + nsArg + ` AND `
 	cond := ` WHERE ` + LinkConfirmedAsOf("l", "p.t") + b.linkVisible("l")
 	sql := b.pairsCTE(pairs) + `

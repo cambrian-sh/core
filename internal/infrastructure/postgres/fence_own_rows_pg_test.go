@@ -161,7 +161,8 @@ func TestPg_OwnRows_GoSQLParity(t *testing.T) {
 		}
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties)
-			VALUES ($1,'default','ownfence-or-source',$1,'sha256:test',$2,$3)`, evPrefix+name, tags, parties); err != nil {
+			VALUES (evidence_id_key($4),'default','ownfence-or-source',$1,'sha256:test',$2,$3)`,
+			evPrefix+name, tags, parties, string(fixtureEvidenceID(evPrefix+name))); err != nil {
 			t.Fatalf("seed evidence %s: %v", name, err)
 		}
 	}
@@ -196,7 +197,8 @@ func TestPg_OwnRows_GoSQLParity(t *testing.T) {
 
 			// TEXT[] mirror over evidence with parties: CheckRow.
 			conds, cargs := sqlfence.Evidence("e").Where(pred, 1)
-			res, err = pool.Query(ctx, `SELECT e.id FROM evidence e WHERE e.id LIKE $1`+conds,
+			// The row's name is its source_key: ids are uuids (ADR-0147 D17 step 3).
+			res, err = pool.Query(ctx, `SELECT e.source_key FROM evidence e WHERE e.source_key LIKE $1`+conds,
 				append([]any{evPrefix + "%"}, cargs...)...)
 			if err != nil {
 				t.Fatalf("evidence query: %v\n%s", err, conds)

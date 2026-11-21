@@ -136,8 +136,8 @@ func (p *PgQueryPlane) relatedFromEvents(ctx context.Context, scope *domain.TagP
 			 AND oe.occurred_at <= a.at1`+notRetired("oe")+latestRevision("oe")+dfFence+`
 			GROUP BY a.aid, a.x
 		)
-		SELECT a.aid, a.at1, a.aev, a.x, a.role1, d.df,
-		       c.id, c.event_type, c.occurred_at, c.evidence_id, c.classification
+		SELECT a.aid, a.at1, 'ev_' || a.aev::text, a.x, a.role1, d.df,
+		       c.id, c.event_type, c.occurred_at, 'ev_' || c.evidence_id::text, c.classification
 		FROM a JOIN d ON d.aid = a.aid AND d.x = a.x
 		LEFT JOIN LATERAL (
 			SELECT DISTINCT e2.id, e2.event_type, e2.occurred_at, e2.evidence_id, e2.classification
@@ -308,7 +308,7 @@ func (p *PgQueryPlane) relatedFromEntities(ctx context.Context, scope *domain.Ta
 			       ORDER BY score DESC, occurred_at DESC, from_id, to_id) AS rn
 			FROM ranked
 		)
-		SELECT 'pair', x, from_id, from_ev, to_id, event_type, occurred_at, to_ev,
+		SELECT 'pair', x, from_id, 'ev_' || from_ev::text, to_id, event_type, occurred_at, 'ev_' || to_ev::text,
 		       roles1, score::float8, df::int, from_row, to_row
 		FROM top WHERE rn <= $7
 		UNION ALL
@@ -440,7 +440,7 @@ func (p *PgQueryPlane) readableEventRefs(ctx context.Context, scope *domain.TagP
 	}
 	rows, err := p.pool.Query(ctx,
 		// Retired rows (ADR-0147) do not count: a retired event is not stood on.
-		`SELECT id, evidence_id, classification FROM events WHERE id = ANY($1) AND namespace_id = $2`+notRetired("events"),
+		`SELECT id, 'ev_' || evidence_id::text, classification FROM events WHERE id = ANY($1) AND namespace_id = $2`+notRetired("events"),
 		ids, defaultNamespace)
 	if err != nil {
 		return nil, err

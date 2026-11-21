@@ -258,7 +258,7 @@ func (l *PgDocumentLifecycle) retireDocumentsTx(ctx context.Context, tx pgx.Tx, 
 	// ADR-0105: evidence of a document is keyed by its document id (captureEvidence
 	// SourceKey). The evidence rows themselves are NOT deleted here (D4: on re-ingest they
 	// are the immutable record of each delivered revision).
-	evidenceIDs, err := collectIDs(ctx, tx, `SELECT id FROM evidence WHERE source_key = ANY($1)`, docIDs)
+	evidenceIDs, err := collectIDs(ctx, tx, `SELECT 'ev_' || id::text FROM evidence WHERE source_key = ANY($1)`, docIDs)
 	if err != nil {
 		return nil, fmt.Errorf("document cascade: evidence ids: %w", err)
 	}
@@ -273,7 +273,7 @@ func (l *PgDocumentLifecycle) retireDocumentsTx(ctx context.Context, tx pgx.Tx, 
 		ValueTexts:     docIDs,
 	}
 	namespaces, err := collectIDs(ctx, tx, `SELECT DISTINCT ki.namespace_id FROM knowledge_items ki
-		WHERE ki.kind = $2 AND (ki.evidence_id = ANY($3) OR EXISTS (
+		WHERE ki.kind = $2 AND (ki.evidence_id = ANY(evidence_id_keys($3::text[])) OR EXISTS (
 			SELECT 1 FROM statement_values sv WHERE sv.item_id = ki.id
 			  AND sv.predicate = $4 AND sv.value_text = ANY($1)))`,
 		docIDs, domain.KindMemoryFact, nonNil(evidenceIDs), domain.FactPredSourceDocument)

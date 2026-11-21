@@ -33,13 +33,13 @@ func TestPg_LedgerCitationsResolveAndMarkOnce(t *testing.T) {
 	clean()
 	t.Cleanup(clean)
 	if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties)
-		VALUES ('pgled-cite-ev', $1, 'ingress:wms', 'k', 'sha256:test', '{}', '{}')`, ns); err != nil {
+		VALUES (evidence_id_key($2), $1, 'ingress:wms', 'k', 'sha256:test', '{}', '{}')`, ns, string(fixtureEvidenceID("pgled-cite-ev"))); err != nil {
 		t.Fatal(err)
 	}
 	events := NewPgEventStore(pool, nil)
 	shipped := func(ref string, rev int) {
 		if _, _, err := events.RecordEvent(ctx, domain.Event{NamespaceID: ns, Type: "pgled_shipped", OccurredAt: time.Now().UTC(),
-			EvidenceID: "pgled-cite-ev", SourceRef: ref, Roles: []domain.EventRole{{Role: "order", EntityID: "order/S1"}},
+			EvidenceID: fixtureEvidenceID("pgled-cite-ev"), SourceRef: ref, Roles: []domain.EventRole{{Role: "order", EntityID: "order/S1"}},
 			TypedRowClocks: domain.TypedRowClocks{MappingRevision: rev, SourceRevision: "h"}}); err != nil {
 			t.Fatal(err)
 		}

@@ -59,15 +59,18 @@ func newIdentityStores(t *testing.T) (*PgEntityStore, *PgLinkStore, *pgxpool.Poo
 // seedEvidence inserts the minimum evidence row a link's FK will accept. Links REFERENCE
 // evidence(id), which is the admissibility rule expressed as a constraint: a machine
 // assertion cannot point at a basis that does not exist.
-func seedEvidence(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id string) domain.EvidenceID {
+// The row's id is fixtureEvidenceID(name) (evidence ids are stored as uuid,
+// ADR-0147 D17 step 3); its source_key is the name.
+func seedEvidence(t *testing.T, ctx context.Context, pool *pgxpool.Pool, name string) domain.EvidenceID {
 	t.Helper()
+	id := fixtureEvidenceID(name)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash)
-		VALUES ($1,$2,'test-source',$1,'sha256:test')
-		ON CONFLICT (id) DO NOTHING`, id, identityNS); err != nil {
+		VALUES (evidence_id_key($1),$2,'test-source',$3,'sha256:test')
+		ON CONFLICT (id) DO NOTHING`, string(id), identityNS, name); err != nil {
 		t.Fatalf("seed evidence: %v", err)
 	}
-	return domain.EvidenceID(id)
+	return id
 }
 
 func candidate(ev domain.EvidenceID) domain.Link {

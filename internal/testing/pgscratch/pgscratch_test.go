@@ -93,8 +93,16 @@ func TestPool_IsolatedSeesNothingOfPublic(t *testing.T) {
 // AsyncCommit turns synchronous_commit off on EVERY pooled connection (it is a
 // session setting, so it must be set per connection, not once), and only when asked;
 // MaxConns caps the pool.
+//
+// Judged against the database's own default, read first on a plain connection: the
+// commit gate sets `ALTER DATABASE … SET synchronous_commit = off` on its databases
+// (ENG-2432), where "off" alone cannot tell the opt-in from the default. So each
+// connection's value AND its pg_settings source are checked: an AsyncCommit
+// connection must read off with source 'session' (this pool set it), a plain one
+// must read exactly the database default with a source other than 'session'.
 func TestPool_AsyncCommitIsPerConnectionAndOptIn(t *testing.T) {
-	setting := func(pool *pgxpool.Pool, ctx context.Context) []string {
+	type sessionSetting struct{ value, source string }
+	setting := func(pool *pgxpool.Pool, ctx context.Context) []sessionSetting {
 		t.Helper()
 		var conns []*pgxpool.Conn
 		defer func() {
@@ -102,21 +110,23 @@ func TestPool_AsyncCommitIsPerConnectionAndOptIn(t *testing.T) {
 				c.Release()
 			}
 		}()
-		var out []string
+		var out []sessionSetting
 		for i := 0; i < 3; i++ { // hold three connections at once: three sessions
 			c, err := pool.Acquire(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
 			conns = append(conns, c)
-			var v, path string
-			if err := c.QueryRow(ctx, `SELECT current_setting('synchronous_commit'), current_setting('search_path')`).Scan(&v, &path); err != nil {
+			var s sessionSetting
+			var path string
+			if err := c.QueryRow(ctx, `SELECT setting, source, current_setting('search_path')
+				FROM pg_settings WHERE name = 'synchronous_commit'`).Scan(&s.value, &s.source, &path); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(path, "pgscratch_async") {
 				t.Fatalf("search_path %q lost the scratch schema", path)
 			}
-			out = append(out, v)
+			out = append(out, s)
 		}
 		return out
 	}
@@ -124,15 +134,29 @@ func TestPool_AsyncCommitIsPerConnectionAndOptIn(t *testing.T) {
 	if got := pool.Config().MaxConns; got != 3 {
 		t.Fatalf("MaxConns 3 gave a pool of %d", got)
 	}
-	for _, v := range setting(pool, ctx) {
-		if v != "off" {
-			t.Fatalf("AsyncCommit pool connection has synchronous_commit=%s, want off", v)
+	// The database's own default, on a plain connection (no AfterConnect).
+	plainConn, err := pgx.Connect(ctx, os.Getenv("PG_TEST_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dbDefault string
+	err = plainConn.QueryRow(ctx, `SHOW synchronous_commit`).Scan(&dbDefault)
+	_ = plainConn.Close(ctx) // best-effort close
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("database default synchronous_commit=%s", dbDefault)
+	for _, s := range setting(pool, ctx) {
+		if s.value != "off" || s.source != "session" {
+			t.Fatalf("AsyncCommit pool connection has synchronous_commit=%s (source %s), want off set by the session (database default %s)",
+				s.value, s.source, dbDefault)
 		}
 	}
 	plain, pctx := Pool(t, "pgscratch_async_plain_test", Options{})
-	for _, v := range setting(plain, pctx) {
-		if v == "off" {
-			t.Fatal("a pool without AsyncCommit must keep the database's synchronous_commit")
+	for _, s := range setting(plain, pctx) {
+		if s.value != dbDefault || s.source == "session" {
+			t.Fatalf("a pool without AsyncCommit must keep the database's synchronous_commit %s, got %s (source %s)",
+				dbDefault, s.value, s.source)
 		}
 	}
 }

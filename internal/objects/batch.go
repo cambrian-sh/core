@@ -202,7 +202,7 @@ func readEventsByRole(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate
 		end := min(start+historyChunk, len(pairs))
 		b := &sqlb{scope: scope}
 		sql := b.pairsCTE(pairs[start:end]) + `
-			SELECT p.ord, ev.id, ev.event_type, r.role, ev.occurred_at, COALESCE(ev.evidence_id, '')
+			SELECT p.ord, ev.id, ev.event_type, r.role, ev.occurred_at, COALESCE('ev_' || ev.evidence_id::text, '')
 			FROM p JOIN event_roles r ON r.entity_id = p.entity
 			JOIN events ev ON ev.id = r.event_id AND ev.namespace_id = ` + b.arg(ns) + `
 			WHERE ev.occurred_at > p.t - ` + b.arg(window.Microseconds()) + `::bigint * interval '1 microsecond' AND ev.occurred_at <= p.t` +

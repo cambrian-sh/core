@@ -320,12 +320,13 @@ func TestPg_TypedLinks_RefuseNewViolationsAndReportOldOnes(t *testing.T) {
 	}
 	links := postgres.NewPgLinkStore(pool, o)
 	entities := postgres.NewPgEntityStore(pool, o)
-	evidence := func(id string, tags []string) domain.EvidenceID {
+	evidence := func(name string, tags []string) domain.EvidenceID {
+		id := fixtureEvidenceID(name)
 		if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-			VALUES ($1,$2,'test',$1,'sha256:test',$3)`, id, ns, tags); err != nil {
+			VALUES (evidence_id_key($1),$2,'test',$1,'sha256:test',$3)`, string(id), ns, tags); err != nil {
 			t.Fatal(err)
 		}
-		return domain.EvidenceID(id)
+		return id
 	}
 	evA, evB := evidence("onto-ev-a", []string{"team:a"}), evidence("onto-ev-b", []string{"team:b"})
 	for _, e := range []string{"order/1", "order/2", "order/3", "order/4"} {
@@ -454,7 +455,7 @@ func TestPg_CardinalityOneUnderConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash)
-		VALUES ('onto-race-ev',$1,'t','k','sha256:t')`, ns); err != nil {
+		VALUES (evidence_id_key($2),$1,'t','k','sha256:t')`, ns, string(fixtureEvidenceID("onto-race-ev"))); err != nil {
 		t.Fatal(err)
 	}
 	links := postgres.NewPgLinkStore(pool, o)
@@ -466,7 +467,7 @@ func TestPg_CardinalityOneUnderConcurrency(t *testing.T) {
 			defer wg.Done()
 			_, errs[i] = links.PutLink(ctx, domain.Link{NamespaceID: ns, Relation: "placed_by", FromRef: "entity:order/1",
 				ToRef: "entity:customer/" + string(rune('a'+i)), State: domain.LinkStateConfirmed, Mechanism: domain.LinkMechanismRecord,
-				EvidenceID: "onto-race-ev", AssertedBy: "t", SourceRef: string(rune('a' + i))})
+				EvidenceID: fixtureEvidenceID("onto-race-ev"), AssertedBy: "t", SourceRef: string(rune('a' + i))})
 		}(i)
 	}
 	wg.Wait()
@@ -503,12 +504,13 @@ func TestPg_ReservedKindObservationsAreReportedOnTheirCurrentValue(t *testing.T)
 		t.Fatal(err)
 	}
 	events := postgres.NewPgEventStore(pool, o)
-	evidence := func(id string, tags []string) domain.EvidenceID {
+	evidence := func(name string, tags []string) domain.EvidenceID {
+		id := fixtureEvidenceID(name)
 		if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-			VALUES ($1,$2,'test',$1,'sha256:test',$3)`, id, ns, tags); err != nil {
+			VALUES (evidence_id_key($1),$2,'test',$1,'sha256:test',$3)`, string(id), ns, tags); err != nil {
 			t.Fatal(err)
 		}
-		return domain.EvidenceID(id)
+		return id
 	}
 	evA, evB := evidence("onto-obs-a", []string{"team:a"}), evidence("onto-obs-b", []string{"team:b"})
 	t0 := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)

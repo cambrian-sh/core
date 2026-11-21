@@ -114,7 +114,7 @@ func readObjectRow(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, s
 		cols = append(cols, "CASE WHEN "+vis+" THEN o."+ident(p.valueCol())+" END",
 			"CASE WHEN "+vis+" THEN o.prov -> "+b.arg(p.Name)+" END")
 	}
-	cols = append(cols, "en.created_at", "en.first_seen_evidence")
+	cols = append(cols, "en.created_at", EvidenceIDSQL("en.first_seen_evidence"))
 	sql := "SELECT " + strings.Join(cols, ", ") + " FROM " + ident(TableName(spec.Kind)) +
 		" o LEFT JOIN entities en ON en.id = o.entity_id AND en.namespace_id = o.namespace_id" +
 		" WHERE o.namespace_id = " + b.arg(ns) + " AND o.entity_id = " + b.arg(entityID)
@@ -286,7 +286,7 @@ func readLinks(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, kinds
 	rels *domain.RelationRegistry, ns, entityID string, view *domain.ObjectView) error {
 	b := &sqlb{scope: scope}
 	ref := domain.EntityRef(entityID)
-	sql := `SELECT l.id, l.relation, l.family, l.from_ref, l.to_ref, COALESCE(l.evidence_id, ''), l.asserted_at, l.valid_from, l.valid_to
+	sql := `SELECT l.id, l.relation, l.family, l.from_ref, l.to_ref, COALESCE('ev_' || l.evidence_id::text, ''), l.asserted_at, l.valid_from, l.valid_to
 		FROM links l WHERE l.namespace_id = ` + b.arg(ns) + ` AND (l.from_ref = ` + b.arg(ref) + ` OR l.to_ref = $2)
 		  AND l.state = '` + domain.LinkStateConfirmed + `' AND l.retracted_at IS NULL` + b.linkVisible("l") + `
 		ORDER BY l.asserted_at DESC, l.id LIMIT ` + strconv.Itoa(getMaxLinks)
@@ -440,7 +440,7 @@ func leftPad(id int64) string {
 // evidence and row classification and not retired, merged newest first.
 func readTimeline(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns, entityID string, view *domain.ObjectView) error {
 	b := &sqlb{scope: scope}
-	sql := `SELECT ev.id, ev.event_type, ev.occurred_at, COALESCE(ev.evidence_id, '') FROM events ev
+	sql := `SELECT ev.id, ev.event_type, ev.occurred_at, COALESCE('ev_' || ev.evidence_id::text, '') FROM events ev
 		WHERE ev.namespace_id = ` + b.arg(ns) + ` AND EXISTS (SELECT 1 FROM event_roles r WHERE r.event_id = ev.id AND r.entity_id = ` + b.arg(entityID) + `)` +
 		NotRetired("ev") + b.typedRowVisible("ev.evidence_id", "ev.classification") + `
 		ORDER BY ev.occurred_at DESC, ev.id DESC LIMIT ` + strconv.Itoa(getTimelineEvents)
@@ -491,7 +491,7 @@ func readTimeline(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns
 	}
 
 	b = &sqlb{scope: scope}
-	sql = `SELECT o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text, o.occurred_at, COALESCE(o.evidence_id, '')
+	sql = `SELECT o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text, o.occurred_at, COALESCE('ev_' || o.evidence_id::text, '')
 		FROM observations o WHERE o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = ` + b.arg(entityID) +
 		NotRetired("o") + b.typedRowVisible("o.evidence_id", "o.classification") + `
 		ORDER BY o.occurred_at DESC, o.id DESC LIMIT ` + strconv.Itoa(getTimelineChanges)

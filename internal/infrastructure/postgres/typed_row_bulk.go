@@ -70,14 +70,17 @@ func (t *pgTypedRowTx) MergeChunk(ctx context.Context, rows []domain.TypedRow, m
 var errTypedRowShape = errors.New("typed row: exactly one of event and observation must be set")
 
 // stagedObservationColumns / stagedEventColumns are the staging tables'
-// columns, in COPY order. ord is the row's index in the chunk.
+// columns, in COPY order. ord is the row's index in the chunk. The identity is
+// staged as its parts (base_ref, source_revision_key, mapping_revision,
+// source_revision; ADR-0147 D17), split once by identityArgsOf as the per-row
+// path splits it.
 var (
 	stagedObservationColumns = []string{"ord", "namespace_id", "entity_id", "predicate", "value_type",
 		"value_date", "value_number", "value_text", "value_entity_id", "location", "occurred_at", "confidence",
-		"evidence_id", "source_ref", "time_basis", "decl_version", "classification", "mapping_revision",
+		"evidence_id", "base_ref", "source_revision_key", "time_basis", "decl_version", "classification", "mapping_revision",
 		"source_revision", "unit", "source_recorded_at", "measurement", "value_decimal"}
 	stagedEventColumns = []string{"ord", "id", "namespace_id", "event_type", "occurred_at", "evidence_id",
-		"source_ref", "time_basis", "decl_version", "classification", "mapping_revision", "source_revision",
+		"base_ref", "source_revision_key", "time_basis", "decl_version", "classification", "mapping_revision", "source_revision",
 		"source_recorded_at"}
 	stagedRoleColumns = []string{"event_id", "role", "entity_id"}
 )
@@ -86,14 +89,14 @@ const createStaging = `
 CREATE TEMP TABLE IF NOT EXISTS cambrian_bulk_observations (
 	ord integer, namespace_id text, entity_id text, predicate text, value_type text,
 	value_date timestamptz, value_number double precision, value_text text, value_entity_id text,
-	location text, occurred_at timestamptz, confidence double precision, evidence_id text,
-	source_ref text, time_basis text, decl_version bigint, classification text[],
+	location text, occurred_at timestamptz, confidence double precision, evidence_id text, -- the uuid text (ADR-0147 D17 step 3), cast on merge
+	base_ref text, source_revision_key bytea, time_basis text, decl_version bigint, classification text[],
 	mapping_revision integer, source_revision text, unit text, source_recorded_at timestamptz,
 	measurement jsonb, value_decimal text
 ) ON COMMIT DROP;
 CREATE TEMP TABLE IF NOT EXISTS cambrian_bulk_events (
 	ord integer, id text, namespace_id text, event_type text, occurred_at timestamptz, evidence_id text,
-	source_ref text, time_basis text, decl_version bigint, classification text[],
+	base_ref text, source_revision_key bytea, time_basis text, decl_version bigint, classification text[],
 	mapping_revision integer, source_revision text, source_recorded_at timestamptz
 ) ON COMMIT DROP;
 CREATE TEMP TABLE IF NOT EXISTS cambrian_bulk_event_roles (event_id text, role text, entity_id text) ON COMMIT DROP;
@@ -131,9 +134,14 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 				id = "evt_" + uuid.NewString()
 			}
 			eventOrd[id] = i
-			evRows = append(evRows, []any{i, id, pe.ns, ev.Type, ev.OccurredAt.UTC(), evidenceArg(ev.EvidenceID),
-				ev.SourceRef, ev.TimeBasis, declVersionOrNil(pe.declVersion), rowClassificationArg(pe.rowTags),
-				mappingRevisionArg(ev.MappingRevision), ev.SourceRevision, timeOrNil(ev.SourceRecordedAt)})
+			ident := identityArgsOf(ev.SourceRef)
+			evKey, err := optionalEvidenceKey(ev.EvidenceID)
+			if err != nil {
+				return domain.ChunkMerge{}, fmt.Errorf("typed row %d: %w", i, err)
+			}
+			evRows = append(evRows, []any{i, id, pe.ns, ev.Type, ev.OccurredAt.UTC(), evKey,
+				ident.base, ident.key, ev.TimeBasis, declVersionOrNil(pe.declVersion), rowClassificationArg(pe.rowTags),
+				ident.rev, ident.text, timeOrNil(ev.SourceRecordedAt)})
 			for _, role := range ev.Roles {
 				roleRows = append(roleRows, []any{id, role.Role, role.EntityID})
 			}
@@ -153,10 +161,15 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 				obsOrd[k] = i // the first row of an identity wins, as row by row
 			}
 			entities[po.ns] = append(entities[po.ns], ob.EntityID)
+			ident := identityArgsOf(ob.SourceRef)
+			evKey, err := optionalEvidenceKey(ob.EvidenceID)
+			if err != nil {
+				return domain.ChunkMerge{}, fmt.Errorf("typed row %d: %w", i, err)
+			}
 			obsRows = append(obsRows, []any{i, po.ns, ob.EntityID, ob.Predicate, ob.Value.Type,
-				po.date, po.num, po.text, po.ent, ob.Location, ob.OccurredAt.UTC(), conf, evidenceArg(ob.EvidenceID),
-				ob.SourceRef, ob.TimeBasis, declVersionOrNil(po.declVersion), rowClassificationArg(po.rowTags),
-				mappingRevisionArg(ob.MappingRevision), ob.SourceRevision, ob.Unit, timeOrNil(ob.SourceRecordedAt), po.measurement, po.dec})
+				po.date, po.num, po.text, po.ent, ob.Location, ob.OccurredAt.UTC(), conf, evKey,
+				ident.base, ident.key, ob.TimeBasis, declVersionOrNil(po.declVersion), rowClassificationArg(po.rowTags),
+				ident.rev, ident.text, ob.Unit, timeOrNil(ob.SourceRecordedAt), po.measurement, po.dec})
 		}
 	}
 
@@ -213,12 +226,12 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 	if len(evRows) > 0 {
 		var newIDs []string
 		evRowsOut, err := tx.Query(ctx, `
-			INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, source_ref, time_basis, decl_version, classification,
+			INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, base_ref, source_revision_key, time_basis, decl_version, classification,
 				mapping_revision, source_revision, source_recorded_at, learned_at)
-			SELECT b.id, b.namespace_id, b.event_type, b.occurred_at, b.evidence_id, b.source_ref, b.time_basis, b.decl_version, b.classification,
-				b.mapping_revision, NULLIF(b.source_revision, ''), b.source_recorded_at, `+learnedAtExpr("b.evidence_id")+`
+			SELECT b.id, b.namespace_id, b.event_type, b.occurred_at, b.evidence_id::uuid, b.base_ref, b.source_revision_key, b.time_basis, b.decl_version, b.classification,
+				b.mapping_revision, b.source_revision, b.source_recorded_at, `+learnedAtExpr("b.evidence_id::uuid")+`
 			FROM cambrian_bulk_events b ORDER BY b.ord
-			ON CONFLICT (namespace_id, source_ref) WHERE source_ref <> '' DO NOTHING
+			ON CONFLICT `+objects.IdentityConflictTarget(false)+` DO NOTHING
 			RETURNING id`)
 		if err != nil {
 			return domain.ChunkMerge{}, fmt.Errorf("bulk merge: insert events: %w", err)
@@ -251,27 +264,31 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 		obsOut, err := tx.Query(ctx, `
 			INSERT INTO observations (namespace_id, entity_id, predicate, value_type,
 				value_date, value_number, value_text, value_entity_id,
-				location, occurred_at, confidence, evidence_id, source_ref, time_basis, decl_version, classification,
+				location, occurred_at, confidence, evidence_id, base_ref, source_revision_key, time_basis, decl_version, classification,
 				mapping_revision, source_revision, unit, source_recorded_at, learned_at, measurement, value_decimal)
 			SELECT b.namespace_id, b.entity_id, b.predicate, b.value_type,
 				b.value_date, b.value_number, b.value_text, b.value_entity_id,
-				b.location, b.occurred_at, b.confidence, b.evidence_id, b.source_ref, b.time_basis, b.decl_version, b.classification,
-				b.mapping_revision, NULLIF(b.source_revision, ''), b.unit, b.source_recorded_at, `+learnedAtExpr("b.evidence_id")+`, b.measurement,
+				b.location, b.occurred_at, b.confidence, b.evidence_id::uuid, b.base_ref, b.source_revision_key, b.time_basis, b.decl_version, b.classification,
+				b.mapping_revision, b.source_revision, b.unit, b.source_recorded_at, `+learnedAtExpr("b.evidence_id::uuid")+`, b.measurement,
 				b.value_decimal::numeric
 			FROM cambrian_bulk_observations b ORDER BY b.ord
-			ON CONFLICT (namespace_id, source_ref, occurred_at) WHERE source_ref <> '' DO NOTHING
-			RETURNING namespace_id, entity_id, source_ref, occurred_at`)
+			ON CONFLICT `+objects.IdentityConflictTarget(true)+` DO NOTHING
+			RETURNING namespace_id, entity_id, base_ref, mapping_revision, source_revision_key, source_revision, occurred_at`)
 		if err != nil {
 			return domain.ChunkMerge{}, fmt.Errorf("bulk merge: insert observations: %w", err)
 		}
 		for obsOut.Next() {
-			var ns, entity, ref string
+			var ns, entity, base string
+			var rev *int32
+			var key []byte
+			var text *string
 			var at time.Time
-			if err := obsOut.Scan(&ns, &entity, &ref, &at); err != nil {
+			if err := obsOut.Scan(&ns, &entity, &base, &rev, &key, &text, &at); err != nil {
 				obsOut.Close()
 				return domain.ChunkMerge{}, err
 			}
-			if ref != "" {
+			// The stored parts render back to exactly the ref that was staged.
+			if ref := domain.TypedRowIdentityOf(base, rev, key, text).SourceRef(); ref != "" {
 				if i, ok := obsOrd[obsKey{ns, ref, at.UTC()}]; ok {
 					inserted[i] = true
 				}
@@ -301,17 +318,16 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 
 	// Each touched or minted entity's object row, once, from its whole
 	// history — the same recompute the per-row path runs after every insert
-	// and EnsureEntity after a mint.
+	// and EnsureEntity after a mint, pipelined over the chunk's entities
+	// (ApplyLockedStatesTx, ENG-2462: entity by entity, five or six round
+	// trips each, it was most of a chunk's merge time).
 	for _, ns := range namespaces {
 		ids := make([]string, 0, len(touched[ns]))
 		for e := range touched[ns] {
 			ids = append(ids, e)
 		}
-		sort.Strings(ids)
-		for _, e := range ids {
-			if err := objects.ApplyLockedStateTx(ctx, tx, s.kinds, ns, e); err != nil {
-				return domain.ChunkMerge{}, err
-			}
+		if err := objects.ApplyLockedStatesTx(ctx, tx, s.kinds, ns, ids); err != nil {
+			return domain.ChunkMerge{}, err
 		}
 	}
 	return out, nil
@@ -375,12 +391,3 @@ func insertMintsTx(ctx context.Context, tx pgx.Tx, mints []domain.Entity, out do
 }
 
 func hasKey(m map[obsKey]int, k obsKey) bool { _, ok := m[k]; return ok }
-
-// evidenceArg stores "no evidence row" as NULL, as the single-row inserts do.
-func evidenceArg(id domain.EvidenceID) *string {
-	if id == "" {
-		return nil
-	}
-	e := string(id)
-	return &e
-}

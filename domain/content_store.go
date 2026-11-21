@@ -72,6 +72,30 @@ type ContentStore interface {
 	GC(ctx context.Context, keep []CID) error
 }
 
+// ContentPut is one item of a ContentBatchPutter.PutMany call: the arguments
+// of ContentStore.Put.
+type ContentPut struct {
+	Data     []byte
+	NodeType string
+	Labels   []string
+	Snippet  string
+}
+
+// ContentBatchPutter is an optional ContentStore capability: store many items
+// durably in ONE write (one commit, one fsync) instead of one per item
+// (ENG-2480). Each item gets exactly what Put would give it — the same CID, the
+// same dedup, the same promotion/re-stamp on a dedup hit — and the call is all
+// or nothing: when it returns an error, none of the items it would have created
+// is stored. A history fill stages a page of record bodies this way before it
+// journals the page (ADR-0112 §6: bytes durable before the signal).
+//
+// Optional (detected by type assertion) for the same reason as
+// PlanScratchTracker: the many ContentStore fakes need not change, and a caller
+// without it falls back to Put per item.
+type ContentBatchPutter interface {
+	PutMany(ctx context.Context, items []ContentPut) ([]CID, error)
+}
+
 // PlanLease identifies one live plan registered with a PlanScratchTracker.
 type PlanLease uint64
 

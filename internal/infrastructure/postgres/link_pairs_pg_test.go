@@ -172,9 +172,9 @@ func TestPg_Erase_RemovesLinksDerivedFromASupportingRow(t *testing.T) {
 		Relation: domain.RelationSameAs, Mechanism: domain.LinkMechanismDerived, Producer: "lctest@1",
 		AssertedBy: "producer:lctest"}
 	payrollRow := base
-	payrollRow.EvidenceID, payrollRow.Classification, payrollRow.SourceRef = "lctest-pay-ev", []string{"payroll"}, "lctest:payroll"
+	payrollRow.EvidenceID, payrollRow.Classification, payrollRow.SourceRef = fixtureEvidenceID("lctest-pay-ev"), []string{"payroll"}, "lctest:payroll"
 	openRow := base
-	openRow.EvidenceID, openRow.SupportingEvidence, openRow.SourceRef = "lctest-dir2-ev", []domain.EvidenceID{"lctest-dir1-ev"}, "lctest:open"
+	openRow.EvidenceID, openRow.SupportingEvidence, openRow.SourceRef = fixtureEvidenceID("lctest-dir2-ev"), []domain.EvidenceID{fixtureEvidenceID("lctest-dir1-ev")}, "lctest:open"
 	for _, l := range []domain.Link{payrollRow, openRow} {
 		if _, err := links.PutLink(ctx, l); err != nil {
 			t.Fatalf("put: %v", err)

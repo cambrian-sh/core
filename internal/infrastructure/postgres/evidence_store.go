@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/objects"
 )
 
 // PgEvidenceStore is the Postgres adapter for domain.EvidenceStore (ADR-0105).
@@ -95,7 +95,13 @@ func insertEvidence(ctx context.Context, tx evidenceTxQuerier, ev domain.Evidenc
 	ns = orDefaultNamespace(ns)
 	id := ev.ID
 	if id == "" {
-		id = domain.EvidenceID("ev_" + uuid.NewString())
+		id = domain.NewEvidenceID()
+	}
+	// ADR-0147 D17 step 3: the row stores the uuid; an id without that form
+	// (only a caller-supplied one can be) is refused, never rewritten.
+	idKey, err := domain.EvidenceStorageKey(id)
+	if err != nil {
+		return "", false, fmt.Errorf("evidence insert: %w", err)
 	}
 	// ingested_at is the DATABASE's clock (now(), via COALESCE below) unless the
 	// caller supplies one, so every "ingested before X" comparison against another
@@ -125,16 +131,16 @@ func insertEvidence(ctx context.Context, tx evidenceTxQuerier, ev domain.Evidenc
 	if !ev.SourceTime.IsZero() {
 		srcTime = &ev.SourceTime
 	}
-	var revises *string
-	if ev.RevisesID != "" {
-		r := string(ev.RevisesID)
-		revises = &r
+	revises, err := optionalEvidenceKey(ev.RevisesID)
+	if err != nil {
+		return "", false, fmt.Errorf("evidence insert: revises_id: %w", err)
 	}
-	var derived *string
-	if ev.DerivedFrom != "" {
-		d := string(ev.DerivedFrom)
-		derived = &d
+	derived, err := optionalEvidenceKey(ev.DerivedFrom)
+	if err != nil {
+		return "", false, fmt.Errorf("evidence insert: derived_from: %w", err)
 	}
+	revKey, revText := domain.SplitEvidenceDigest(ev.SourceRevision)
+	hashKey, hashText := domain.SplitEvidenceDigest(string(ev.ContentHash))
 	tags := ev.Classification
 	if tags == nil {
 		tags = []string{}
@@ -151,41 +157,46 @@ func insertEvidence(ctx context.Context, tx evidenceTxQuerier, ev domain.Evidenc
 		clock = "clock_timestamp()"
 	}
 
-	var gotID string
-	err := tx.QueryRow(ctx, `
-		INSERT INTO evidence (id, namespace_id, source_id, source_key, source_revision,
-			source_time, ingested_at, content_hash, content_bytes, classification,
+	// Stored forms (ADR-0147 D17 step 3, migration 0082): the id as uuid, the
+	// digests as bytes with the text kept for any other string. The replay key
+	// evidence_source_revision_unique covers (source_revision_key, source_revision).
+	var gotKey string
+	err = tx.QueryRow(ctx, `
+		INSERT INTO evidence (id, namespace_id, source_id, source_key, source_revision_key, source_revision,
+			source_time, ingested_at, content_hash_key, content_hash, content_bytes, classification,
 			parties, cursor, trace_id, revises_id, derived_from)
-		VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz, `+clock+`),$8,$9,$10,$11,$12,$13,$14,$15)
+		VALUES ($1::text::uuid,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz, `+clock+`),$9,$10,$11,$12,$13,$14,$15,
+			$16::text::uuid,$17::text::uuid)
 		ON CONFLICT ON CONSTRAINT evidence_source_revision_unique DO NOTHING
-		RETURNING id`,
-		string(id), ns, ev.SourceID, ev.SourceKey, ev.SourceRevision,
-		srcTime, ingested, string(ev.ContentHash), ev.ContentBytes, tags,
+		RETURNING id::text`,
+		idKey, ns, ev.SourceID, ev.SourceKey, revKey, revText,
+		srcTime, ingested, hashKey, hashText, ev.ContentBytes, tags,
 		parties, ev.Cursor, ev.TraceID, revises, derived,
-	).Scan(&gotID)
+	).Scan(&gotKey)
 
 	switch {
 	case err == nil:
 		// Fresh row: enqueue its work item in the same transaction, so evidence
 		// and outbox are atomically both-or-neither (memo §11).
 		if _, err := tx.Exec(ctx,
-			`INSERT INTO evidence_outbox (namespace_id, evidence_id) VALUES ($1,$2)`,
-			ns, gotID); err != nil {
+			`INSERT INTO evidence_outbox (namespace_id, evidence_id) VALUES ($1,$2::text::uuid)`,
+			ns, gotKey); err != nil {
 			return "", false, err
 		}
-		return domain.EvidenceID(gotID), true, nil
+		return domain.EvidenceIDFromKey(gotKey), true, nil
 
 	case errors.Is(err, pgx.ErrNoRows):
 		// Conflict arm: the delivery was replayed. Return the existing identity
 		// so the caller can correlate, and write nothing anywhere.
 		if err := tx.QueryRow(ctx, `
-			SELECT id FROM evidence
-			WHERE namespace_id=$1 AND source_id=$2 AND source_key=$3 AND source_revision=$4`,
-			ns, ev.SourceID, ev.SourceKey, ev.SourceRevision,
-		).Scan(&gotID); err != nil {
+			SELECT id::text FROM evidence
+			WHERE namespace_id=$1 AND source_id=$2 AND source_key=$3
+			  AND source_revision_key=$4 AND source_revision=$5`,
+			ns, ev.SourceID, ev.SourceKey, revKey, revText,
+		).Scan(&gotKey); err != nil {
 			return "", false, fmt.Errorf("evidence replay lookup: %w", err)
 		}
-		return domain.EvidenceID(gotID), false, nil
+		return domain.EvidenceIDFromKey(gotKey), false, nil
 
 	default:
 		return "", false, err
@@ -267,32 +278,32 @@ func (s *PgEvidenceStore) Get(ctx context.Context, id domain.EvidenceID) (*domai
 func getEvidence(ctx context.Context, q rowQuerier, id domain.EvidenceID) (*domain.Evidence, error) {
 	var (
 		ev      domain.Evidence
-		gotID   string
 		srcTime *time.Time
-		revises *string
-		derived *string
+		revises string
+		derived string
 	)
-	err := q.QueryRow(ctx, `
-		SELECT id, namespace_id, source_id, source_key, source_revision,
-			source_time, ingested_at, content_hash, content_bytes, classification,
-			parties, cursor, trace_id, revises_id, derived_from
-		FROM evidence WHERE id = $1`, string(id),
-	).Scan(&gotID, &ev.NamespaceID, &ev.SourceID, &ev.SourceKey, &ev.SourceRevision,
+	key, err := domain.EvidenceStorageKey(id)
+	if err != nil {
+		// No storage form, so no row has this id (ADR-0147 D17 step 3).
+		return nil, fmt.Errorf("evidence get %s: %w", id, pgx.ErrNoRows)
+	}
+	err = q.QueryRow(ctx, `
+		SELECT namespace_id, source_id, source_key, `+objects.EvidenceDigestSQL("", "source_revision")+`,
+			source_time, ingested_at, `+objects.EvidenceDigestSQL("", "content_hash")+`, content_bytes, classification,
+			parties, cursor, trace_id, COALESCE(revises_id::text, ''), COALESCE(derived_from::text, '')
+		FROM evidence WHERE id = $1::text::uuid`, key,
+	).Scan(&ev.NamespaceID, &ev.SourceID, &ev.SourceKey, &ev.SourceRevision,
 		&srcTime, &ev.IngestedAt, (*string)(&ev.ContentHash), &ev.ContentBytes,
 		&ev.Classification, &ev.Parties, &ev.Cursor, &ev.TraceID, &revises, &derived)
 	if err != nil {
 		return nil, fmt.Errorf("evidence get %s: %w", id, err)
 	}
-	ev.ID = domain.EvidenceID(gotID)
+	ev.ID = domain.EvidenceIDFromKey(key)
 	if srcTime != nil {
 		ev.SourceTime = *srcTime
 	}
-	if revises != nil {
-		ev.RevisesID = domain.EvidenceID(*revises)
-	}
-	if derived != nil {
-		ev.DerivedFrom = domain.EvidenceID(*derived)
-	}
+	ev.RevisesID = domain.EvidenceIDFromKey(revises)
+	ev.DerivedFrom = domain.EvidenceIDFromKey(derived)
 	return &ev, nil
 }
 
@@ -309,19 +320,19 @@ func (s *PgEvidenceStore) LatestBySourceKey(ctx context.Context, namespace, sour
 // transaction, which then sees its own rows).
 func latestEvidenceBySourceKey(ctx context.Context, q rowQuerier, namespace, sourceID, sourceKey string) (*domain.Evidence, error) {
 	namespace = orDefaultNamespace(namespace)
-	var id string
+	var key string
 	err := q.QueryRow(ctx, `
-		SELECT id FROM evidence
+		SELECT id::text FROM evidence
 		WHERE namespace_id = $1 AND source_id = $2 AND source_key = $3
 		ORDER BY ingested_at DESC, id DESC LIMIT 1`,
-		namespace, sourceID, sourceKey).Scan(&id)
+		namespace, sourceID, sourceKey).Scan(&key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("evidence latest by source key: %w", err)
 	}
-	return getEvidence(ctx, q, domain.EvidenceID(id))
+	return getEvidence(ctx, q, domain.EvidenceIDFromKey(key))
 }
 
 // PendingOutbox lists the DUE items, oldest first (migration 0039). Listing
@@ -338,7 +349,7 @@ func (s *PgEvidenceStore) PendingOutbox(ctx context.Context, limit int) ([]domai
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, namespace_id, evidence_id, created_at, attempts FROM (
+		SELECT id, namespace_id, evidence_id::text, created_at, attempts FROM (
 			(SELECT id, namespace_id, evidence_id, created_at, attempts FROM evidence_outbox
 			 WHERE processed_at IS NULL AND dead_at IS NULL AND held_key = ''
 			   AND (next_attempt_at IS NULL OR next_attempt_at <= now())
@@ -362,7 +373,7 @@ func (s *PgEvidenceStore) PendingOutbox(ctx context.Context, limit int) ([]domai
 		if err := rows.Scan(&it.ID, &it.NamespaceID, &evID, &it.CreatedAt, &it.Attempts); err != nil {
 			return nil, err
 		}
-		it.EvidenceID = domain.EvidenceID(evID)
+		it.EvidenceID = domain.EvidenceIDFromKey(evID)
 		out = append(out, it)
 	}
 	return out, rows.Err()
@@ -426,7 +437,7 @@ func (s *PgEvidenceStore) DeadOutbox(ctx context.Context, sourceID string, limit
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT o.id, o.namespace_id, o.evidence_id, o.created_at, o.attempts,
+		SELECT o.id, o.namespace_id, o.evidence_id::text, o.created_at, o.attempts,
 		       e.source_id, o.last_error, o.dead_at
 		FROM evidence_outbox o JOIN evidence e ON e.id = o.evidence_id
 		WHERE o.processed_at IS NULL AND o.dead_at IS NOT NULL
@@ -445,7 +456,7 @@ func (s *PgEvidenceStore) DeadOutbox(ctx context.Context, sourceID string, limit
 			&it.SourceID, &it.LastError, &it.DeadAt); err != nil {
 			return nil, err
 		}
-		it.EvidenceID = domain.EvidenceID(evID)
+		it.EvidenceID = domain.EvidenceIDFromKey(evID)
 		out = append(out, it)
 	}
 	return out, rows.Err()
@@ -467,14 +478,14 @@ func (s *PgEvidenceStore) ReplayDeadOutbox(ctx context.Context, sourceID string,
 			SELECT o.id, o.attempts, o.last_error, o.dead_at, e.source_id
 			FROM evidence_outbox o JOIN evidence e ON e.id = o.evidence_id
 			WHERE o.processed_at IS NULL AND o.dead_at IS NOT NULL
-			  AND e.source_id = $1 AND ($2 = '' OR o.evidence_id = $2)
+			  AND e.source_id = $1 AND ($2 = '' OR o.evidence_id = evidence_id_key($2))
 			FOR UPDATE OF o
 		)
 		UPDATE evidence_outbox o SET
 			attempts = 0, last_error = '', held_key = '', next_attempt_at = NULL, dead_at = NULL
 		FROM d
 		WHERE o.id = d.id
-		RETURNING o.id, o.namespace_id, o.evidence_id, o.created_at, d.attempts, d.source_id, d.last_error, d.dead_at`,
+		RETURNING o.id, o.namespace_id, o.evidence_id::text, o.created_at, d.attempts, d.source_id, d.last_error, d.dead_at`,
 		sourceID, string(evidenceID))
 	if err != nil {
 		return nil, fmt.Errorf("evidence outbox: replay dead %q: %w", sourceID, err)
@@ -488,7 +499,7 @@ func (s *PgEvidenceStore) ReplayDeadOutbox(ctx context.Context, sourceID string,
 			&it.SourceID, &it.LastError, &it.DeadAt); err != nil {
 			return nil, fmt.Errorf("evidence outbox: replay dead %q: %w", sourceID, err)
 		}
-		it.EvidenceID = domain.EvidenceID(evID)
+		it.EvidenceID = domain.EvidenceIDFromKey(evID)
 		out = append(out, it)
 	}
 	if err := rows.Err(); err != nil {

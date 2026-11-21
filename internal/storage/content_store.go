@@ -93,8 +93,21 @@ func computeCID(data []byte) domain.CID {
 }
 
 // Put stores data and returns its CID. Idempotent on duplicate content.
+//
+// A dedup hit on a DURABLE node is answered from a read transaction without
+// taking cs.mu (ENG-2480): such a node is never changed by a Put (onDedup only
+// promotes or re-stamps plan-scoped scratch), so the writer lock buys nothing
+// there, and taking it made every page admission's re-put of an already staged
+// body queue behind the fill's staging commits. Everything else — a new node,
+// a scratch node that may need promotion or a re-stamp — runs under cs.mu as
+// before.
 func (cs *BBoltContentStore) Put(ctx context.Context, data []byte, nodeType string, labels []string, snippet string) (domain.CID, error) {
 	cid := computeCID(data)
+
+	if cs.durableExists(cid) {
+		slog.Info("content_store_put", "cid", cid, "dedup", true, "data_bytes", len(data))
+		return cid, nil
+	}
 
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -124,40 +137,162 @@ func (cs *BBoltContentStore) Put(ctx context.Context, data []byte, nodeType stri
 	// session ⇒ empty owner ⇒ readable by anyone; an agent's offload under a managed
 	// session is owned and read-gated.
 	owner, _ := domain.SessionIDFromContext(ctx)
-	rec := nodeRecord{Type: nodeType, Labels: labels, Snippet: snippet, OwnerSession: string(owner)}
-
-	if len(data) >= fsSizeThreshold {
-		blobPath := filepath.Join(cs.FsDir, string(cid))
-		if err := os.WriteFile(blobPath, data, 0644); err != nil {
-			return "", fmt.Errorf("content_store fs write: %w", err)
-		}
-		rec.Data = nil
-	} else {
-		rec.Data = data
-	}
-
 	if err := cs.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(contentStoreBucket))
 		if b == nil {
 			return errors.New("content_store bucket missing")
 		}
-		// Persistent, monotonic across restarts: the plan-liveness watermark.
-		seq, err := b.NextSequence()
-		if err != nil {
-			return err
-		}
-		rec.Seq = seq
-		encoded, err := json.Marshal(rec)
-		if err != nil {
-			return fmt.Errorf("content_store encode: %w", err)
-		}
-		return b.Put([]byte(cid), encoded)
+		return cs.putNewTx(b, cid, domain.ContentPut{Data: data, NodeType: nodeType, Labels: labels, Snippet: snippet}, owner)
 	}); err != nil {
 		return "", fmt.Errorf("content_store bbolt write: %w", err)
 	}
 
 	slog.Info("content_store_put", "cid", cid, "dedup", false, "data_bytes", len(data), "has_snippet", snippet != "")
 	return cid, nil
+}
+
+var _ domain.ContentBatchPutter = (*BBoltContentStore)(nil)
+
+// PutMany implements domain.ContentBatchPutter: every item is stored exactly as
+// Put would store it, in ONE bbolt write transaction — one commit, one fsync —
+// instead of one per item (ENG-2480: a history fill staged each record body
+// with its own fsync'd commit under cs.mu, which capped a first import at
+// ~90 new bodies/s). All or nothing: an error (a failed blob write, a failed
+// commit) rolls the transaction back, and no record it would have created is
+// readable. An item repeated within the call dedups against its first copy.
+// When every item is already a durable node, nothing is written and cs.mu is
+// not taken (the Put fast path, e.g. for a page re-staged on resume).
+func (cs *BBoltContentStore) PutMany(ctx context.Context, items []domain.ContentPut) ([]domain.CID, error) {
+	cids := make([]domain.CID, len(items))
+	for i := range items {
+		cids[i] = computeCID(items[i].Data)
+	}
+	if len(items) == 0 {
+		return cids, nil
+	}
+	// Which items may need a write: absent, or a plan-scoped node (promotion /
+	// re-stamp). Read without the lock; re-checked inside the write transaction.
+	var pending []int
+	_ = cs.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(contentStoreBucket))
+		for i, cid := range cids {
+			if b == nil {
+				pending = append(pending, i)
+				continue
+			}
+			v := b.Get([]byte(cid))
+			if v == nil {
+				pending = append(pending, i)
+				continue
+			}
+			var rec nodeRecord
+			if err := json.Unmarshal(v, &rec); err != nil || domain.IsPlanScopedNodeType(rec.Type) {
+				pending = append(pending, i) // the locked path reports a decode error
+			}
+		}
+		return nil
+	})
+	if len(pending) == 0 {
+		slog.Info("content_store_put_many", "items", len(items), "created", 0, "dedup", len(items), "commits", 0)
+		return cids, nil
+	}
+
+	owner, _ := domain.SessionIDFromContext(ctx)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	var created, rewritten int
+	if err := cs.db.Update(func(tx *bolt.Tx) error {
+		created, rewritten = 0, 0
+		b := tx.Bucket([]byte(contentStoreBucket))
+		if b == nil {
+			return errors.New("content_store bucket missing")
+		}
+		for _, i := range pending {
+			cid := cids[i]
+			if v := b.Get([]byte(cid)); v != nil {
+				// Dedup hit — on a node stored before the call or earlier in it.
+				// The same decision Put's onDedup makes, inside this transaction.
+				var rec nodeRecord
+				if err := json.Unmarshal(v, &rec); err != nil {
+					return fmt.Errorf("content_store dedup decode %s: %w", cid, err)
+				}
+				promote, restamp := cs.dedupDecisionLocked(rec, items[i].NodeType)
+				if !promote && !restamp {
+					continue
+				}
+				if err := writeDedupTx(b, cid, rec, items[i].NodeType, promote); err != nil {
+					return fmt.Errorf("content_store dedup write %s: %w", cid, err)
+				}
+				rewritten++
+				continue
+			}
+			if err := cs.putNewTx(b, cid, items[i], owner); err != nil {
+				return err
+			}
+			created++
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("content_store bbolt batch write: %w", err)
+	}
+	slog.Info("content_store_put_many", "items", len(items), "created", created,
+		"rewritten", rewritten, "dedup", len(items)-created-rewritten, "commits", 1)
+	return cids, nil
+}
+
+// durableExists reports whether cid is stored as a durable node, from a read
+// transaction without cs.mu. A durable node is never changed by a Put, so a
+// dedup hit on one needs no writer lock. An undecodable record answers false
+// and takes the locked path, which reports the decode error.
+func (cs *BBoltContentStore) durableExists(cid domain.CID) bool {
+	var durable bool
+	_ = cs.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(contentStoreBucket))
+		if b == nil {
+			return nil
+		}
+		v := b.Get([]byte(cid))
+		if v == nil {
+			return nil
+		}
+		var rec nodeRecord
+		if err := json.Unmarshal(v, &rec); err != nil {
+			return nil
+		}
+		durable = !domain.IsPlanScopedNodeType(rec.Type)
+		return nil
+	})
+	return durable
+}
+
+// putNewTx writes one new node inside a write transaction: the blob file for
+// data at or above fsSizeThreshold, then the record with the next write
+// sequence. Called with cs.mu held. The one node shape Put and PutMany share.
+func (cs *BBoltContentStore) putNewTx(b *bolt.Bucket, cid domain.CID, it domain.ContentPut, owner domain.SessionID) error {
+	rec := nodeRecord{Type: it.NodeType, Labels: it.Labels, Snippet: it.Snippet, OwnerSession: string(owner)}
+	if len(it.Data) >= fsSizeThreshold {
+		blobPath := filepath.Join(cs.FsDir, string(cid))
+		if err := os.WriteFile(blobPath, it.Data, 0644); err != nil {
+			return fmt.Errorf("content_store fs write: %w", err)
+		}
+		rec.Data = nil
+	} else {
+		rec.Data = it.Data
+	}
+	// Persistent, monotonic across restarts: the plan-liveness watermark.
+	seq, err := b.NextSequence()
+	if err != nil {
+		return err
+	}
+	rec.Seq = seq
+	encoded, err := json.Marshal(rec)
+	if err != nil {
+		return fmt.Errorf("content_store encode: %w", err)
+	}
+	if err := b.Put([]byte(cid), encoded); err != nil {
+		return fmt.Errorf("content_store bbolt write: %w", err)
+	}
+	return nil
 }
 
 // Get retrieves a ContextNode by CID. Returns an error if the CID is unknown.
@@ -235,36 +370,55 @@ func (cs *BBoltContentStore) onDedup(cid domain.CID, existingRaw []byte, nodeTyp
 	if err := json.Unmarshal(existingRaw, &rec); err != nil {
 		return fmt.Errorf("content_store dedup decode %s: %w", cid, err)
 	}
-	if !domain.IsPlanScopedNodeType(rec.Type) {
-		return nil // already durable: neither promotion nor GC protection applies
-	}
-	promote := !domain.IsPlanScopedNodeType(nodeType)
-	restamp := !promote && cs.someLivePlanBeganAfterLocked(rec.Seq)
+	promote, restamp := cs.dedupDecisionLocked(rec, nodeType)
 	if !promote && !restamp {
 		return nil
 	}
-	from := rec.Type
 	if err := cs.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(contentStoreBucket))
 		if b == nil {
 			return errors.New("content_store bucket missing")
 		}
-		if promote {
-			rec.Type = nodeType
-		} else {
-			seq, err := b.NextSequence()
-			if err != nil {
-				return err
-			}
-			rec.Seq = seq
-		}
-		encoded, err := json.Marshal(rec)
+		return writeDedupTx(b, cid, rec, nodeType, promote)
+	}); err != nil {
+		return fmt.Errorf("content_store dedup write %s: %w", cid, err)
+	}
+	return nil
+}
+
+// dedupDecisionLocked is onDedup's decision for an existing record rec hit by
+// a write of nodeType: promote (a durable writer stores bytes first stored as
+// scratch) or re-stamp (a scratch write that a live plan begun after the node
+// was written may be making). Neither for a durable node. Called with cs.mu
+// held (it reads the live-plan set). Shared by Put and PutMany.
+func (cs *BBoltContentStore) dedupDecisionLocked(rec nodeRecord, nodeType string) (promote, restamp bool) {
+	if !domain.IsPlanScopedNodeType(rec.Type) {
+		return false, false // already durable: neither promotion nor GC protection applies
+	}
+	promote = !domain.IsPlanScopedNodeType(nodeType)
+	restamp = !promote && cs.someLivePlanBeganAfterLocked(rec.Seq)
+	return promote, restamp
+}
+
+// writeDedupTx applies a promotion (rec takes nodeType) or a re-stamp (rec
+// takes the next write sequence) inside a write transaction.
+func writeDedupTx(b *bolt.Bucket, cid domain.CID, rec nodeRecord, nodeType string, promote bool) error {
+	from := rec.Type
+	if promote {
+		rec.Type = nodeType
+	} else {
+		seq, err := b.NextSequence()
 		if err != nil {
 			return err
 		}
-		return b.Put([]byte(cid), encoded)
-	}); err != nil {
-		return fmt.Errorf("content_store dedup write %s: %w", cid, err)
+		rec.Seq = seq
+	}
+	encoded, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	if err := b.Put([]byte(cid), encoded); err != nil {
+		return err
 	}
 	if promote {
 		slog.Info("content_store_promote", "cid", cid, "from_type", from, "to_type", nodeType)

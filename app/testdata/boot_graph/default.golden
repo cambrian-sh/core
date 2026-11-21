@@ -339,6 +339,7 @@ QueryKnowledge: func(context.Context, domain.PrincipalRef, domain.KnowledgeQuery
 KnowledgeCatalog: func(context.Context, domain.PrincipalRef) (domain.SubstrateCatalog, error)
 MayReadClassified: func(context.Context, domain.PrincipalRef, []string) bool
 StageEvidenceContent: func(context.Context, []uint8) (domain.CID, error)
+StageEvidenceContentBatch: func(context.Context, [][]uint8) ([]domain.CID, error)
 FetchEvidenceContent: func(context.Context, domain.CID) ([]uint8, error)
 ResolveNamedSecret: func(string) (string, bool)
 VerifyMachineToken: func(string, string) (domain.PrincipalRef, bool)

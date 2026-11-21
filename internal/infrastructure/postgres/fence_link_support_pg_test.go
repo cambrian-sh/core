@@ -31,14 +31,14 @@ import (
 // and recreates the public schema).
 
 const (
-	lsEvSupport = "ownleak-ev-support-hr" // the restricted supporting evidence
-	lsAlias     = "ownleak/alias-supported"
-	lsCand      = "ownleak/cand-supported"
-	lsParty     = "person:ownleak-carol"
-	lsProducer  = "ownleak-support@1"
+	lsAlias    = "ownleak/alias-supported"
+	lsCand     = "ownleak/cand-supported"
+	lsParty    = "person:ownleak-carol"
+	lsProducer = "ownleak-support@1"
 )
 
 var (
+	lsEvSupport = fixtureEvidenceID("ownleak-ev-support-hr") // the restricted supporting evidence
 	// A party-scoped hr reader who IS a party to the supporting evidence.
 	lsPartyCarol = &domain.TagPredicate{Owners: []string{"bob"}, PartyScopedTags: []string{trHRTag},
 		PartyIdentities: []string{lsParty}}
@@ -50,8 +50,8 @@ func (f *slFixture) seedSupportEvidence(t *testing.T) {
 	t.Helper()
 	if _, err := f.pool.Exec(f.ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties)
-		VALUES ($1,'default','ownleak-src-support',$1,'sha256:test','{mail,hr}',$2)`,
-		lsEvSupport, []string{lsParty}); err != nil {
+		VALUES (evidence_id_key($1),'default','ownleak-src-support',$1,'sha256:test','{mail,hr}',$2)`,
+		string(lsEvSupport), []string{lsParty}); err != nil {
 		t.Fatalf("support evidence: %v", err)
 	}
 }
@@ -112,7 +112,7 @@ func TestPg_LinkSupport_RestrictedSupportingEvidenceHidesTheLinkEverywhere(t *te
 	f := newSubstrateLeakFixture(t)
 	f.seedShared(t)
 	f.seedSupportEvidence(t)
-	pubEvent := f.eventID(t, "ownleak-"+trEvPub+"-"+slPubType)
+	pubEvent := f.eventID(t, "ownleak-"+string(trEvPub)+"-"+slPubType)
 	barred := []struct {
 		name  string
 		scope *domain.TagPredicate
@@ -232,9 +232,9 @@ func TestPg_LinkSupport_RestrictedSupportingEvidenceHidesTheLinkEverywhere(t *te
 func TestPg_LinkSupport_ReadableSupportReadsAsNone(t *testing.T) {
 	f := newSubstrateLeakFixture(t)
 	f.seedShared(t)
-	pubEvent := f.eventID(t, "ownleak-"+trEvPub+"-"+slPubType)
+	pubEvent := f.eventID(t, "ownleak-"+string(trEvPub)+"-"+slPubType)
 	// [mail, owner:bob]: every bob reader below may read it.
-	f.seedSupportedLinks(t, []domain.EvidenceID{"ownleak-ev-bob"})
+	f.seedSupportedLinks(t, []domain.EvidenceID{fixtureEvidenceID("ownleak-ev-bob")})
 	readers := map[string]*domain.TagPredicate{"no grant": trNoGrant, "not party": trNotParty, "granted": trGranted}
 	with := map[string]string{}
 	for name, scope := range readers {

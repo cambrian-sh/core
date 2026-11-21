@@ -72,7 +72,7 @@ func newWhyFenceFixture(t *testing.T) *wfFixture {
 		for _, q := range []string{
 			`DELETE FROM links WHERE source_ref LIKE 'whyfence-%'`,
 			`DELETE FROM event_roles WHERE entity_id LIKE 'whyfence/%'`,
-			`DELETE FROM events WHERE source_ref LIKE 'whyfence-%'`,
+			`DELETE FROM events WHERE base_ref LIKE 'whyfence-%'`,
 			`DELETE FROM entities WHERE id LIKE 'whyfence/%'`,
 			`DELETE FROM evidence_outbox WHERE evidence_id IN (SELECT id FROM evidence WHERE source_id = 'whyfence-src')`,
 			`DELETE FROM evidence WHERE source_id = 'whyfence-src'`,

@@ -307,6 +307,58 @@ func (i *Ingestor) Stage(ctx context.Context, data []byte) (domain.CID, error) {
 	return cid, nil
 }
 
+// StageMany is Stage for a page of deliveries: every body made durable in the
+// content store before any of them is journaled, with ONE content-store commit
+// for the page when the store can batch (domain.ContentBatchPutter, ENG-2480) —
+// a history fill otherwise paid one fsync'd commit per record. cids[i] is
+// bodies[i]'s CID, exactly what Stage would return for it (same node type, same
+// snippet, same dedup). All or nothing: on error the caller journals nothing of
+// the page, which is the ADR-0112 §6 ordering (bytes before the signal) at page
+// granularity. Bodies a failed batch leaves behind are orphans, GC's problem,
+// as for Stage. A store without the capability is staged body by body.
+func (i *Ingestor) StageMany(ctx context.Context, bodies [][]byte) ([]domain.CID, error) {
+	for n, data := range bodies {
+		if len(data) == 0 {
+			return nil, fmt.Errorf("evidence stage: delivery %d of the page carries no bytes", n)
+		}
+	}
+	bp, ok := i.blobs.(domain.ContentBatchPutter)
+	if !ok {
+		cids := make([]domain.CID, len(bodies))
+		for n, data := range bodies {
+			cid, err := i.Stage(ctx, data)
+			if err != nil {
+				return nil, err
+			}
+			cids[n] = cid
+		}
+		return cids, nil
+	}
+	items := make([]domain.ContentPut, len(bodies))
+	for n, data := range bodies {
+		items[n] = domain.ContentPut{Data: data, NodeType: contentNodeType, Snippet: snippet(data)}
+	}
+	cids, err := bp.PutMany(ctx, items)
+	if err != nil {
+		return nil, fmt.Errorf("evidence stage: store a page of %d bodies: %w", len(bodies), err)
+	}
+	if len(cids) != len(bodies) {
+		return nil, fmt.Errorf("evidence stage: the content store answered %d CIDs for %d bodies", len(cids), len(bodies))
+	}
+	// Step 2 of the ordering contract, per body: the pointer must resolve before
+	// a signal carries it. Read transactions only — no commit, no fsync.
+	for _, cid := range cids {
+		ok, err := i.blobs.Has(ctx, cid)
+		if err != nil {
+			return nil, fmt.Errorf("evidence stage: verify content %s: %w", cid, err)
+		}
+		if !ok {
+			return nil, fmt.Errorf("evidence stage: content %s not retrievable after put", cid)
+		}
+	}
+	return cids, nil
+}
+
 // FetchStaged resolves staged bytes by CID — the read half the ingest_raw
 // action needs to turn a journaled reference back into the original delivery.
 func (i *Ingestor) FetchStaged(ctx context.Context, cid domain.CID) ([]byte, error) {

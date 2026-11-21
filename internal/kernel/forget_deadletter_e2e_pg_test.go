@@ -68,7 +68,7 @@ func TestPg_Forget_DeadLettersOfTheErasedDocumentGone(t *testing.T) {
 	alice := agentGateCtx("eng411d-alice")
 	doc, chunks := g.ingest(alice, "eng411d-alice", "deadletter", paragraphs(g.tok("dl"), 2))
 	var cid string
-	if err := g.vec.Pool().QueryRow(g.ctx, `SELECT content_hash FROM evidence WHERE source_key = $1`, doc).Scan(&cid); err != nil {
+	if err := g.vec.Pool().QueryRow(g.ctx, `SELECT CASE WHEN octet_length(content_hash_key) > 0 THEN encode(content_hash_key, 'hex') ELSE content_hash END FROM evidence WHERE source_key = $1`, doc).Scan(&cid); err != nil {
 		t.Fatalf("positive control: the document's evidence: %v", err)
 	}
 	now := time.Now().UTC()

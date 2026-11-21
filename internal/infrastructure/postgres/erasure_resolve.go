@@ -236,8 +236,10 @@ func (s *PgErasureStore) PendingSteps(ctx context.Context, limit, maxAttempts in
 // or a surviving source-document stub naming the CID, keeps the blob.
 func (s *PgErasureStore) CIDStillReferenced(ctx context.Context, cid string) (bool, error) {
 	var ok bool
-	err := s.l.k.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM evidence WHERE content_hash = $1)
-		OR EXISTS (SELECT 1 FROM `+TableChunks+` WHERE metadata->>'content_cid' = $1)`, cid).Scan(&ok)
+	// Evidence stores a digest as its bytes (ADR-0147 D17 step 3): compare the parts.
+	hashKey, hashText := domain.SplitEvidenceDigest(cid)
+	err := s.l.k.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM evidence WHERE content_hash_key = $2 AND content_hash = $3)
+		OR EXISTS (SELECT 1 FROM `+TableChunks+` WHERE metadata->>'content_cid' = $1)`, cid, hashKey, hashText).Scan(&ok)
 	if err != nil {
 		return false, mapError("CIDStillReferenced", err)
 	}

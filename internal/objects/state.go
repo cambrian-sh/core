@@ -21,18 +21,18 @@ import (
 // (arch_test.go) fails the build if any other file does.
 
 // NotRetired is the predicate every counted read of a typed row carries
-// (ADR-0147 D6): the row's source_ref has no live retirement. alias is the
+// (ADR-0147 D6): the row's identity has no live retirement. alias is the
 // table alias, or the table name when the query has none. A row with an empty
-// source_ref can never be retired, so it always passes. The one rendering:
-// the postgres stores use it too.
+// identity can never be retired (a retirement's base_ref is never empty), so
+// it always passes. The one rendering: the postgres stores use it too.
 func NotRetired(alias string) string {
 	return ` AND NOT EXISTS (SELECT 1 FROM typed_row_retirements rt
-		WHERE rt.namespace_id = ` + alias + `.namespace_id AND rt.source_ref = ` + alias + `.source_ref
+		WHERE ` + RetirementMatches("rt", alias) + `
 		  AND rt.reinstated_at IS NULL)`
 }
 
 // NotRetiredAt is the observed-view retirement predicate as of a time
-// (ADR-0161 D5): no retirement interval of the row's source_ref covers T. The
+// (ADR-0161 D5): no retirement interval of the row's identity covers T. The
 // intervals are [retire, reinstate) in typed_row_retirement_log, so the row
 // counts at T unless the latest log entry at or before T is a 'retire' (a
 // retire and a reinstate stamped at one instant are ordered by entry id).
@@ -41,9 +41,77 @@ func NotRetired(alias string) string {
 // render this one.
 func NotRetiredAt(alias, tParam string) string {
 	return ` AND NOT EXISTS (SELECT 1 FROM (SELECT rl.kind FROM typed_row_retirement_log rl
-		WHERE rl.namespace_id = ` + alias + `.namespace_id AND rl.source_ref = ` + alias + `.source_ref
+		WHERE ` + RetirementMatches("rl", alias) + `
 		  AND rl.at <= ` + tParam + `
 		ORDER BY rl.at DESC, rl.id DESC LIMIT 1) last_rl WHERE last_rl.kind = 'retire')`
+}
+
+// Typed-row identity in SQL (ADR-0147 D17, ENG-2475). A typed row stores its
+// identity as base_ref, mapping_revision, source_revision_key (a digest source
+// revision as 32 bytes) and source_revision (the text form; since D17 only a
+// non-digest revision is written there, while a row written before keeps the
+// digest's hex beside its key). These render the identity's parts as non-NULL
+// values — the form the unique identity indexes (migration 0080) and the
+// retirement tables (typed_row_retirements, typed_row_retirement_log: base_ref,
+// mapping_revision, source_revision_key, source_revision_text, all NOT NULL)
+// hold — so equality on them is an index probe, never IS NOT DISTINCT FROM.
+// alias "" renders bare column names (an ON CONFLICT target, an index).
+
+func identityCol(alias, col string) string {
+	if alias == "" {
+		return col
+	}
+	return alias + "." + col
+}
+
+// IdentityRevision is the identity's mapping revision: 0 for none.
+func IdentityRevision(alias string) string {
+	return "COALESCE(" + identityCol(alias, "mapping_revision") + ", 0)"
+}
+
+// IdentityKey is the identity's digest source revision: empty bytes for none.
+func IdentityKey(alias string) string {
+	return "COALESCE(" + identityCol(alias, "source_revision_key") + ", ''::bytea)"
+}
+
+// IdentityRevisionText is the identity's non-digest source revision: "" when
+// the revision is a digest (held by the key) or none is known.
+func IdentityRevisionText(alias string) string {
+	return "CASE WHEN " + identityCol(alias, "source_revision_key") + " IS NULL THEN COALESCE(" +
+		identityCol(alias, "source_revision") + ", '') ELSE '' END"
+}
+
+// RetirementMatches renders "the retirement-table row aliased rt names the
+// identity of the typed row aliased alias".
+func RetirementMatches(rt, alias string) string {
+	return rt + ".namespace_id = " + identityCol(alias, "namespace_id") +
+		" AND " + rt + ".base_ref = " + identityCol(alias, "base_ref") +
+		" AND " + rt + ".mapping_revision = " + IdentityRevision(alias) +
+		" AND " + rt + ".source_revision_key = " + IdentityKey(alias) +
+		" AND " + rt + ".source_revision_text = " + IdentityRevisionText(alias)
+}
+
+// IdentityConflictTarget is the ON CONFLICT target of a typed-row insert: the
+// unique identity index of observations (withOccurredAt) or events, exactly as
+// migration 0080 builds it (TestMigration0080_IndexesMatchTheConflictTargets
+// pins the two).
+func IdentityConflictTarget(withOccurredAt bool) string {
+	cols := "namespace_id, base_ref, (" + IdentityRevision("") + "), (" + IdentityKey("") + "), (" + IdentityRevisionText("") + ")"
+	if withOccurredAt {
+		cols += ", occurred_at"
+	}
+	return "(" + cols + ") WHERE base_ref <> ''"
+}
+
+// SourceRefSQL renders the typed row's identity as its external string in SQL
+// — domain.TypedRowIdentity.SourceRef's rule — for the one read that filters
+// on it (an events listing by ref prefix). Every other read selects the parts
+// and renders them in Go; a Pg test pins the two renderings to each other.
+func SourceRefSQL(alias string) string {
+	return "(CASE WHEN " + IdentityRevision(alias) + " <= 0 THEN " + identityCol(alias, "base_ref") +
+		" ELSE " + identityCol(alias, "base_ref") + " || '@r' || " + identityCol(alias, "mapping_revision") +
+		" || COALESCE('#' || COALESCE(encode(" + identityCol(alias, "source_revision_key") + ", 'hex'), NULLIF(" +
+		identityCol(alias, "source_revision") + ", '')), '') END)"
 }
 
 // ApplyStateTx recomputes the object rows of entityIDs in namespace, inside
@@ -118,6 +186,114 @@ func ApplyLockedStateTx(ctx context.Context, tx pgx.Tx, kinds domain.KindSource,
 		return nil
 	}
 	return applyEntity(ctx, tx, kinds, namespace, entityID, nil, true)
+}
+
+// ApplyLockedStatesTx is ApplyLockedStateTx for many entities of one namespace
+// whose locks the caller already took in tx (LockEntitiesTx, the chunk merge of
+// ADR-0162 D2). It computes exactly what applyEntity computes per entity — the
+// same reads, the same Current, the same class triples, the same upsert or
+// delete — but pipelines the statements (ENG-2462): every entity's reads go to
+// the server in one batch, the class triples of all of them are interned in one
+// statement, and every row write goes in one more batch. Entity by entity, a
+// 1,000-record chunk paid five or six sequential round trips per entity; this
+// pays three per chunk. The declarations are consulted once, after the locks,
+// as applyEntity consults them.
+//
+// Rejected: a set-based SQL recompute — Current (source ranking, conflicts,
+// units, freshness) is Go, and a second rendering of it in SQL would be a
+// second source of truth (ADR-0149 D3).
+func ApplyLockedStatesTx(ctx context.Context, tx pgx.Tx, kinds domain.KindSource, namespace string, entityIDs []string) error {
+	reg := kinds.KindsFor(namespace)
+	type job struct {
+		entity     string
+		spec       domain.KindSpec
+		obs, items []Candidate
+		conf       map[string]time.Time
+		mint       *classTriple
+		st         State
+		pairs      []classTriple
+	}
+	var jobs []*job
+	for _, e := range dedupe(entityIDs) {
+		if spec, ok := reg.ObjectKind(e); ok && spec.Table {
+			jobs = append(jobs, &job{entity: e, spec: spec})
+		}
+	}
+	if len(jobs) == 0 {
+		return nil
+	}
+	// Reads: readCandidates' two statements, readConfirmations' (a kind with
+	// freshness) and rowClasses' mint read, for every entity, in one batch.
+	reads := &pgx.Batch{}
+	for _, j := range jobs {
+		reads.Queue(candidateObservationsSQL, namespace, j.entity).Query(func(rows pgx.Rows) (err error) {
+			j.obs, err = scanObservationCandidates(rows)
+			return err
+		})
+		reads.Queue(candidateItemsSQL, namespace, j.entity).Query(func(rows pgx.Rows) (err error) {
+			j.items, err = scanItemCandidates(rows, reg)
+			return err
+		})
+		if hasFreshness(j.spec) {
+			reads.Queue(confirmationsSQL, namespace, j.entity).Query(func(rows pgx.Rows) (err error) {
+				j.conf, err = scanConfirmations(rows)
+				return err
+			})
+		}
+		reads.Queue(mintClassSQL, j.entity, namespace).QueryRow(func(row pgx.Row) (err error) {
+			j.mint, err = scanMintClass(row)
+			return err
+		})
+	}
+	if err := tx.SendBatch(ctx, reads).Close(); err != nil {
+		return fmt.Errorf("objects: read history of %d entities: %w", len(jobs), err)
+	}
+	// Current and the class triples of every entity that still has history.
+	var all []classTriple
+	seen := map[string]bool{}
+	for _, j := range jobs {
+		cands := append(append([]Candidate(nil), j.obs...), j.items...)
+		if len(cands) == 0 {
+			continue
+		}
+		j.st = Current(j.spec, cands)
+		if j.conf != nil {
+			ApplyConfirmations(j.spec, &j.st, j.conf)
+		}
+		j.pairs = classTriplesOf(j.spec, j.st, j.mint)
+		for _, c := range j.pairs {
+			if k := c.key(); !seen[k] {
+				seen[k] = true
+				all = append(all, c)
+			}
+		}
+	}
+	ids, err := internClassMap(ctx, tx, all)
+	if err != nil {
+		return fmt.Errorf("objects: fence classes of %d entities: %w", len(jobs), err)
+	}
+	// Writes: each entity's upsert, or its delete when no history is left.
+	writes := &pgx.Batch{}
+	for _, j := range jobs {
+		if len(j.obs)+len(j.items) == 0 {
+			writes.Queue(deleteRowSQL(j.spec.Kind), namespace, j.entity)
+			continue
+		}
+		classes := make([]int32, 0, len(j.pairs))
+		for _, c := range j.pairs {
+			classes = append(classes, ids[c.key()])
+		}
+		sort.Slice(classes, func(a, b int) bool { return classes[a] < classes[b] })
+		sql, args, err := upsertRowSQL(j.spec, reg.Version(), namespace, j.entity, j.st, classes)
+		if err != nil {
+			return err
+		}
+		writes.Queue(sql, args...)
+	}
+	if err := tx.SendBatch(ctx, writes).Close(); err != nil {
+		return fmt.Errorf("objects: write %d objects: %w", len(jobs), err)
+	}
+	return nil
 }
 
 // LockEntitiesTx takes, in tx, the locks ApplyLockedStateTx expects for many
@@ -267,12 +443,40 @@ func canonical(tags, parties, rowTags []string) classTriple {
 // fence differs from it only by the present term, which a NOT NULL
 // classification always passes.
 func rowClasses(ctx context.Context, tx pgx.Tx, spec domain.KindSpec, ns, entity string, st State) ([]int32, error) {
+	mint, err := scanMintClass(tx.QueryRow(ctx, mintClassSQL, entity, ns))
+	if err != nil {
+		return nil, err
+	}
+	return internClasses(ctx, tx, classTriplesOf(spec, st, mint))
+}
+
+// mintClassSQL reads the mint's triple ($1 entity, $2 namespace).
+const mintClassSQL = `SELECT e.classification, e.parties, en.first_seen_classification
+		FROM entities en JOIN evidence e ON e.id = en.first_seen_evidence
+		WHERE en.id = $1 AND en.namespace_id = $2`
+
+// scanMintClass scans mintClassSQL's row: nil when the entity has no mint row.
+func scanMintClass(row pgx.Row) (*classTriple, error) {
+	var tags, parties, mintTags []string
+	err := row.Scan(&tags, &parties, &mintTags)
+	switch {
+	case err == nil:
+		return &classTriple{Tags: tags, Parties: parties, RowTags: mintTags}, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, nil
+	default:
+		return nil, err
+	}
+}
+
+// classTriplesOf is rowClasses' distinct canonical triples: every declared
+// property's current value's companions, then the mint's (nil: none).
+func classTriplesOf(spec domain.KindSpec, st State, mint *classTriple) []classTriple {
 	var pairs []classTriple
 	seen := map[string]bool{}
 	add := func(tags, parties, rowTags []string) {
 		c := canonical(tags, parties, rowTags)
-		raw, _ := json.Marshal(c) // three string slices always marshal
-		if key := string(raw); !seen[key] {
+		if key := c.key(); !seen[key] {
 			seen[key] = true
 			pairs = append(pairs, c)
 		}
@@ -282,17 +486,16 @@ func rowClasses(ctx context.Context, tx pgx.Tx, spec domain.KindSpec, ns, entity
 			add(v.Tags, v.Parties, v.RowTags)
 		}
 	}
-	var tags, parties, mintTags []string
-	err := tx.QueryRow(ctx, `SELECT e.classification, e.parties, en.first_seen_classification
-		FROM entities en JOIN evidence e ON e.id = en.first_seen_evidence
-		WHERE en.id = $1 AND en.namespace_id = $2`, entity, ns).Scan(&tags, &parties, &mintTags)
-	switch {
-	case err == nil:
-		add(tags, parties, mintTags)
-	case !errors.Is(err, pgx.ErrNoRows):
-		return nil, err
+	if mint != nil {
+		add(mint.Tags, mint.Parties, mint.RowTags)
 	}
-	return internClasses(ctx, tx, pairs)
+	return pairs
+}
+
+// key is a canonical triple's identity as a map key.
+func (c classTriple) key() string {
+	raw, _ := json.Marshal(c) // three string slices always marshal
+	return string(raw)
 }
 
 // internClasses returns the dictionary ids of triples (canonical, distinct),
@@ -345,6 +548,59 @@ func internClasses(ctx context.Context, tx pgx.Tx, pairs []classTriple) ([]int32
 	return nil, fmt.Errorf("objects: %d fence classes did not resolve to ids", len(pairs))
 }
 
+// internClassMap is internClasses for the triples of many rows at once (the
+// batched recompute, ApplyLockedStatesTx): the same statement, returning each
+// triple with its id, keyed by classTriple.key.
+func internClassMap(ctx context.Context, tx pgx.Tx, pairs []classTriple) (map[string]int32, error) {
+	out := make(map[string]int32, len(pairs))
+	if len(pairs) == 0 {
+		return out, nil
+	}
+	doc, err := json.Marshal(pairs)
+	if err != nil {
+		return nil, err
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		rows, err := tx.Query(ctx, `
+			WITH want AS (SELECT x.tags, x.parties, x.row_tags FROM jsonb_to_recordset($1::jsonb) AS x(tags text[], parties text[], row_tags text[])),
+			ins AS (
+				INSERT INTO object_fence_classes (tags, parties, row_tags)
+				SELECT w.tags, w.parties, w.row_tags FROM want w
+				WHERE NOT EXISTS (SELECT 1 FROM object_fence_classes c WHERE c.tags = w.tags AND c.parties = w.parties AND c.row_tags = w.row_tags)
+				ORDER BY w.tags, w.parties, w.row_tags
+				ON CONFLICT (tags, parties, row_tags) DO NOTHING
+				RETURNING id, tags, parties, row_tags)
+			SELECT id, tags, parties, row_tags FROM ins
+			UNION SELECT c.id, c.tags, c.parties, c.row_tags FROM object_fence_classes c JOIN want w ON c.tags = w.tags AND c.parties = w.parties AND c.row_tags = w.row_tags`, string(doc))
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id int32
+			var tags, parties, rowTags []string
+			if err := rows.Scan(&id, &tags, &parties, &rowTags); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[canonical(tags, parties, rowTags).key()] = id
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		missing := 0
+		for _, c := range pairs {
+			if _, ok := out[c.key()]; !ok {
+				missing++
+			}
+		}
+		if missing == 0 {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("objects: %d fence classes did not resolve to ids", len(pairs))
+}
+
 // readCandidates reads what history offers for one object: per (predicate,
 // source, value type) the latest non-retired observation — all Current needs
 // of the observations, since it ranks by source and keeps only declared types
@@ -354,19 +610,52 @@ func internClasses(ctx context.Context, tx pgx.Tx, pairs []classTriple) ([]int32
 // contradictions, ADR-0106). An observation's own row classification
 // (o.classification, ADR-0158 D1) rides along as the candidate's RowTags.
 func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns, entity string) ([]Candidate, error) {
-	var out []Candidate
-	rows, err := tx.Query(ctx, `
-		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type)
-			o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
-			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE(o.evidence_id, ''), o.classification,
-			o.measurement, COALESCE(o.unit, '')
-		FROM observations o
-		LEFT JOIN evidence e ON e.id = o.evidence_id
-		WHERE o.namespace_id = $1 AND o.entity_id = $2`+NotRetired("o")+`
-		ORDER BY o.predicate, COALESCE(e.source_id, ''), o.value_type, o.occurred_at DESC, o.id DESC`, ns, entity)
+	rows, err := tx.Query(ctx, candidateObservationsSQL, ns, entity)
 	if err != nil {
 		return nil, err
 	}
+	out, err := scanObservationCandidates(rows)
+	if err != nil {
+		return nil, err
+	}
+	rows, err = tx.Query(ctx, candidateItemsSQL, ns, entity)
+	if err != nil {
+		return nil, err
+	}
+	items, err := scanItemCandidates(rows, reg)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, items...), nil
+}
+
+// candidateObservationsSQL / candidateItemsSQL are readCandidates' two reads
+// ($1 namespace, $2 entity); the batched recompute (ApplyLockedStatesTx)
+// queues the same statements.
+var (
+	candidateObservationsSQL = `
+		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type)
+			o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
+			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE('ev_' || o.evidence_id::text, ''), o.classification,
+			o.measurement, COALESCE(o.unit, '')
+		FROM observations o
+		LEFT JOIN evidence e ON e.id = o.evidence_id
+		WHERE o.namespace_id = $1 AND o.entity_id = $2` + NotRetired("o") + `
+		ORDER BY o.predicate, COALESCE(e.source_id, ''), o.value_type, o.occurred_at DESC, o.id DESC`
+	candidateItemsSQL = `
+		SELECT r.kind, r.actor, ki.id, ki.asserted_by, ki.asserted_at, ki.classification, COALESCE('ev_' || ki.evidence_id::text, ''),
+			sv.predicate, sv.value_type, sv.value_date, sv.value_number, sv.value_text, sv.value_entity_id, sv.value_decimal::text
+		FROM resolutions r
+		JOIN knowledge_items ki ON ki.id = r.item_id AND NOT ki.negation
+		JOIN statement_values sv ON sv.item_id = ki.id
+		WHERE r.namespace_id = $1 AND r.entity_id = $2 AND r.system_to IS NULL
+		ORDER BY ki.id, sv.predicate`
+)
+
+// scanObservationCandidates reads candidateObservationsSQL's rows and closes them.
+func scanObservationCandidates(rows pgx.Rows) ([]Candidate, error) {
+	defer rows.Close()
+	var out []Candidate
 	for rows.Next() {
 		var c Candidate
 		var id int64
@@ -375,13 +664,11 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 		if err := scanValue(rows, &c, func(v ...any) []any {
 			return append([]any{&id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags, &measurement, &c.Unit)...)
 		}); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		if len(measurement) > 0 {
 			var m domain.MeasurementContext
 			if err := json.Unmarshal(measurement, &m); err != nil {
-				rows.Close()
 				return nil, fmt.Errorf("objects: measurement of observation %d: %w", id, err)
 			}
 			c.Measurement = &m
@@ -396,23 +683,13 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 		}
 		out = append(out, c)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	return out, rows.Err()
+}
 
-	rows, err = tx.Query(ctx, `
-		SELECT r.kind, r.actor, ki.id, ki.asserted_by, ki.asserted_at, ki.classification, COALESCE(ki.evidence_id, ''),
-			sv.predicate, sv.value_type, sv.value_date, sv.value_number, sv.value_text, sv.value_entity_id, sv.value_decimal::text
-		FROM resolutions r
-		JOIN knowledge_items ki ON ki.id = r.item_id AND NOT ki.negation
-		JOIN statement_values sv ON sv.item_id = ki.id
-		WHERE r.namespace_id = $1 AND r.entity_id = $2 AND r.system_to IS NULL
-		ORDER BY ki.id, sv.predicate`, ns, entity)
-	if err != nil {
-		return nil, err
-	}
+// scanItemCandidates reads candidateItemsSQL's rows and closes them.
+func scanItemCandidates(rows pgx.Rows, reg *domain.KindRegistry) ([]Candidate, error) {
 	defer rows.Close()
+	var out []Candidate
 	seen := map[string]bool{}
 	for rows.Next() {
 		var c Candidate
@@ -468,8 +745,13 @@ func scanValue(rows pgx.Rows, c *Candidate, dest func(value ...any) []any) error
 	return nil
 }
 
+// deleteRowSQL is deleteRow's statement ($1 namespace, $2 entity).
+func deleteRowSQL(kind string) string {
+	return `DELETE FROM ` + ident(TableName(kind)) + ` WHERE namespace_id = $1 AND entity_id = $2`
+}
+
 func deleteRow(ctx context.Context, tx pgx.Tx, kind, ns, entity string) error {
-	_, err := tx.Exec(ctx, `DELETE FROM `+ident(TableName(kind))+` WHERE namespace_id = $1 AND entity_id = $2`, ns, entity)
+	_, err := tx.Exec(ctx, deleteRowSQL(kind), ns, entity)
 	if err != nil {
 		return fmt.Errorf("objects: delete %s: %w", entity, err)
 	}
@@ -542,6 +824,18 @@ func jsonValue(v domain.StatementValue) any {
 // (a column another namespace's declaration added stays NULL for this row)
 // and writes nothing when the row is unchanged.
 func upsertRow(ctx context.Context, tx pgx.Tx, spec domain.KindSpec, declVersion int64, ns, entity string, st State, classes []int32) error {
+	sql, args, err := upsertRowSQL(spec, declVersion, ns, entity, st, classes)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		return fmt.Errorf("objects: write %s: %w", entity, err)
+	}
+	return nil
+}
+
+// upsertRowSQL renders upsertRow's statement and arguments.
+func upsertRowSQL(spec domain.KindSpec, declVersion int64, ns, entity string, st State, classes []int32) (string, []any, error) {
 	prov := map[string]provenance{}
 	for p, v := range st.Props {
 		pv := provOf(v)
@@ -558,11 +852,11 @@ func upsertRow(ctx context.Context, tx pgx.Tx, spec domain.KindSpec, declVersion
 	}
 	provJSON, err := json.Marshal(prov)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	extraJSON, err := json.Marshal(extra)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	var dv *int64
 	if declVersion > 0 {
@@ -613,10 +907,7 @@ func upsertRow(ctx context.Context, tx pgx.Tx, spec domain.KindSpec, declVersion
 		VALUES (` + strings.Join(placeholders, ", ") + `)
 		ON CONFLICT (` + colNamespace + `, ` + colEntity + `) DO UPDATE SET ` + strings.Join(set, ", ") + `, ` + colUpdatedAt + ` = now()
 		WHERE ROW(` + strings.Join(mine, ", ") + `) IS DISTINCT FROM ROW(` + strings.Join(theirs, ", ") + `)`
-	if _, err := tx.Exec(ctx, sql, args...); err != nil {
-		return fmt.Errorf("objects: write %s: %w", entity, err)
-	}
-	return nil
+	return sql, args, nil
 }
 
 // rebuildBatch is how many objects one rebuild transaction recomputes (each

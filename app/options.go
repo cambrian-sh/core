@@ -745,6 +745,15 @@ type KernelServices struct {
 	// acknowledge what nothing preserved.
 	StageEvidenceContent func(ctx context.Context, data []byte) (domain.CID, error)
 
+	// StageEvidenceContentBatch is StageEvidenceContent for a page of bodies:
+	// all of them durable before the call returns, in one content-store commit
+	// when the store can batch (ENG-2480). cids[i] is what StageEvidenceContent
+	// would return for bodies[i]; on error nothing of the page may be journaled.
+	// For lanes that journal a page of deliveries at once (history fills); a
+	// single delivery (a webhook) keeps StageEvidenceContent. Set whenever
+	// StageEvidenceContent is.
+	StageEvidenceContentBatch func(ctx context.Context, bodies [][]byte) ([]domain.CID, error)
+
 	// FetchEvidenceContent resolves a staged CID back to the original bytes —
 	// the read half of the raw-delivery lane. nil when evidence capture is
 	// disabled.

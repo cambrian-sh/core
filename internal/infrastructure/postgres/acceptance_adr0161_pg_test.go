@@ -86,8 +86,8 @@ func TestPg_A1_U13_RetirementLogKeepsEveryInterval(t *testing.T) {
 		kind, reason, by string
 		at               time.Time
 	}
-	rows, err := f.pool.Query(f.ctx, `SELECT kind, reason, retired_by, at FROM typed_row_retirement_log
-		WHERE namespace_id = 'default' AND source_ref = $1 ORDER BY at, id`, ref)
+	rows, err := f.pool.Query(f.ctx, `SELECT kind, reason, retired_by, at FROM typed_row_retirement_log l
+		WHERE namespace_id = 'default' AND `+retirementRefSQL("l")+` = $1 ORDER BY at, id`, ref)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +109,8 @@ func TestPg_A1_U13_RetirementLogKeepsEveryInterval(t *testing.T) {
 			log, r1, i1, r2)
 	}
 	// The current state derived from the log: one live retirement.
-	if n := scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM typed_row_retirements
-		WHERE namespace_id = 'default' AND source_ref = '`+ref+`' AND reinstated_at IS NULL AND reason = 'source_deleted'`); n != 1 {
+	if n := scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM typed_row_retirements r
+		WHERE namespace_id = 'default' AND `+retirementRefSQL("r")+` = $1 AND reinstated_at IS NULL AND reason = 'source_deleted'`, ref); n != 1 {
 		t.Fatalf("current retirement rows = %d, want the one live source_deleted retirement", n)
 	}
 
@@ -119,7 +119,7 @@ func TestPg_A1_U13_RetirementLogKeepsEveryInterval(t *testing.T) {
 		t.Helper()
 		var n int
 		if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM observations o
-			WHERE o.namespace_id = 'default' AND o.source_ref = $1`+objects.NotRetiredAt("o", "$2::timestamptz"),
+			WHERE o.namespace_id = 'default' AND `+refSQL("o")+` = $1`+objects.NotRetiredAt("o", "$2::timestamptz"),
 			ref, at).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
@@ -151,7 +151,7 @@ func TestPg_A1_U13_RetirementLogKeepsEveryInterval(t *testing.T) {
 	// The predicate at now agrees with the derived current state (NotRetired).
 	var nowCounted int
 	if err := f.pool.QueryRow(f.ctx, `SELECT count(*) FROM observations o
-		WHERE o.namespace_id = 'default' AND o.source_ref = $1`+objects.NotRetired("o"), ref).Scan(&nowCounted); err != nil {
+		WHERE o.namespace_id = 'default' AND `+refSQL("o")+` = $1`+objects.NotRetired("o"), ref).Scan(&nowCounted); err != nil {
 		t.Fatal(err)
 	}
 	if nowCounted != 0 || counted(time.Now().Add(time.Minute)) {
@@ -376,9 +376,13 @@ func TestPg_A1_I6_MigrationBackfillsClocksWithoutGuessing(t *testing.T) {
 	want("evt-1", read(evtQ, "evt-1"), 3, "rev-9", ingested1)
 	want("evt-2", read(evtQ, "evt-2"), 2, "", time.Time{})
 
-	// applied_at is created_at, through the store's own read columns.
+	// applied_at is created_at, through the store's own read columns. This
+	// scratch schema predates ADR-0147 D17's identity parts (0078-0080), so the
+	// identity columns are read from source_ref as a whole base; only the
+	// clocks are checked here.
+	preD17Columns := strings.Replace(observationColumns, "base_ref, source_revision_key", "source_ref, NULL::bytea", 1)
 	for _, s := range seeds {
-		ob, err := scanObservation(pool.QueryRow(ctx, `SELECT `+observationColumns+` FROM observations WHERE entity_id = $1`, s.entity))
+		ob, err := scanObservation(pool.QueryRow(ctx, `SELECT `+preD17Columns+` FROM observations WHERE entity_id = $1`, s.entity))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -521,7 +525,7 @@ func TestPg_A1_X1_CrashBetweenEvidenceAndRowLeavesNoClocklessRow(t *testing.T) {
 
 	ev := f.evidenceRow(t, "SO-X1", "rev-x1")
 	var received time.Time
-	if err := f.pool.QueryRow(f.ctx, `SELECT ingested_at FROM evidence WHERE id = $1`, string(ev)).Scan(&received); err != nil {
+	if err := f.pool.QueryRow(f.ctx, `SELECT ingested_at FROM evidence WHERE id = evidence_id_key($1)`, string(ev)).Scan(&received); err != nil {
 		t.Fatal(err)
 	}
 	const entity = "vi-l0/order-x1"
@@ -541,8 +545,8 @@ func TestPg_A1_X1_CrashBetweenEvidenceAndRowLeavesNoClocklessRow(t *testing.T) {
 	}
 	rows := func() (int, int) {
 		t.Helper()
-		return scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM observations WHERE source_ref = $1`, obRef),
-			scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM events WHERE source_ref = $1`, evRef)
+		return scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM observations WHERE `+refSQL("observations")+` = $1`, obRef),
+			scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM events WHERE `+refSQL("events")+` = $1`, evRef)
 	}
 
 	// Crash 1: the transaction aborts after the INSERT.
@@ -615,8 +619,8 @@ func TestPg_A1_X1_CrashBetweenEvidenceAndRowLeavesNoClocklessRow(t *testing.T) {
 		t.Fatalf("after the retries: %d observation / %d event rows, want 1 / 1", o, e)
 	}
 	for _, q := range []string{
-		`SELECT count(*) FROM observations WHERE source_ref LIKE 'vi-l0%' AND created_at > $1 AND (learned_at IS NULL OR clocks_backfill_pending)`,
-		`SELECT count(*) FROM events WHERE source_ref LIKE 'vi-l0%' AND created_at > $1 AND (learned_at IS NULL OR clocks_backfill_pending)`,
+		`SELECT count(*) FROM observations WHERE base_ref LIKE 'vi-l0%' AND created_at > $1 AND (learned_at IS NULL OR clocks_backfill_pending)`,
+		`SELECT count(*) FROM events WHERE base_ref LIKE 'vi-l0%' AND created_at > $1 AND (learned_at IS NULL OR clocks_backfill_pending)`,
 	} {
 		if n := scalarInt(t, f.pool, f.ctx, q, start); n != 0 {
 			t.Errorf("%s = %d, want 0 (no clockless row)", q, n)
@@ -625,7 +629,8 @@ func TestPg_A1_X1_CrashBetweenEvidenceAndRowLeavesNoClocklessRow(t *testing.T) {
 }
 
 // installTypedRowFailpoint adds an AFTER INSERT trigger on observations and
-// events that, for a source_ref armed in x1_failpoint, aborts the transaction
+// events that, for a source_ref armed in x1_failpoint (the row's identity
+// rendered from its parts, ADR-0147 D17), aborts the transaction
 // ("fail") or holds it for five seconds ("sleep", so a caller's deadline
 // cancels it mid-transaction). arm(ref, "") disarms. Removed on cleanup; any
 // other ref passes untouched.
@@ -651,9 +656,9 @@ func installTypedRowFailpoint(t *testing.T, pool *pgxpool.Pool) (arm func(ref, m
 		`CREATE FUNCTION x1_failpoint_fire() RETURNS trigger AS $$
 		DECLARE m TEXT;
 		BEGIN
-			SELECT mode INTO m FROM x1_failpoint WHERE source_ref = NEW.source_ref;
+			SELECT mode INTO m FROM x1_failpoint WHERE source_ref = ` + refSQL("NEW") + `;
 			IF m = 'fail' THEN
-				RAISE EXCEPTION 'x1 failpoint: abort after the insert of %', NEW.source_ref;
+				RAISE EXCEPTION 'x1 failpoint: abort after the insert of %', ` + refSQL("NEW") + `;
 			ELSIF m = 'sleep' THEN
 				PERFORM pg_sleep(5);
 			END IF;

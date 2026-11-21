@@ -56,9 +56,11 @@ const defaultIdentityLimit = 200
 // says the same thing.
 func confirmationSourceRef(linkID string) string { return "confirm:" + linkID }
 
+// linkColumns reads the evidence ids as their uuid text (ADR-0147 D17 step 3);
+// scanLink renders them "ev_<uuid>".
 const linkColumns = `id, namespace_id, family, from_ref, to_ref, relation, state, mechanism,
-	producer, confidence, evidence_id, asserted_by, asserted_at, recorded_at,
-	valid_from, valid_to, retracted_at, source_ref, classification, supporting_evidence`
+	producer, confidence, evidence_id::text AS evidence_id, asserted_by, asserted_at, recorded_at,
+	valid_from, valid_to, retracted_at, source_ref, classification, supporting_evidence::text[] AS supporting_evidence`
 
 // PutLink appends one assertion, idempotent on links_dedup.
 //
@@ -157,7 +159,7 @@ const insertLinkSQL = `
 		INSERT INTO links (id, namespace_id, family, from_ref, to_ref, relation, state,
 			mechanism, producer, confidence, evidence_id, asserted_by, asserted_at,
 			valid_from, valid_to, source_ref, decl_version, classification, supporting_evidence)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::text::uuid,$12,$13,$14,$15,$16,$17,$18,$19::text[]::uuid[])
 		ON CONFLICT ON CONSTRAINT links_dedup DO NOTHING`
 
 // insertLinkArgs renders insertLinkSQL's arguments, validating the row
@@ -167,11 +169,19 @@ func insertLinkArgs(l domain.Link, declVersion int64) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	evidence, err := optionalEvidenceKey(l.EvidenceID)
+	if err != nil {
+		return nil, fmt.Errorf("link evidence_id: %w", err)
+	}
+	supporting, err := supportingEvidenceArg(l.EvidenceID, l.SupportingEvidence)
+	if err != nil {
+		return nil, err
+	}
 	return []any{l.ID, l.NamespaceID, l.Family, l.FromRef, l.ToRef, l.Relation, l.State,
-		l.Mechanism, l.Producer, l.Confidence, nullableEvidence(l.EvidenceID), l.AssertedBy,
+		l.Mechanism, l.Producer, l.Confidence, evidence, l.AssertedBy,
 		l.AssertedAt.UTC(), utcOrNil(l.ValidFrom), utcOrNil(l.ValidTo), l.SourceRef,
 		declVersionOrNil(declVersion), rowClassificationArg(rowTags),
-		supportingEvidenceArg(l.EvidenceID, l.SupportingEvidence)}, nil
+		supporting}, nil
 }
 
 // checkSingleValued enforces Cardinality "one" (ADR-0149 D5) on a CONFIRMED link:
@@ -646,25 +656,29 @@ func scanLink(row pgx.Row, leading ...any) (domain.Link, error) {
 	}
 	l.Classification = rowClassificationRead(l.Classification)
 	for _, e := range supporting {
-		l.SupportingEvidence = append(l.SupportingEvidence, domain.EvidenceID(e))
+		l.SupportingEvidence = append(l.SupportingEvidence, domain.EvidenceIDFromKey(e))
 	}
 	if evidenceID != nil {
-		l.EvidenceID = domain.EvidenceID(*evidenceID)
+		l.EvidenceID = domain.EvidenceIDFromKey(*evidenceID)
 	}
 	return l, nil
 }
 
 // supportingEvidenceArg renders a link's supporting evidence for the column:
 // sorted, de-duplicated, without empties and without the cited evidence itself
-// (the cascade already deletes by evidence_id), never NULL. Sorted so a replay
-// writes byte-identical rows.
-func supportingEvidenceArg(cited domain.EvidenceID, in []domain.EvidenceID) []string {
+// (the cascade already deletes by evidence_id), never NULL, as the uuid storage
+// keys (ADR-0147 D17 step 3; an id without that form is refused). Sorted so a
+// replay writes byte-identical rows.
+func supportingEvidenceArg(cited domain.EvidenceID, in []domain.EvidenceID) ([]string, error) {
 	seen := map[string]struct{}{}
 	out := []string{}
 	for _, e := range in {
-		v := string(e)
-		if v == "" || e == cited {
+		if e == "" || e == cited {
 			continue
+		}
+		v, err := domain.EvidenceStorageKey(e)
+		if err != nil {
+			return nil, fmt.Errorf("link supporting_evidence: %w", err)
 		}
 		if _, dup := seen[v]; dup {
 			continue
@@ -673,17 +687,7 @@ func supportingEvidenceArg(cited domain.EvidenceID, in []domain.EvidenceID) []st
 		out = append(out, v)
 	}
 	sort.Strings(out)
-	return out
-}
-
-// nullableEvidence keeps an absent basis as SQL NULL rather than "", so the FK to
-// evidence(id) stays satisfiable for the human-mechanism rows that legitimately have none.
-func nullableEvidence(id domain.EvidenceID) *string {
-	if id == "" {
-		return nil
-	}
-	v := string(id)
-	return &v
+	return out, nil
 }
 
 func utcOrNil(t *time.Time) *time.Time {

@@ -15,7 +15,6 @@ import (
 // routes reports the least restricted route, never a union of them.
 
 const (
-	icEv      = "ownleak-ev-icls"
 	icParty   = "ownleak:icls-party"
 	icHR      = "ownleak/icls-hr"     // alias, event role and mint: all [hr]
 	icPub     = "ownleak/icls-pub"    // unclassified alias, unclassified mint
@@ -27,8 +26,8 @@ func (f *slFixture) seedIdentityClassification(t *testing.T) {
 	at := f.now.Add(-time.Hour)
 	if _, err := f.pool.Exec(f.ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties)
-		VALUES ($1,'default','ownleak-src-icls',$1,'sha256:test','{mail}',$2)`,
-		icEv, []string{icParty}); err != nil {
+		VALUES (evidence_id_key($1),'default','ownleak-src-icls',$1,'sha256:test','{mail}',$2)`,
+		string(icEv), []string{icParty}); err != nil {
 		t.Fatalf("evidence: %v", err)
 	}
 	ents := NewPgEntityStore(f.pool, nil)
@@ -185,3 +184,6 @@ func TestPg_IdentityScan_RowsCarryTheirRowClassification(t *testing.T) {
 		t.Fatal("the restricted candidate was not scanned at ScopeSystem")
 	}
 }
+
+// icEv is the identity-classification fixture's evidence.
+var icEv = fixtureEvidenceID("ownleak-ev-icls")

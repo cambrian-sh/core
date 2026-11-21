@@ -38,7 +38,7 @@ func TestPg_SubstrateListings_FencedAndPaged(t *testing.T) {
 		{slShared, "ownleak-ev-pub"}, {slAliasPub, "ownleak-ev-pub"}, {slAliceOnly, "ownleak-ev-alice"},
 	} {
 		if _, err := f.pool.Exec(f.ctx, `INSERT INTO entities (id, namespace_id, kind, first_seen_evidence)
-			VALUES ($1,'default','ownleak',$2) ON CONFLICT DO NOTHING`, e.id, e.ev); err != nil {
+			VALUES ($1,'default','ownleak',evidence_id_key($2)) ON CONFLICT DO NOTHING`, e.id, string(fixtureEvidenceID(e.ev))); err != nil {
 			t.Fatalf("seed entity %s: %v", e.id, err)
 		}
 	}

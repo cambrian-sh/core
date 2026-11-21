@@ -113,12 +113,13 @@ func TestPg_E2E_LedgerAsOfCitationsAndInputsRepaired(t *testing.T) {
 	events := postgres.NewPgEventStore(pool, onto)
 	seam := authz.ScopedObjects(domain.AllowAllAuthorizer{}, objects.NewReader(pool, onto, onto), slog.Default())
 
-	evidence := func(id, source string) domain.EvidenceID {
+	evidence := func(name, source string) domain.EvidenceID {
+		id := fixtureEvidenceID(name)
 		if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties)
-			VALUES ($1,$2,$3,$1,'sha256:test','{}','{}')`, id, lcNS, source); err != nil {
+			VALUES (evidence_id_key($1),$2,$3,$4,'sha256:test','{}','{}')`, string(id), lcNS, source, name); err != nil {
 			t.Fatal(err)
 		}
-		return domain.EvidenceID(id)
+		return id
 	}
 	observe := func(w domain.TypedRowWriter, entity string, amount float64, ev domain.EvidenceID, ref string, rev int) {
 		if _, err := w.RecordObservation(ctx, domain.Observation{NamespaceID: lcNS, EntityID: entity, Predicate: "amount",
@@ -318,8 +319,11 @@ func TestPg_E2E_LedgerAsOfCitationsAndInputsRepaired(t *testing.T) {
 		t.Fatalf("the surviving cited input changed: %+v", props)
 	}
 	var history int
-	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM typed_row_retirement_log WHERE namespace_id = $1 AND source_ref = $2)
-		+ (SELECT count(*) FROM typed_row_retirements WHERE namespace_id = $1 AND source_ref = $2)`, lcNS, statusRef).Scan(&history); err != nil || history != 0 {
+	// The retirement tables key on the identity's parts (ADR-0147 D17): the
+	// ref is rendered from them.
+	const retiredRef = `base_ref || CASE WHEN mapping_revision > 0 THEN '@r' || mapping_revision || COALESCE('#' || COALESCE(NULLIF(encode(source_revision_key, 'hex'), ''), NULLIF(source_revision_text, '')), '') ELSE '' END`
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM typed_row_retirement_log WHERE namespace_id = $1 AND `+retiredRef+` = $2)
+		+ (SELECT count(*) FROM typed_row_retirements WHERE namespace_id = $1 AND `+retiredRef+` = $2)`, lcNS, statusRef).Scan(&history); err != nil || history != 0 {
 		t.Fatalf("the erased row's retirement history survived: %d rows (%v)", history, err)
 	}
 	var leaked int

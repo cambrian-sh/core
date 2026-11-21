@@ -22,17 +22,19 @@ import (
 const (
 	emMinted = "ownleak/mint-hr"     // minted by a restricted row, nothing else refers to it
 	emAbsent = "ownleak/never-there" // never minted
-	emEv     = "ownleak-ev-mint-hr"  // readable minting evidence, carrying a party
 	emParty  = "person:ownleak-mint"
 	emKind   = "ownleak"
 )
+
+// emEv is the readable minting evidence, carrying a party.
+var emEv = fixtureEvidenceID("ownleak-ev-mint-hr")
 
 func (f *slFixture) mintRestricted(t *testing.T, rowTags []string) {
 	t.Helper()
 	if _, err := f.pool.Exec(f.ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties)
-		VALUES ($1,'default','ownleak-src-mint-hr',$1,'sha256:test','{mail}',$2)`,
-		emEv, []string{emParty}); err != nil {
+		VALUES (evidence_id_key($1),'default','ownleak-src-mint-hr',$1,'sha256:test','{mail}',$2)`,
+		string(emEv), []string{emParty}); err != nil {
 		t.Fatalf("minting evidence: %v", err)
 	}
 	if _, err := NewPgEntityStore(f.pool, nil).EnsureEntity(f.ctx, domain.Entity{
@@ -156,7 +158,7 @@ func TestPg_EntityMint_ReadableRowStillRevealsTheEntity(t *testing.T) {
 	if _, err := f.events.RecordObservation(f.ctx, domain.Observation{
 		NamespaceID: "default", EntityID: emMinted, Predicate: "status",
 		Value:      domain.StatementValue{Type: "number", Number: 1},
-		OccurredAt: f.now, Confidence: 1, EvidenceID: "ownleak-ev-mint-pub",
+		OccurredAt: f.now, Confidence: 1, EvidenceID: fixtureEvidenceID("ownleak-ev-mint-pub"),
 		SourceRef: "ownleak-mint-pub-obs",
 	}); err != nil {
 		t.Fatalf("observation: %v", err)

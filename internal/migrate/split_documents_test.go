@@ -22,23 +22,32 @@ import (
 
 const splitTestDim = 4
 
-// freshSchema drops everything this migration touches so the test starts from nothing.
-// Ordered so dependent objects go before what they depend on.
+// freshSchema drops every table and view in the public schema so the test starts from
+// nothing; extensions stay (dropping ltree under a partly migrated schema fails with
+// "cache lookup failed for function"). It used to drop only the tables these migrations
+// touch, which kept every other table in the shape the last test left it — after a test
+// that ran through 0080 (observations without source_ref) re-applying 0014 failed
+// (ENG-2475/ENG-2476 final pass). chunk_embeddings (0013) and the like can no longer
+// survive with their rows either.
 func freshSchema(ctx context.Context, t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	for _, stmt := range []string{
-		// chunk_embeddings (0013) goes WITH chunks: DROP ... CASCADE on chunks drops only
-		// its foreign key, so the table and its rows would survive, 0013's CREATE TABLE
-		// IF NOT EXISTS would keep them, and the next test seeding the same chunk ids
-		// (delete_scenes, delete_neural_traces both seed 'fact-1') hit chunk_embeddings_pkey.
-		`DROP TABLE IF EXISTS chunk_embeddings, chunks, document_sections, tools, skills, agent_profiles CASCADE`,
-		`DROP TABLE IF EXISTS documents, documents_legacy CASCADE`,
-		`DROP TABLE IF EXISTS chunk_triplets, chunk_pagerank, chunk_pagerank_meta, document_edges CASCADE`,
-		`DROP TABLE IF EXISTS schema_migrations CASCADE`,
-	} {
-		if _, err := pool.Exec(ctx, stmt); err != nil {
-			t.Fatalf("reset (%s): %v", stmt, err)
-		}
+	const drop = `DO $$
+DECLARE
+	r record;
+BEGIN
+	FOR r IN SELECT c.relname, c.relkind FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm') AND NOT c.relispartition
+			AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
+				AND d.objid = c.oid AND d.deptype = 'e')
+	LOOP
+		EXECUTE format(CASE r.relkind WHEN 'v' THEN 'DROP VIEW IF EXISTS %I CASCADE'
+			WHEN 'm' THEN 'DROP MATERIALIZED VIEW IF EXISTS %I CASCADE'
+			ELSE 'DROP TABLE IF EXISTS %I CASCADE' END, r.relname);
+	END LOOP;
+END $$`
+	if _, err := pool.Exec(ctx, drop); err != nil {
+		t.Fatalf("reset schema: %v", err)
 	}
 }
 

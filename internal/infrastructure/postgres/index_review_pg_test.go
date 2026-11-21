@@ -53,10 +53,12 @@ func TestPg_IndexReview_StatementsHaveTheirIndexes(t *testing.T) {
 		}
 		return b.String()
 	}
-	ids := []string{"ev-index-review"}
+	// Evidence ids are uuid; the erasure cascade matches them through
+	// evidence_id_keys (ADR-0147 D17 step 3), as erasure_store.go does.
+	ids := []string{string(fixtureEvidenceID("ev-index-review"))}
 	for _, c := range []struct{ name, sql, want string }{
-		{"observations by evidence", `SELECT id FROM observations WHERE evidence_id = ANY($1)`, "evidence_id"},
-		{"events by evidence", `SELECT id FROM events WHERE evidence_id = ANY($1)`, "idx_events_evidence"},
+		{"observations by evidence", `SELECT id FROM observations WHERE evidence_id = ANY(evidence_id_keys($1::text[]))`, "evidence_id"},
+		{"events by evidence", `SELECT id FROM events WHERE evidence_id = ANY(evidence_id_keys($1::text[]))`, "idx_events_evidence"},
 	} {
 		p := plan(c.sql, ids)
 		if !strings.Contains(p, "Index") || !strings.Contains(p, c.want) {

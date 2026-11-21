@@ -20,15 +20,15 @@ func TestPg_LinkSupportHidesTheLinkInObjectReads(t *testing.T) {
 	e := newLPEnv(t, "lptest-linksupport")
 	e.seedEvidence("ls-")
 	const o1, c1, c2 = "lporder/o1", "lpcust/c1", "lpcust/c2"
-	e.mustObserveR(o1, "status", txt("open"), 0, "ls-south", "ls:1")
-	e.mustObserveR(c1, "segment", txt("hospital"), 0, "ls-south", "ls:2")
-	e.mustObserveR(c2, "segment", txt("clinic"), 0, "ls-south", "ls:3")
+	e.mustObserveR(o1, "status", txt("open"), 0, fixtureEvidenceID("ls-south"), "ls:1")
+	e.mustObserveR(c1, "segment", txt("hospital"), 0, fixtureEvidenceID("ls-south"), "ls:2")
+	e.mustObserveR(c2, "segment", txt("clinic"), 0, fixtureEvidenceID("ls-south"), "ls:3")
 	for i, l := range []struct {
 		to      string
 		support []domain.EvidenceID
-	}{{c1, []domain.EvidenceID{"ls-restr"}}, {c2, nil}} {
+	}{{c1, []domain.EvidenceID{fixtureEvidenceID("ls-restr")}}, {c2, nil}} {
 		if _, err := e.links.PutLink(e.ctx, domain.Link{NamespaceID: e.ns, FromRef: domain.EntityRef(o1), ToRef: domain.EntityRef(l.to),
-			Relation: lpVerb, State: domain.LinkStateConfirmed, Mechanism: domain.LinkMechanismRecord, EvidenceID: "ls-south",
+			Relation: lpVerb, State: domain.LinkStateConfirmed, Mechanism: domain.LinkMechanismRecord, EvidenceID: fixtureEvidenceID("ls-south"),
 			AssertedBy: "t", AssertedAt: base, SourceRef: fmt.Sprintf("lsl:%d", i), SupportingEvidence: l.support}); err != nil {
 			t.Fatal(err)
 		}

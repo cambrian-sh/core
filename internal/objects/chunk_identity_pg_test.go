@@ -67,7 +67,7 @@ func newChunkIdentityEnv(t *testing.T, nss ...string) *chunkIdentityEnv {
 // refused).
 func chunkIdentity(ns string, n int) ([]domain.TypedRow, []domain.Entity, []domain.Link) {
 	t0 := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
-	ev := func(i int) domain.EvidenceID { return domain.EvidenceID(fmt.Sprintf("%s-ev-%d", ns, i)) }
+	ev := func(i int) domain.EvidenceID { return fixtureEvidenceID(fmt.Sprintf("%s-ev-%d", ns, i)) }
 	var rows []domain.TypedRow
 	var mints []domain.Entity
 	var links []domain.Link
@@ -104,9 +104,9 @@ func chunkIdentity(ns string, n int) ([]domain.TypedRow, []domain.Entity, []doma
 func (e *chunkIdentityEnv) seedEvidence(ns string, n int) {
 	e.t.Helper()
 	for i := 0; i < n; i++ {
-		id := fmt.Sprintf("%s-ev-%d", ns, i)
+		id := string(fixtureEvidenceID(fmt.Sprintf("%s-ev-%d", ns, i)))
 		if _, err := e.pool.Exec(e.ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-			VALUES ($1,$2,'erp',$1,'sha256:test','{ops}')`, id, ns); err != nil {
+			VALUES (evidence_id_key($1),$2,'erp',$1,'sha256:test','{ops}')`, id, ns); err != nil {
 			e.t.Fatal(err)
 		}
 	}
@@ -189,6 +189,9 @@ func TestPg_ChunkIdentityEqualsOneAtATime(t *testing.T) {
 	learned := regexp.MustCompile(`"(learned_at|created_at|recorded_at|updated_at)": "[^"]*"`)
 	linkID := regexp.MustCompile(`"id": "lnk_[0-9a-f-]+"`)
 	obsID := regexp.MustCompile(`"id": "o[0-9]+"`)
+	// Each namespace cites its own evidence ids (uuids derived from the
+	// namespaced fixture name, D17 step 3): normalised like the namespace.
+	evNorm := map[string]*strings.Replacer{nsA: fixtureEvidenceNormaliser(nsA, n), nsB: fixtureEvidenceNormaliser(nsB, n)}
 	dump := func(ns, q string) string {
 		rs, err := e.pool.Query(e.ctx, q, ns)
 		if err != nil {
@@ -201,7 +204,7 @@ func TestPg_ChunkIdentityEqualsOneAtATime(t *testing.T) {
 			if err := rs.Scan(&line); err != nil {
 				t.Fatal(err)
 			}
-			line = learned.ReplaceAllString(strings.ReplaceAll(line, ns, "NS"), `"$1": "T"`)
+			line = learned.ReplaceAllString(strings.ReplaceAll(evNorm[ns].Replace(line), ns, "NS"), `"$1": "T"`)
 			b.WriteString(obsID.ReplaceAllString(linkID.ReplaceAllString(line, `"id": "L"`), `"id": "O"`) + "\n")
 		}
 		return b.String()
@@ -302,7 +305,7 @@ func TestPg_ChunkMintsDoNotDeadlockWithLiveMints(t *testing.T) {
 				order := fmt.Sprintf("%s/O-%d", bulkKind, k)
 				rows = append(rows, domain.TypedRow{Observation: &domain.Observation{
 					NamespaceID: ns, EntityID: order, Predicate: "status", Value: domain.StatementValue{Type: "text", Text: "open", Predicate: "status"},
-					OccurredAt: time.Date(2026, 3, 1, 8, k, 0, 0, time.UTC), Confidence: 1, EvidenceID: domain.EvidenceID(fmt.Sprintf("%s-ev-%d", ns, k)),
+					OccurredAt: time.Date(2026, 3, 1, 8, k, 0, 0, time.UTC), Confidence: 1, EvidenceID: fixtureEvidenceID(fmt.Sprintf("%s-ev-%d", ns, k)),
 					SourceRef: fmt.Sprintf("erp:SO-%d:status@r1", k), TimeBasis: domain.TimeBasisEvent,
 				}})
 				// Customers in a worker-dependent order, and one order of

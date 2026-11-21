@@ -307,7 +307,7 @@ func newScopePlane(t *testing.T) (*PgQueryPlane, *pgxpool.Pool, context.Context)
 		_, _ = pool.Exec(bg, `DELETE FROM links WHERE from_ref LIKE 'entity:k2scope/%' OR to_ref LIKE 'entity:k2scope/%'`)
 		_, _ = pool.Exec(bg, `DELETE FROM observations WHERE entity_id LIKE 'k2scope/%'`)
 		_, _ = pool.Exec(bg, `DELETE FROM entities WHERE id LIKE 'k2scope/%'`)
-		_, _ = pool.Exec(bg, `DELETE FROM evidence WHERE id LIKE 'k2scope-ev-%'`)
+		_, _ = pool.Exec(bg, `DELETE FROM evidence WHERE source_id = 'k2scope-source'`)
 	}
 	clean()
 	t.Cleanup(clean)
@@ -322,15 +322,17 @@ func newScopePlane(t *testing.T) (*PgQueryPlane, *pgxpool.Pool, context.Context)
 	return plane, pool, ctx
 }
 
-func seedClassifiedEvidence(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id string, tags []string) domain.EvidenceID {
+// The row's id is fixtureEvidenceID(name) (stored as uuid, ADR-0147 D17 step 3).
+func seedClassifiedEvidence(t *testing.T, ctx context.Context, pool *pgxpool.Pool, name string, tags []string) domain.EvidenceID {
 	t.Helper()
+	id := fixtureEvidenceID(name)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-		VALUES ($1,'default','k2scope-source',$1,'sha256:test',$2)
-		ON CONFLICT (id) DO NOTHING`, id, tags); err != nil {
-		t.Fatalf("seed evidence %s: %v", id, err)
+		VALUES (evidence_id_key($1),'default','k2scope-source',$3,'sha256:test',$2)
+		ON CONFLICT (id) DO NOTHING`, string(id), tags, name); err != nil {
+		t.Fatalf("seed evidence %s: %v", name, err)
 	}
-	return domain.EvidenceID(id)
+	return id
 }
 
 func TestPg_AliasClosureNeverWidensAccess(t *testing.T) {

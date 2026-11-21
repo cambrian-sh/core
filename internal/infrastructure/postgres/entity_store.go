@@ -39,7 +39,7 @@ func NewPgEntityStore(pool *pgxpool.Pool, kinds domain.KindSource) *PgEntityStor
 
 var _ domain.EntityStore = (*PgEntityStore)(nil)
 
-const entityColumns = `id, namespace_id, kind, first_seen_evidence, created_at, first_seen_classification`
+const entityColumns = `id, namespace_id, kind, first_seen_evidence::text, created_at, first_seen_classification`
 
 // EnsureEntity mints the handle if absent, idempotent on the id. The kind is derived
 // from the id's prefix stem when the caller left it empty — a producer holding
@@ -77,7 +77,7 @@ func (s *PgEntityStore) EnsureEntity(ctx context.Context, e domain.Entity) (bool
 // handle, the chunk merge (mergeTypedRowsTx, ENG-2435) for each of a chunk's.
 const insertEntitySQL = `
 			INSERT INTO entities (id, namespace_id, kind, first_seen_evidence, first_seen_classification)
-			VALUES ($1,$2,$3,$4,$5)
+			VALUES ($1,$2,$3,$4::text::uuid,$5)
 			ON CONFLICT (namespace_id, id) DO NOTHING`
 
 // preparedEntity is a mint that passed EnsureEntity's checks.
@@ -119,9 +119,9 @@ func prepareEntity(e domain.Entity) (preparedEntity, error) {
 		return preparedEntity{}, fmt.Errorf("entity mint: %w", err)
 	}
 	m := preparedEntity{id: e.ID, ns: orDefaultNamespace(e.NamespaceID), kind: kind, firstSeenTags: firstSeenTags}
-	if e.FirstSeenEvidence != "" {
-		v := string(e.FirstSeenEvidence)
-		m.firstSeen = &v
+	// The minting evidence is stored as its uuid (ADR-0147 D17 step 3).
+	if m.firstSeen, err = optionalEvidenceKey(e.FirstSeenEvidence); err != nil {
+		return preparedEntity{}, fmt.Errorf("entity mint: first_seen_evidence: %w", err)
 	}
 	return m, nil
 }
@@ -214,7 +214,7 @@ func scanEntity(row pgx.Row) (domain.Entity, error) {
 	}
 	e.FirstSeenClassification = rowClassificationRead(e.FirstSeenClassification)
 	if firstSeen != nil {
-		e.FirstSeenEvidence = domain.EvidenceID(*firstSeen)
+		e.FirstSeenEvidence = domain.EvidenceIDFromKey(*firstSeen)
 	}
 	return e, nil
 }

@@ -35,7 +35,7 @@ func bulkOrder() domain.KindSpec {
 // refuses (an undeclared predicate).
 func bulkRows(ns string, n int) []domain.TypedRow {
 	t0 := time.Date(2026, 2, 1, 8, 0, 0, 0, time.UTC)
-	ev := func(i int) domain.EvidenceID { return domain.EvidenceID(fmt.Sprintf("%s-ev-%d", ns, i)) }
+	ev := func(i int) domain.EvidenceID { return fixtureEvidenceID(fmt.Sprintf("%s-ev-%d", ns, i)) }
 	var rows []domain.TypedRow
 	obs := func(i, rev int, pred string, v domain.StatementValue, at time.Duration) {
 		entity := fmt.Sprintf("%s/O-%d", bulkKind, i)
@@ -96,9 +96,9 @@ func TestPg_BulkMergeEqualsRowByRow(t *testing.T) {
 	const n = 40
 	for _, ns := range []string{nsA, nsB} {
 		for i := 0; i < n; i++ {
-			id := fmt.Sprintf("%s-ev-%d", ns, i)
+			id := string(fixtureEvidenceID(fmt.Sprintf("%s-ev-%d", ns, i)))
 			if _, err := e.pool.Exec(e.ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-				VALUES ($1,$2,'erp',$1,'sha256:test','{ops}')`, id, ns); err != nil {
+				VALUES (evidence_id_key($1),$2,'erp',$1,'sha256:test','{ops}')`, id, ns); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -163,13 +163,15 @@ func TestPg_BulkMergeEqualsRowByRow(t *testing.T) {
 		t.Fatalf("inserted flags differ:\nrow by row %v\nbulk       %v", insertedA, insertedB)
 	}
 
-	// Normalised: the namespace, each namespace's own evidence receipt time
+	// Normalised: the namespace, each namespace's own evidence ids (uuids
+	// derived from the namespaced fixture name, D17 step 3) and receipt time
 	// (learned_at — the two namespaces' evidence rows were written moments
 	// apart) and the observation serial ids an object row's prov cites.
 	learned := regexp.MustCompile(`"learned_at": "[^"]*"`)
 	obsID := regexp.MustCompile(`"id": "o[0-9]+"`)
+	evNorm := map[string]*strings.Replacer{nsA: fixtureEvidenceNormaliser(nsA, n), nsB: fixtureEvidenceNormaliser(nsB, n)}
 	norm := func(s, ns string) string {
-		s = learned.ReplaceAllString(strings.ReplaceAll(s, ns, "NS"), `"learned_at": "T"`)
+		s = learned.ReplaceAllString(strings.ReplaceAll(evNorm[ns].Replace(s), ns, "NS"), `"learned_at": "T"`)
 		return obsID.ReplaceAllString(s, `"id": "O"`)
 	}
 	dump := func(ns, q string) string {
@@ -189,9 +191,9 @@ func TestPg_BulkMergeEqualsRowByRow(t *testing.T) {
 		return b.String()
 	}
 	for name, q := range map[string]string{
-		"observations": `SELECT (to_jsonb(o) - 'id' - 'created_at')::text FROM observations o WHERE namespace_id = $1 ORDER BY source_ref, occurred_at`,
-		"events":       `SELECT (to_jsonb(v) - 'id' - 'created_at')::text FROM events v WHERE namespace_id = $1 ORDER BY source_ref`,
-		"roles": `SELECT v.source_ref || '|' || r.role || '|' || r.entity_id FROM event_roles r JOIN events v ON v.id = r.event_id
+		"observations": `SELECT (to_jsonb(o) - 'id' - 'created_at')::text FROM observations o WHERE namespace_id = $1 ORDER BY ` + objects.SourceRefSQL("o") + `, occurred_at`,
+		"events":       `SELECT (to_jsonb(v) - 'id' - 'created_at')::text FROM events v WHERE namespace_id = $1 ORDER BY ` + objects.SourceRefSQL("v"),
+		"roles": `SELECT ` + objects.SourceRefSQL("v") + ` || '|' || r.role || '|' || r.entity_id FROM event_roles r JOIN events v ON v.id = r.event_id
 			WHERE v.namespace_id = $1 ORDER BY 1`,
 		"objects": `SELECT (to_jsonb(t) - 'updated_at')::text FROM ` + objects.TableName(bulkKind) + ` t WHERE namespace_id = $1 ORDER BY entity_id`,
 	} {

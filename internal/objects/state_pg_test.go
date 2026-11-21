@@ -91,27 +91,31 @@ func (e *env) load(seed ...domain.KindSpec) {
 	e.know = postgres.NewPgKnowledgeStore(e.pool, o)
 }
 
-func (e *env) evidence(id, source string, tags ...string) domain.EvidenceID {
+// evidence writes an evidence row; name maps to its stored "ev_<uuid>" id
+// (fixtureEvidenceID), which is returned.
+func (e *env) evidence(name, source string, tags ...string) domain.EvidenceID {
 	e.t.Helper()
 	if tags == nil {
 		tags = []string{}
 	}
+	id := fixtureEvidenceID(name)
 	if _, err := e.pool.Exec(e.ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification)
-		VALUES ($1,$2,$3,$1,'sha256:test',$4) ON CONFLICT DO NOTHING`, id, e.ns, source, tags); err != nil {
+		VALUES (evidence_id_key($1),$2,$3,$1,'sha256:test',$4) ON CONFLICT DO NOTHING`, string(id), e.ns, source, tags); err != nil {
 		e.t.Fatal(err)
 	}
-	return domain.EvidenceID(id)
+	return id
 }
 
 // evidenceP writes an evidence row with parties (tags and parties as given,
 // duplicates and order included: the maintainer canonicalises).
-func (e *env) evidenceP(id, source string, tags, parties []string) domain.EvidenceID {
+func (e *env) evidenceP(name, source string, tags, parties []string) domain.EvidenceID {
 	e.t.Helper()
+	id := fixtureEvidenceID(name)
 	if _, err := e.pool.Exec(e.ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties)
-		VALUES ($1,$2,$3,$1,'sha256:test',$4,$5) ON CONFLICT DO NOTHING`, id, e.ns, source, nonNilS(tags), nonNilS(parties)); err != nil {
+		VALUES (evidence_id_key($1),$2,$3,$1,'sha256:test',$4,$5) ON CONFLICT DO NOTHING`, string(id), e.ns, source, nonNilS(tags), nonNilS(parties)); err != nil {
 		e.t.Fatal(err)
 	}
-	return domain.EvidenceID(id)
+	return id
 }
 
 // pairKey is the test's own canonical rendering of a fence class with no row
@@ -523,7 +527,7 @@ func bruteForce(t *rapid.T, e *env, spec domain.KindSpec) map[string]objects.Sta
 		       e.classification, e.parties, o.classification
 		FROM observations o LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE o.namespace_id = $1 AND NOT EXISTS (SELECT 1 FROM typed_row_retirements r
-		  WHERE r.namespace_id = o.namespace_id AND r.source_ref = o.source_ref AND r.reinstated_at IS NULL)`, e.ns)
+		  WHERE `+objects.RetirementMatches("r", "o")+` AND r.reinstated_at IS NULL)`, e.ns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -589,7 +593,10 @@ func TestPg_RebuildEqualsIncrementalAndTableEqualsHistory(t *testing.T) {
 	e.evidenceP("p3diff-deal", "deal", []string{"sales", "deal:x", "sales"}, []string{"p2", "p1", "p2"})
 	e.evidenceP("p3diff-deal2", "deal", []string{"deal:x", "sales"}, []string{"p1", "p2"})
 	mint := postgres.NewPgEntityStore(e.pool, e.onto)
-	evs := []string{"p3diff-erp", "p3diff-crm", "p3diff-none", "p3diff-deal", "p3diff-deal2"}
+	evs := []string{}
+	for _, n := range []string{"p3diff-erp", "p3diff-crm", "p3diff-none", "p3diff-deal", "p3diff-deal2"} {
+		evs = append(evs, string(fixtureEvidenceID(n)))
+	}
 	entities := []string{"p3order/A", "p3order/B", "p3order/C"}
 	round := 0
 	rapid.Check(t, func(rt *rapid.T) {

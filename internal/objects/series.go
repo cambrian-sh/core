@@ -61,7 +61,7 @@ func readSeriesPoints(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate
 				s.occurred_at, s.src, s.ev, s.learned_at
 			FROM p CROSS JOIN LATERAL (
 				SELECT o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text AS value_decimal,
-					o.occurred_at, COALESCE(e.source_id, '') AS src, COALESCE(o.evidence_id, '') AS ev, o.learned_at
+					o.occurred_at, COALESCE(e.source_id, '') AS src, COALESCE('ev_' || o.evidence_id::text, '') AS ev, o.learned_at
 				FROM observations o LEFT JOIN evidence e ON e.id = o.evidence_id
 				WHERE o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = p.entity AND o.predicate = ` + b.arg(prop) +
 			` AND o.value_type = ` + b.arg(typ) + viewPredicate("o", "p.t", view)

@@ -74,9 +74,9 @@ func newShapeEqFixture(t *testing.T) *seFixture {
 		for _, q := range []string{
 			`DELETE FROM links WHERE source_ref LIKE 'shapeq-%'`,
 			`DELETE FROM event_roles WHERE entity_id LIKE 'shapeq/%'`,
-			`DELETE FROM events WHERE source_ref LIKE 'shapeq-%'`,
-			`DELETE FROM observations WHERE source_ref LIKE 'shapeq-%'`,
-			`DELETE FROM typed_row_retirements WHERE source_ref LIKE 'shapeq-%'`,
+			`DELETE FROM events WHERE base_ref LIKE 'shapeq-%'`,
+			`DELETE FROM observations WHERE base_ref LIKE 'shapeq-%'`,
+			`DELETE FROM typed_row_retirements WHERE base_ref LIKE 'shapeq-%'`,
 			`DELETE FROM resolutions WHERE kind = '` + seKind + `'`,
 			`DELETE FROM knowledge_items WHERE kind = '` + seKind + `'`,
 			`DELETE FROM entities WHERE id LIKE 'shapeq/%'`,

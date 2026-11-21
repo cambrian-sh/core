@@ -68,7 +68,7 @@ func newRowClassFixture(t *testing.T) *rowClassFixture {
 	t.Cleanup(clean)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash)
-		VALUES ('ev-rowclass', $1, 'test-source', 'ev-rowclass', 'sha256:test')`, rowClassNS); err != nil {
+		VALUES (evidence_id_key($2), $1, 'test-source', 'ev-rowclass', 'sha256:test')`, rowClassNS, string(fixtureEvidenceID("ev-rowclass"))); err != nil {
 		t.Fatalf("seed evidence: %v", err)
 	}
 	reg, err := domain.NewRelationRegistry(nil)
@@ -76,7 +76,7 @@ func newRowClassFixture(t *testing.T) *rowClassFixture {
 		t.Fatal(err)
 	}
 	return &rowClassFixture{
-		pool: pool, ctx: ctx, ev: "ev-rowclass",
+		pool: pool, ctx: ctx, ev: fixtureEvidenceID("ev-rowclass"),
 		events:   NewPgEventStore(pool, nil),
 		entities: NewPgEntityStore(pool, nil),
 		links:    NewPgLinkStore(pool, reg),

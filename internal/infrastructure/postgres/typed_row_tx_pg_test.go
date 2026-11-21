@@ -41,7 +41,7 @@ func TestPg_TypedRowTx_WritesAndRetirementsCommitTogether(t *testing.T) {
 		// The caller's own statement and query in the same transaction see
 		// the uncommitted rows.
 		var seen int
-		if err := tx.Query(ctx, `SELECT count(*) FROM observations WHERE source_ref = $1`, []any{newRef},
+		if err := tx.Query(ctx, `SELECT count(*) FROM observations WHERE `+refSQL("observations")+` = $1`, []any{newRef},
 			func(scan func(...any) error) error { return scan(&seen) }); err != nil || seen != 1 {
 			t.Fatalf("query in tx: %d %v", seen, err)
 		}
@@ -56,7 +56,7 @@ func TestPg_TypedRowTx_WritesAndRetirementsCommitTogether(t *testing.T) {
 	if got := f.count(t, entity); got != 1 {
 		t.Fatalf("counted rows after the committed swap = %v, want 1 (the new revision)", got)
 	}
-	if n := scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM typed_row_retirement_log WHERE source_ref = $1 AND kind = 'retire'`, oldRef); n != 1 {
+	if n := scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM typed_row_retirement_log l WHERE `+retirementRefSQL("l")+` = $1 AND kind = 'retire'`, oldRef); n != 1 {
 		t.Fatalf("log entries for the retired ref = %d, want 1", n)
 	}
 }
@@ -82,10 +82,10 @@ func TestPg_TypedRowTx_AnErrorRollsEverythingBack(t *testing.T) {
 	if !errors.Is(err, boom) {
 		t.Fatalf("InTypedRowTx = %v, want the callback's error", err)
 	}
-	if n := scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM observations WHERE source_ref = $1`, newRef); n != 0 {
+	if n := scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM observations WHERE `+refSQL("observations")+` = $1`, newRef); n != 0 {
 		t.Fatalf("new-revision rows after the rollback = %d, want 0", n)
 	}
-	if n := scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM typed_row_retirement_log WHERE source_ref = $1`, oldRef); n != 0 {
+	if n := scalarInt(t, f.pool, f.ctx, `SELECT count(*) FROM typed_row_retirement_log l WHERE `+retirementRefSQL("l")+` = $1`, oldRef); n != 0 {
 		t.Fatalf("log entries after the rollback = %d, want 0", n)
 	}
 	if got := f.count(t, entity); got != 1 {
@@ -110,7 +110,7 @@ func TestPg_TypedRowTx_ARefusedWriteUndoesOnlyItself(t *testing.T) {
 			!strings.Contains(err.Error(), "unknown reason") {
 			t.Fatalf("an unknown reason must be refused, got %v", err)
 		}
-		bad := f.obs("ev-does-not-exist", ref2, entity, 2)
+		bad := f.obs(fixtureEvidenceID("ev-does-not-exist"), ref2, entity, 2)
 		bad.Value = domain.StatementValue{Type: "nonsense"}
 		if _, err := tx.RecordObservation(ctx, bad); err == nil {
 			t.Fatal("an unknown value type must be refused")

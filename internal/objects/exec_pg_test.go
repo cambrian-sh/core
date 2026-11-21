@@ -94,7 +94,7 @@ func TestPg_RowTaggedProbeFollowsTheSnapshot(t *testing.T) {
 	probe("a row-classified fence class", withLink, rowTagged{Values: true})
 	// ENG-2049: a link with supporting evidence needs the full link fence too.
 	if _, err := tx.Exec(ctx, `INSERT INTO links (id, family, from_ref, to_ref, relation, state, mechanism, asserted_by, asserted_at, supporting_evidence)
-		VALUES ('probe-link-supported', 'relation', 'entity:a/1', 'entity:b/2', 'probe_rel', 'confirmed', 'record', 't', now(), '{probe-ev}')`); err != nil {
+		VALUES ('probe-link-supported', 'relation', 'entity:a/1', 'entity:b/2', 'probe_rel', 'confirmed', 'record', 't', now(), '{00000000-0000-4000-8000-0000000000e1}')`); err != nil {
 		t.Fatal(err)
 	}
 	probe("a link with supporting evidence", withLink, rowTagged{Values: true, Links: true})
