@@ -335,6 +335,7 @@ OntologyDrafts: *ontology.Drafts
 Objects: authz.scopedObjects
 EvidenceStore: *postgres.PgEvidenceStore
 EvidenceIngest: func(context.Context, domain.RawEvidence) (domain.EvidenceID, bool, error)
+EvidenceIngestBatch: func(context.Context, func(context.Context, domain.EvidenceBatch) error) error
 QueryKnowledge: func(context.Context, domain.PrincipalRef, domain.KnowledgeQuery) (domain.QueryResult, error)
 KnowledgeCatalog: func(context.Context, domain.PrincipalRef) (domain.SubstrateCatalog, error)
 MayReadClassified: func(context.Context, domain.PrincipalRef, []string) bool

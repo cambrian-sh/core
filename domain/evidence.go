@@ -264,3 +264,50 @@ type EvidenceStore interface {
 	// the work as someone else's and produce no effect.
 	MarkProcessed(ctx context.Context, outboxID int64) (bool, error)
 }
+
+// EvidenceTx is one open evidence transaction (ADR-0162 D1, ADR-0173 D2): many
+// deliveries preserved under one commit instead of one commit each. Insert has
+// EvidenceStore.Insert's exact semantics — idempotent on (namespace, source_id,
+// source_key, source_revision), one outbox item per NEW row, the ADR-0137 D5
+// erasure fence per source key — but writes in this transaction; Get and
+// LatestBySourceKey see the transaction's own rows, so a later delivery of a
+// key revises one inserted earlier in the same batch exactly as it would after
+// that one had committed. Rows inserted here are ingested in insert order
+// (ingested_at is read off the database clock per row, not the transaction's
+// start), so LatestBySourceKey keeps meaning "most recently ingested".
+//
+// Exec and Query run a plugin's own statements (its delivery sidecars, its work
+// queue) in the same transaction, so the archive and the work it creates commit
+// together (ADR-0105 D2 / ADR-0114 D10 order held inside one commit). A failed
+// statement leaves the transaction unusable: return the error and the whole
+// batch rolls back. A refusal that is not a statement error (ErrSourceErased,
+// a missing source key) leaves it usable. Deliberately not a pgx type (the
+// TypedRowTx / ErasureTx precedent).
+type EvidenceTx interface {
+	Insert(ctx context.Context, ev Evidence) (id EvidenceID, inserted bool, err error)
+	Get(ctx context.Context, id EvidenceID) (*Evidence, error)
+	LatestBySourceKey(ctx context.Context, namespace, sourceID, sourceKey string) (*Evidence, error)
+	Exec(ctx context.Context, sql string, args ...any) (rowsAffected int64, err error)
+	Query(ctx context.Context, sql string, args []any, row func(scan func(dest ...any) error) error) error
+}
+
+// EvidenceTransactor runs fn inside one evidence transaction: fn's error (or a
+// panic) rolls everything back, nil commits. fn must not keep tx. Offered by an
+// EvidenceStore that can batch (postgres.PgEvidenceStore).
+type EvidenceTransactor interface {
+	InEvidenceTx(ctx context.Context, fn func(ctx context.Context, tx EvidenceTx) error) error
+}
+
+// EvidenceBatch is the batch form of the evidence ingestor, below the
+// EvidencePreserver seam (ADR-0162 D1: "raw preservation is batched below the
+// EvidencePreserver port"). Ingest is the ingestor's per-delivery Ingest —
+// same validation, same early erasure answer, same derived-material
+// inheritance, bytes put and verified in the content store BEFORE the row —
+// with the evidence row and its outbox item written in the batch's one
+// transaction. LatestBySourceKey, Exec and Query are the transaction's.
+type EvidenceBatch interface {
+	Ingest(ctx context.Context, raw RawEvidence) (id EvidenceID, inserted bool, err error)
+	LatestBySourceKey(ctx context.Context, namespace, sourceID, sourceKey string) (*Evidence, error)
+	Exec(ctx context.Context, sql string, args ...any) (rowsAffected int64, err error)
+	Query(ctx context.Context, sql string, args []any, row func(scan func(dest ...any) error) error) error
+}

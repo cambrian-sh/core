@@ -691,6 +691,16 @@ type KernelServices struct {
 	// say so rather than silently detecting over content nobody preserved.
 	EvidenceIngest func(ctx context.Context, raw domain.RawEvidence) (domain.EvidenceID, bool, error)
 
+	// EvidenceIngestBatch is the batch form of EvidenceIngest (ADR-0162 D1,
+	// ADR-0173 D2, ENG-2414): fn's b.Ingest runs EvidenceIngest's exact steps
+	// with every evidence row and outbox item written in ONE transaction, and
+	// b.Exec / b.Query run the plugin's own statements (its sidecars, its work
+	// queue) in that same transaction, so a page of deliveries and the work it
+	// creates commit together. fn's error rolls the batch back. nil when
+	// evidence capture is disabled or the evidence store cannot batch — the
+	// plugin then preserves one delivery at a time through EvidenceIngest.
+	EvidenceIngestBatch func(ctx context.Context, fn func(ctx context.Context, b domain.EvidenceBatch) error) error
+
 	// QueryKnowledge executes one closed knowledge query (ADR-0111) AS the given
 	// principal (ADR-0118 D1). The seam takes a principal, never a predicate — a
 	// seam accepting a *TagPredicate would let a plugin choose its own access

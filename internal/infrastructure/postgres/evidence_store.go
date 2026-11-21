@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cambrian-sh/core/domain"
@@ -45,15 +46,51 @@ func (s *PgEvidenceStore) SourceErased(ctx context.Context, sourceKey string) (b
 // row's id, and — critically — inserts NO outbox item, so a replay does not
 // enqueue duplicate work either.
 func (s *PgEvidenceStore) Insert(ctx context.Context, ev domain.Evidence) (domain.EvidenceID, bool, error) {
+	if err := checkEvidence(ev); err != nil {
+		return "", false, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
+	id, inserted, err := insertEvidence(ctx, tx, ev, false)
+	if err != nil {
+		return "", false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", false, err
+	}
+	return id, inserted, nil
+}
+
+// checkEvidence is Insert's argument check, shared with the batch.
+func checkEvidence(ev domain.Evidence) error {
 	if ev.SourceID == "" || ev.SourceKey == "" {
-		return "", false, fmt.Errorf("evidence insert: source_id and source_key are required")
+		return fmt.Errorf("evidence insert: source_id and source_key are required")
 	}
 	if ev.ContentHash == "" {
 		// The ordering contract (bytes first) makes an empty hash a caller bug,
 		// not a data shape: there is nothing this row could ever be reprocessed
 		// from.
-		return "", false, fmt.Errorf("evidence insert: content_hash is required")
+		return fmt.Errorf("evidence insert: content_hash is required")
 	}
+	return nil
+}
+
+// evidenceTxQuerier is what insertEvidence needs of a transaction.
+type evidenceTxQuerier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// insertEvidence writes one evidence row and, when it is new, its outbox item
+// in tx: the body of Insert, and of EvidenceTx.Insert for a batch (ADR-0162
+// D1). perRowClock stamps ingested_at with clock_timestamp() instead of now():
+// in a batch, now() is the transaction's start for every row, so two
+// deliveries of one key in one batch would tie and "latest by ingest order"
+// (LatestBySourceKey) would pick between them by their random ids.
+func insertEvidence(ctx context.Context, tx evidenceTxQuerier, ev domain.Evidence, perRowClock bool) (domain.EvidenceID, bool, error) {
 	ns := ev.NamespaceID
 	ns = orDefaultNamespace(ns)
 	id := ev.ID
@@ -71,12 +108,6 @@ func (s *PgEvidenceStore) Insert(ctx context.Context, ev domain.Evidence) (domai
 		at := ev.IngestedAt
 		ingested = &at
 	}
-
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return "", false, err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
 
 	// ADR-0137 D5 no-resurrection fence (ENG-1866). An erase deletes the evidence
 	// whose source_key is an erased document id and leaves a tombstone keyed by that
@@ -115,13 +146,17 @@ func (s *PgEvidenceStore) Insert(ctx context.Context, ev domain.Evidence) (domai
 	if parties == nil {
 		parties = []string{}
 	}
+	clock := "now()"
+	if perRowClock {
+		clock = "clock_timestamp()"
+	}
 
 	var gotID string
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, source_revision,
 			source_time, ingested_at, content_hash, content_bytes, classification,
 			parties, cursor, trace_id, revises_id, derived_from)
-		VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz, now()),$8,$9,$10,$11,$12,$13,$14,$15)
+		VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz, `+clock+`),$8,$9,$10,$11,$12,$13,$14,$15)
 		ON CONFLICT ON CONSTRAINT evidence_source_revision_unique DO NOTHING
 		RETURNING id`,
 		string(id), ns, ev.SourceID, ev.SourceKey, ev.SourceRevision,
@@ -138,9 +173,6 @@ func (s *PgEvidenceStore) Insert(ctx context.Context, ev domain.Evidence) (domai
 			ns, gotID); err != nil {
 			return "", false, err
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return "", false, err
-		}
 		return domain.EvidenceID(gotID), true, nil
 
 	case errors.Is(err, pgx.ErrNoRows):
@@ -153,9 +185,6 @@ func (s *PgEvidenceStore) Insert(ctx context.Context, ev domain.Evidence) (domai
 		).Scan(&gotID); err != nil {
 			return "", false, fmt.Errorf("evidence replay lookup: %w", err)
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return "", false, err
-		}
 		return domain.EvidenceID(gotID), false, nil
 
 	default:
@@ -163,8 +192,79 @@ func (s *PgEvidenceStore) Insert(ctx context.Context, ev domain.Evidence) (domai
 	}
 }
 
+// InEvidenceTx implements domain.EvidenceTransactor: fn runs in one
+// transaction whose Insert is Insert's write and whose reads see its own rows
+// (ADR-0162 D1, ADR-0173 D2). fn's error or a panic rolls back; nil commits.
+func (s *PgEvidenceStore) InEvidenceTx(ctx context.Context, fn func(ctx context.Context, tx domain.EvidenceTx) error) error {
+	if fn == nil {
+		return fmt.Errorf("evidence tx: no work given")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("evidence tx: begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
+	if err := fn(ctx, &pgEvidenceTx{tx: tx}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("evidence tx: commit: %w", err)
+	}
+	return nil
+}
+
+var _ domain.EvidenceTransactor = (*PgEvidenceStore)(nil)
+
+// pgEvidenceTx is the domain.EvidenceTx of one InEvidenceTx call.
+type pgEvidenceTx struct{ tx pgx.Tx }
+
+func (t *pgEvidenceTx) Insert(ctx context.Context, ev domain.Evidence) (domain.EvidenceID, bool, error) {
+	if err := checkEvidence(ev); err != nil {
+		return "", false, err
+	}
+	return insertEvidence(ctx, t.tx, ev, true)
+}
+
+func (t *pgEvidenceTx) Get(ctx context.Context, id domain.EvidenceID) (*domain.Evidence, error) {
+	return getEvidence(ctx, t.tx, id)
+}
+
+func (t *pgEvidenceTx) LatestBySourceKey(ctx context.Context, namespace, sourceID, sourceKey string) (*domain.Evidence, error) {
+	return latestEvidenceBySourceKey(ctx, t.tx, namespace, sourceID, sourceKey)
+}
+
+func (t *pgEvidenceTx) Exec(ctx context.Context, sql string, args ...any) (int64, error) {
+	tag, err := t.tx.Exec(ctx, sql, args...)
+	if err != nil {
+		return 0, fmt.Errorf("evidence tx: exec: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+func (t *pgEvidenceTx) Query(ctx context.Context, sql string, args []any, row func(scan func(dest ...any) error) error) error {
+	rows, err := t.tx.Query(ctx, sql, args...)
+	if err != nil {
+		return fmt.Errorf("evidence tx: query: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := row(rows.Scan); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("evidence tx: query: %w", err)
+	}
+	return nil
+}
+
 // Get returns one evidence row.
 func (s *PgEvidenceStore) Get(ctx context.Context, id domain.EvidenceID) (*domain.Evidence, error) {
+	return getEvidence(ctx, s.pool, id)
+}
+
+// getEvidence reads one evidence row through q (the pool or a transaction).
+func getEvidence(ctx context.Context, q rowQuerier, id domain.EvidenceID) (*domain.Evidence, error) {
 	var (
 		ev      domain.Evidence
 		gotID   string
@@ -172,7 +272,7 @@ func (s *PgEvidenceStore) Get(ctx context.Context, id domain.EvidenceID) (*domai
 		revises *string
 		derived *string
 	)
-	err := s.pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT id, namespace_id, source_id, source_key, source_revision,
 			source_time, ingested_at, content_hash, content_bytes, classification,
 			parties, cursor, trace_id, revises_id, derived_from
@@ -201,9 +301,15 @@ func (s *PgEvidenceStore) Get(ctx context.Context, id domain.EvidenceID) (*domai
 // order: source_revision is a content digest and orders nothing.
 // idx_evidence_source (namespace_id, source_id, source_key) serves the lookup.
 func (s *PgEvidenceStore) LatestBySourceKey(ctx context.Context, namespace, sourceID, sourceKey string) (*domain.Evidence, error) {
+	return latestEvidenceBySourceKey(ctx, s.pool, namespace, sourceID, sourceKey)
+}
+
+// latestEvidenceBySourceKey is LatestBySourceKey through q (the pool, or a
+// transaction, which then sees its own rows).
+func latestEvidenceBySourceKey(ctx context.Context, q rowQuerier, namespace, sourceID, sourceKey string) (*domain.Evidence, error) {
 	namespace = orDefaultNamespace(namespace)
 	var id string
-	err := s.pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT id FROM evidence
 		WHERE namespace_id = $1 AND source_id = $2 AND source_key = $3
 		ORDER BY ingested_at DESC, id DESC LIMIT 1`,
@@ -214,7 +320,7 @@ func (s *PgEvidenceStore) LatestBySourceKey(ctx context.Context, namespace, sour
 	if err != nil {
 		return nil, fmt.Errorf("evidence latest by source key: %w", err)
 	}
-	return s.Get(ctx, domain.EvidenceID(id))
+	return getEvidence(ctx, q, domain.EvidenceID(id))
 }
 
 // PendingOutbox lists the DUE items, oldest first (migration 0039). Listing

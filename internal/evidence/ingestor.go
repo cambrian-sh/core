@@ -19,6 +19,7 @@ package evidence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"unicode/utf8"
 
@@ -67,6 +68,17 @@ const snippetLimit = 256
 // returned id is the existing row's. Either way, when Ingest returns nil the
 // caller may acknowledge the sender — and MUST NOT before (ADR-0105 D2 step 4).
 func (i *Ingestor) Ingest(ctx context.Context, raw Raw) (id domain.EvidenceID, inserted bool, err error) {
+	return i.ingest(ctx, raw, i.store.Get, i.store.Insert)
+}
+
+// ingest is Ingest over a row reader and writer: the store's own (one
+// transaction per delivery) or a batch transaction's (IngestBatch). Every step
+// before the row is the same either way, so the batch cannot drift from the
+// per-delivery contract.
+func (i *Ingestor) ingest(ctx context.Context, raw Raw,
+	get func(ctx context.Context, id domain.EvidenceID) (*domain.Evidence, error),
+	insert func(ctx context.Context, ev domain.Evidence) (domain.EvidenceID, bool, error),
+) (id domain.EvidenceID, inserted bool, err error) {
 	if len(raw.Bytes) == 0 {
 		return "", false, fmt.Errorf("evidence ingest: delivery carries no bytes")
 	}
@@ -92,7 +104,7 @@ func (i *Ingestor) Ingest(ctx context.Context, raw Raw) (id domain.EvidenceID, i
 	// classification and parties (memo §12: derived records inherit
 	// monotonically, never widen). Resolved before any byte is written.
 	if raw.DerivedFrom != "" {
-		if err := i.inheritFromParent(ctx, &raw); err != nil {
+		if err := inheritFromParent(ctx, get, &raw); err != nil {
 			return "", false, err
 		}
 	}
@@ -116,7 +128,7 @@ func (i *Ingestor) Ingest(ctx context.Context, raw Raw) (id domain.EvidenceID, i
 	}
 
 	// 3. Atomically publish evidence + outbox, idempotent by source revision key.
-	id, inserted, err = i.store.Insert(ctx, domain.Evidence{
+	id, inserted, err = insert(ctx, domain.Evidence{
 		NamespaceID:    raw.NamespaceID,
 		SourceID:       raw.SourceID,
 		SourceKey:      raw.SourceKey,
@@ -150,8 +162,8 @@ func (i *Ingestor) Ingest(ctx context.Context, raw Raw) (id domain.EvidenceID, i
 // may carry no labels of its own or exactly the parent's. Anything else is
 // refused: a union could widen what a tag predicate admits, and a narrower set
 // would widen it outright.
-func (i *Ingestor) inheritFromParent(ctx context.Context, raw *Raw) error {
-	parent, err := i.store.Get(ctx, raw.DerivedFrom)
+func inheritFromParent(ctx context.Context, get func(ctx context.Context, id domain.EvidenceID) (*domain.Evidence, error), raw *Raw) error {
+	parent, err := get(ctx, raw.DerivedFrom)
 	if err != nil || parent == nil {
 		return fmt.Errorf("evidence ingest: %w: parent %s is not readable (%v); nothing derived from it is archived",
 			domain.ErrDerivedEvidence, raw.DerivedFrom, err)
@@ -170,6 +182,71 @@ func (i *Ingestor) inheritFromParent(ctx context.Context, raw *Raw) error {
 	raw.Classification = append([]string(nil), parent.Classification...)
 	raw.Parties = append([]string(nil), parent.Parties...)
 	return nil
+}
+
+// ErrBatchUnsupported is IngestBatch's answer when the evidence store cannot
+// open a batch transaction (it does not implement domain.EvidenceTransactor).
+// A caller falls back to per-delivery Ingest.
+var ErrBatchUnsupported = errors.New("evidence ingest: the evidence store cannot batch")
+
+// CanBatch reports whether IngestBatch can run over this ingestor's store.
+func (i *Ingestor) CanBatch() bool {
+	_, ok := i.store.(domain.EvidenceTransactor)
+	return ok
+}
+
+// IngestBatch preserves many deliveries under ONE evidence transaction
+// (ADR-0162 D1 "raw preservation batched below the EvidencePreserver port",
+// ADR-0173 D2, ENG-2414). fn receives the batch: each b.Ingest runs Ingest's
+// exact steps — validation, the early erasure answer, derived-material
+// inheritance, bytes put and verified in the content store, then the row —
+// with the evidence row and its outbox item written in the batch's
+// transaction, so content-first ordering holds per delivery and every row
+// commits at once. Dedup on the source triple, revision lookups
+// (LatestBySourceKey) and the store's authoritative erasure fence see the
+// batch's own earlier rows. b.Exec / b.Query run the caller's own statements
+// in the same transaction.
+//
+// A refusal of one delivery (an erased source, a missing key, empty bytes, a
+// derived delivery whose labels are not its parent's) is that b.Ingest's
+// error; the transaction stays usable and the caller decides what to do with
+// the delivery. fn's error rolls the whole batch back, nil commits it; the
+// caller may acknowledge any delivery of the batch only after IngestBatch
+// returned nil (ADR-0105 D2 step 4). Orphan blobs of a rolled-back batch are
+// GC's, as for Ingest.
+func (i *Ingestor) IngestBatch(ctx context.Context, fn func(ctx context.Context, b domain.EvidenceBatch) error) error {
+	tr, ok := i.store.(domain.EvidenceTransactor)
+	if !ok {
+		return ErrBatchUnsupported
+	}
+	if fn == nil {
+		return fmt.Errorf("evidence ingest batch: no work given")
+	}
+	return tr.InEvidenceTx(ctx, func(ctx context.Context, tx domain.EvidenceTx) error {
+		return fn(ctx, &batch{i: i, tx: tx})
+	})
+}
+
+// batch is the domain.EvidenceBatch of one IngestBatch call.
+type batch struct {
+	i  *Ingestor
+	tx domain.EvidenceTx
+}
+
+func (b *batch) Ingest(ctx context.Context, raw Raw) (domain.EvidenceID, bool, error) {
+	return b.i.ingest(ctx, raw, b.tx.Get, b.tx.Insert)
+}
+
+func (b *batch) LatestBySourceKey(ctx context.Context, namespace, sourceID, sourceKey string) (*domain.Evidence, error) {
+	return b.tx.LatestBySourceKey(ctx, namespace, sourceID, sourceKey)
+}
+
+func (b *batch) Exec(ctx context.Context, sql string, args ...any) (int64, error) {
+	return b.tx.Exec(ctx, sql, args...)
+}
+
+func (b *batch) Query(ctx context.Context, sql string, args []any, row func(scan func(dest ...any) error) error) error {
+	return b.tx.Query(ctx, sql, args, row)
 }
 
 // orNS treats an empty namespace as the default one, as the stores do.

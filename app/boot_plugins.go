@@ -407,6 +407,11 @@ func (b *kernelBuild) buildKernelServices() {
 	}
 	if evIngestor != nil {
 		kernelSvc.EvidenceIngest = evIngestor.Ingest
+		if evIngestor.CanBatch() {
+			// ADR-0173 D2: page-level admission preserves a page of deliveries,
+			// their sidecars and their queue rows in one transaction.
+			kernelSvc.EvidenceIngestBatch = evIngestor.IngestBatch
+		}
 		// ADR-0112 §6: the raw-delivery lane's split of the same ordering
 		// contract — stage bytes now, journal a CID, ingest on the watch side.
 		kernelSvc.StageEvidenceContent = evIngestor.Stage
