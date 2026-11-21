@@ -107,6 +107,12 @@ const (
 	// ApprovalKindPublish: sharing private material to team/org knowledge
 	// (ADR-0142 D12).
 	ApprovalKindPublish = "publish"
+	// ApprovalKindRuleActivation: a person activates a proposed operations-brain
+	// rule version (ADR-0163 D6). The item's Object is "<rule id>@<version>#<content
+	// hash>", its Beneficiary the rule's owner (the owner of the rule's area); the
+	// premium rules plugin raises it and handles its approval. Never standing:
+	// every version is approved on its own content.
+	ApprovalKindRuleActivation = "rule_activation"
 )
 
 // ApprovalClassTool is the action class of a dangerous-tool approval (wire kind "").
@@ -175,6 +181,9 @@ func DefaultApprovalPolicyConfig() ApprovalPolicyConfig {
 			// CommitClass falls to "*" (operator) until the deployment names its
 			// approvers in the approvals config.
 			{Class: ApprovalKindKnowledgeCommit, Approvers: []string{"self"}},
+			// ADR-0163 D6: a rule activation goes to the owner of the rule's area
+			// (the item's beneficiary); no standing approval.
+			{Class: ApprovalKindRuleActivation, Approvers: []string{"self"}},
 			{Class: "public_record_release", Approvers: []string{"role:compliance", "operator"}},
 			{Class: "payment", Approvers: []string{"operator"}},
 			{Class: "*", Approvers: []string{"operator"}},
