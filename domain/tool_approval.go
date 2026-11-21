@@ -71,6 +71,13 @@ type ApprovalRequest struct {
 	// T-20261118-a-sync-approval-orphaned-by-a-kernel-restart). nil means an
 	// approve after a restart is refused, never recorded with nothing run.
 	Intent *ApprovalIntent
+	// Binding makes this a per-action approval (ADR-0169 D3,
+	// approval_binding.go): the exact payload, target record and version,
+	// policy version, cost and validity it authorizes. A bound request is
+	// answered by a person only, by an approver the hub's ApprovalAccess lets
+	// see the payload, is never covered by a standing approval and cannot be
+	// answered with one.
+	Binding *ApprovalBinding
 }
 
 // ApprovalDecision is the hub's answer to one request.

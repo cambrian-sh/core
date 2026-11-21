@@ -183,7 +183,15 @@ func (b *kernelBuild) buildApprovalsAndSessions() error {
 	// answer authorised at answer time — and every approval kind rides it
 	// (buildApprovalHub; the old in-memory operator hub and consent controller
 	// are deleted).
-	toolApproval, apprErr := buildApprovalHub(ctx, cfg, vec.Pool(), b.opts.ApprovalClasses)
+	//
+	// ADR-0169 A1 (ENG-2529): the approver fence of per-action approvals reads
+	// through the same fenced object seam plugins get, as the approver. Without
+	// the substrate (no database) it is nil and a bound request fails closed.
+	var approverFence domain.ApprovalAccess
+	if b.substrate != nil {
+		approverFence = domain.ObjectsApprovalAccess(b.substrate.ObjectsSeam(b.authorizer))
+	}
+	toolApproval, apprErr := buildApprovalHub(ctx, cfg, vec.Pool(), b.opts.ApprovalClasses, approverFence)
 	if apprErr != nil {
 		return apprErr
 	}

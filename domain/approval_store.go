@@ -107,6 +107,10 @@ type ApprovalItem struct {
 	// items, for kinds no recoverer carries out, and once the item is resolved
 	// and carried out.
 	Intent *ApprovalIntent
+	// Binding is what a per-action approval authorizes (ADR-0169 D3;
+	// approval_binding.go): nil for every other approval. Stored with the item
+	// and, without its validity, part of the natural key.
+	Binding *ApprovalBinding
 }
 
 // RuleSummary renders the item's approver rules for display.
@@ -133,6 +137,10 @@ type StandingApproval struct {
 	FromApproval string
 	LastUsedAt   time.Time
 	UseCount     int
+	// Mandate makes the standing approval a business mandate (ADR-0169 D3;
+	// approval_mandate.go): used only through ReserveStanding, never to
+	// pre-approve a request. nil for a plain standing approval.
+	Mandate *ActionMandate
 }
 
 // Active reports whether the standing approval applies at t.
@@ -210,6 +218,11 @@ type ApprovalStore interface {
 	PutStanding(ctx context.Context, s StandingApproval) error
 	GetStanding(ctx context.Context, id string) (StandingApproval, error)
 	ListStanding(ctx context.Context, q StandingQuery) ([]StandingApproval, error)
+	// ReserveStanding reserves u under the mandate of standing approval id,
+	// atomically with revocation and with every other reservation of it
+	// (CheckMandateReservation decides): a retry of u.ActionKey returns the
+	// first reservation; a refusal wraps ErrMandateRefused.
+	ReserveStanding(ctx context.Context, id string, u MandateUse) (StandingReservation, error)
 }
 
 // MemoryApprovalStore is the in-process ApprovalStore. Durable only for the life
@@ -218,11 +231,14 @@ type MemoryApprovalStore struct {
 	mu       sync.Mutex
 	items    map[string]ApprovalItem
 	standing map[string]StandingApproval
+	// reserved holds each mandate's reservations by action key.
+	reserved map[string]map[string]StandingReservation
 }
 
 // NewMemoryApprovalStore returns an empty store.
 func NewMemoryApprovalStore() *MemoryApprovalStore {
-	return &MemoryApprovalStore{items: map[string]ApprovalItem{}, standing: map[string]StandingApproval{}}
+	return &MemoryApprovalStore{items: map[string]ApprovalItem{}, standing: map[string]StandingApproval{},
+		reserved: map[string]map[string]StandingReservation{}}
 }
 
 var _ ApprovalStore = (*MemoryApprovalStore)(nil)
@@ -231,6 +247,7 @@ func cloneItem(it ApprovalItem) ApprovalItem {
 	it.Candidates = append([]string(nil), it.Candidates...)
 	it.Rules = append([]ApprovalRule(nil), it.Rules...)
 	it.Intent = cloneIntent(it.Intent)
+	it.Binding = cloneBinding(it.Binding)
 	it.Args = nil // never persisted (parity with the Postgres store)
 	return it
 }
@@ -324,6 +341,7 @@ func (m *MemoryApprovalStore) PutStanding(_ context.Context, s StandingApproval)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s.GrantedBy.Roles = append([]string(nil), s.GrantedBy.Roles...)
+	s.Mandate = cloneMandate(s.Mandate)
 	m.standing[s.ID] = s
 	return nil
 }
@@ -335,7 +353,40 @@ func (m *MemoryApprovalStore) GetStanding(_ context.Context, id string) (Standin
 	if !ok {
 		return StandingApproval{}, ErrStandingNotFound
 	}
+	s.Mandate = cloneMandate(s.Mandate)
 	return s, nil
+}
+
+// ReserveStanding implements ApprovalStore under the store's one lock.
+func (m *MemoryApprovalStore) ReserveStanding(_ context.Context, id string, u MandateUse) (StandingReservation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.standing[id]
+	if !ok {
+		return StandingReservation{}, ErrStandingNotFound
+	}
+	byKey := m.reserved[id]
+	var prior *StandingReservation
+	if r, ok := byKey[u.ActionKey]; ok {
+		prior = &r
+	}
+	count, total := 0, 0.0
+	for _, r := range byKey {
+		total += r.Cost
+		if s.Mandate != nil && s.Mandate.Window > 0 && r.ReservedAt.After(u.At.Add(-s.Mandate.Window)) {
+			count++
+		}
+	}
+	r, fresh, err := CheckMandateReservation(s, prior, count, total, u)
+	if err != nil || !fresh {
+		return r, err
+	}
+	if byKey == nil {
+		byKey = map[string]StandingReservation{}
+		m.reserved[id] = byKey
+	}
+	byKey[u.ActionKey] = r
+	return r, nil
 }
 
 func (m *MemoryApprovalStore) ListStanding(_ context.Context, q StandingQuery) ([]StandingApproval, error) {
@@ -353,6 +404,7 @@ func (m *MemoryApprovalStore) ListStanding(_ context.Context, q StandingQuery) (
 		if !q.IncludeInactive && !s.Active(now) {
 			continue
 		}
+		s.Mandate = cloneMandate(s.Mandate)
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

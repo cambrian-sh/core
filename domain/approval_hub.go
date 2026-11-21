@@ -47,12 +47,15 @@ type AddressedHub struct {
 	store         ApprovalStore
 	policy        ApprovalPolicy
 	relationships ApprovalRelationships
-	toolTimeout   time.Duration
-	consent       time.Duration
-	sweepEvery    time.Duration
-	bus           EventBus
-	now           func() time.Time
-	logger        *slog.Logger
+	// access is the approver fence for bound (per-action) approvals
+	// (ADR-0169 A1); nil ⇒ a bound request fails closed.
+	access      ApprovalAccess
+	toolTimeout time.Duration
+	consent     time.Duration
+	sweepEvery  time.Duration
+	bus         EventBus
+	now         func() time.Time
+	logger      *slog.Logger
 
 	mu       sync.Mutex
 	waiters  map[string][]chan ApprovalItem
@@ -87,6 +90,10 @@ type AddressedHubConfig struct {
 	Policy ApprovalPolicy
 	// Relationships resolves relationship rules (stage 2, premium); nil ⇒ "needs hierarchy".
 	Relationships ApprovalRelationships
+	// Access is the approver fence of bound (per-action) approvals (ADR-0169
+	// A1): only an approver who may see the payload answers or is shown it.
+	// nil ⇒ every bound request fails closed as unroutable.
+	Access ApprovalAccess
 	// DefaultTimeout bounds a request with no per-request Timeout (default 60 s,
 	// the operator hub's historical grace window).
 	DefaultTimeout time.Duration
@@ -212,6 +219,7 @@ func NewAddressedHub(cfg AddressedHubConfig) *AddressedHub {
 		store:         cfg.Store,
 		policy:        cfg.Policy,
 		relationships: cfg.Relationships,
+		access:        cfg.Access,
 		toolTimeout:   cfg.DefaultTimeout,
 		consent:       cfg.ConsentTimeout,
 		sweepEvery:    cfg.SweepInterval,
@@ -438,6 +446,16 @@ func (h *AddressedHub) raise(ctx context.Context, req ApprovalRequest, async boo
 	}
 	it.ActionClass = route.ActionClass
 	it.Rules = route.Rules
+	if it.Binding != nil {
+		if err := it.Binding.Validate(); err != nil {
+			return it, ApprovalDecision{}, true, fmt.Errorf("approvals: %w", err)
+		}
+		// ADR-0169 D3: a per-action approval is answered for exactly this
+		// payload. A standing approval never covers it and its answer cannot
+		// grant one; standing authority for actions is a mandate, used only
+		// through ReserveMandate.
+		route.AllowStanding = false
+	}
 	if len(req.PersonalIdentifiers) > 0 {
 		// ENG-917: a call carrying personal identifiers outside is shown to a
 		// person every time — no standing approval covers it, and its answer
@@ -496,6 +514,11 @@ func (h *AddressedHub) raise(ctx context.Context, req ApprovalRequest, async boo
 		case latest.State == ApprovalPending && now.Before(latest.ExpiresAt):
 			h.markLocal(latest, async)                    // this requester now waits on it, here
 			return latest, ApprovalDecision{}, false, nil // join
+		case async && it.Binding != nil && latest.Binding != nil && latest.State == ApprovalApproved &&
+			now.Before(latest.Binding.ValidUntil):
+			// A retried action proposal whose exact payload is approved and
+			// still valid: the same approval, not a second question.
+			return latest, decisionOf(latest), true, nil
 		case (latest.State == ApprovalApproved || latest.State == ApprovalDenied) &&
 			!latest.Consumed && now.Before(latest.ExpiresAt) && !async:
 			_ = h.store.MarkConsumed(ctx, latest.ID)
@@ -507,6 +530,10 @@ func (h *AddressedHub) raise(ctx context.Context, req ApprovalRequest, async boo
 	it.ID = ApprovalID(it.NaturalKey, it.Round)
 
 	// 3. Unresolvable rules fail closed, visibly.
+	if it.Binding != nil && h.access == nil {
+		return h.failClosed(ctx, it, ApprovalUnroutable,
+			"an action approval needs the approver access fence, which is not installed (ADR-0169 A1)")
+	}
 	if len(it.Rules) == 0 {
 		return h.failClosed(ctx, it, ApprovalUnroutable, "no approval rule covers action class "+it.ActionClass)
 	}
@@ -857,6 +884,10 @@ func (h *AddressedHub) Answer(ctx context.Context, id string, ans ApprovalAnswer
 			return it, fmt.Errorf("%w: %s is never self-approvable, so its standing approval needs a non-self approver", ErrStandingNotAllowed, it.ActionClass)
 		}
 		standing = h.standingFor(ctx, it, ans)
+		if prev, err := h.store.GetStanding(ctx, standing.ID); err == nil && prev.Mandate != nil {
+			h.answerMu.Unlock()
+			return it, fmt.Errorf("%w: %s is a mandate, granted only through GrantMandate", ErrStandingNotAllowed, standing.ID)
+		}
 	}
 	it.State = ApprovalDenied
 	if ans.Approved {
@@ -971,7 +1002,9 @@ func (h *AddressedHub) standingFor(ctx context.Context, it ApprovalItem, ans App
 // still satisfies the item's CURRENT rules, honouring the never-self bound.
 func (h *AddressedHub) matchStanding(ctx context.Context, it ApprovalItem) (StandingApproval, bool) {
 	s, err := h.store.GetStanding(ctx, StandingApprovalID(it.ActionClass, it.Resource, it.Scope))
-	if err != nil || !s.Active(h.now()) {
+	if err != nil || !s.Active(h.now()) || s.Mandate != nil || it.Binding != nil {
+		// A mandate is used only through ReserveMandate (ADR-0169 D3), and a
+		// bound approval is never pre-approved.
 		return StandingApproval{}, false
 	}
 	if it.NeverSelf && SamePerson(s.GrantedBy.Principal, it.Beneficiary) {
@@ -990,7 +1023,8 @@ func (h *AddressedHub) RevokeStanding(ctx context.Context, id string, by Approve
 	if err != nil {
 		return StandingApproval{}, err
 	}
-	if !SamePerson(by.Principal, s.Beneficiary) && !SamePerson(by.Principal, s.GrantedBy.Principal) &&
+	owner := s.Mandate != nil && SamePerson(by.Principal, s.Mandate.AccountableOwner)
+	if !owner && !SamePerson(by.Principal, s.Beneficiary) && !SamePerson(by.Principal, s.GrantedBy.Principal) &&
 		by.Principal != s.GrantedBy.Principal && !by.HasRole(ApprovalRoleOperator) {
 		return s, fmt.Errorf("%w: only the beneficiary, the granter or an operator may revoke it", ErrApprovalNotAddressee)
 	}
@@ -1043,6 +1077,22 @@ func (h *AddressedHub) Answerable(ctx context.Context, it ApprovalItem, by Appro
 func (h *AddressedHub) answerable(ctx context.Context, it ApprovalItem, by Approver) (bool, string) {
 	if by.IsZero() {
 		return false, "the answerer is not identified"
+	}
+	if it.Binding != nil {
+		// ADR-0169 D3: people decide, agents propose — an agent never approves
+		// an action, its own or another's.
+		if by.Principal.Kind != PrincipalUser {
+			return false, "an action is approved by a person; an agent never approves an action (ADR-0169 D3)"
+		}
+		// ADR-0169 A1: an approver who may not see what the payload reveals
+		// is not an approver of it; the next allowed approver is.
+		if h.access == nil {
+			return false, "no approver access fence is installed (ADR-0169 A1)"
+		}
+		ok, err := h.access.MaySee(ctx, by.Principal, *it.Binding)
+		if err != nil || !ok {
+			return false, "the action's payload holds data this approver may not see (ADR-0169 A1)"
+		}
 	}
 	needsHierarchy := false
 	for _, r := range it.Rules {
@@ -1308,6 +1358,7 @@ func itemFromRequest(req ApprovalRequest) ApprovalItem {
 		Candidates:      append([]string(nil), req.Candidates...),
 		Args:            req.Args,
 		Intent:          cloneIntent(req.Intent),
+		Binding:         cloneBinding(req.Binding),
 		DuplicateNotice: req.DuplicateNotice,
 		Beneficiary:     req.Beneficiary,
 		ConversationID:  req.ConversationID,
@@ -1343,10 +1394,17 @@ func defaultScope(it ApprovalItem) string {
 // route differently — a 4 999 payment to self, a 7 500 one to the supervisor —
 // and the above-limit call must never join, or reuse the answer of, the
 // self-approvable one.
+//
+// A per-action approval's binding (ADR-0169 D3) enters without its validity: a
+// changed payload, target version, policy or cost is a new approval.
 func naturalKey(it ApprovalItem) string {
+	parts := []string{it.ArgsPreview, it.Object, strings.Join(it.Candidates, ","), string(it.Args), RulesString(it.Rules)}
+	if it.Binding != nil {
+		parts = append(parts, "binding:"+it.Binding.MaterialKey())
+	}
 	return strings.Join([]string{
 		it.Kind, it.ActionClass, it.Scope, it.AgentID, it.ToolName, it.Machine,
-		approvalHash(it.ArgsPreview, it.Object, strings.Join(it.Candidates, ","), string(it.Args), RulesString(it.Rules)),
+		approvalHash(parts...),
 		it.ConversationID, it.TaskID, it.SessionID,
 	}, "|")
 }

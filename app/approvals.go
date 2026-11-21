@@ -26,7 +26,11 @@ import (
 // declared are the plugins' approval classes (Registry.DeclareApprovalClass,
 // Options.ApprovalClasses): layered over the shipped rows and under the
 // operator's approvals block, so core's defaults name no premium class.
-func buildApprovalHub(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, declared []domain.ApprovalClassRule) (*domain.AddressedHub, error) {
+//
+// access is the approver fence of per-action approvals (ADR-0169 A1); nil
+// makes every bound request fail closed.
+func buildApprovalHub(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, declared []domain.ApprovalClassRule,
+	access domain.ApprovalAccess) (*domain.AddressedHub, error) {
 	base, err := domain.DefaultApprovalPolicyConfig().WithDeclared(declared)
 	if err != nil {
 		return nil, err
@@ -35,13 +39,7 @@ func buildApprovalHub(ctx context.Context, cfg *config.Config, pool *pgxpool.Poo
 	if err != nil {
 		return nil, fmt.Errorf("approvals: %w", err)
 	}
-	var store domain.ApprovalStore
-	if pool != nil {
-		pg := postgres.NewPgApprovalStore(pool)
-		if pg.Ready(ctx) {
-			store = pg
-		}
-	}
+	store := NewApprovalStore(ctx, pool)
 	if store == nil {
 		// Not silent (AGENTS.md §3.2): approvals still work, but a restart loses
 		// pending ones — which ADR-0142 D11 says must not happen in production.
@@ -63,10 +61,25 @@ func buildApprovalHub(ctx context.Context, cfg *config.Config, pool *pgxpool.Poo
 		Store:          store,
 		ActionRecords:  actions,
 		Policy:         policy,
+		Access:         access,
 		DefaultTimeout: cfg.Approvals.DefaultTimeout(),
 		ConsentTimeout: time.Duration(cfg.MCP.WorkerConsentTimeoutMs) * time.Millisecond, // 0 ⇒ 120 s
 		SweepInterval:  cfg.Approvals.SweepInterval(),
 	}), nil
+}
+
+// NewApprovalStore is the durable approval store over pool (the 0033 tables,
+// with 0090's binding, mandate and reservations), or nil when there is no
+// pool or the tables are missing. buildApprovalHub builds the kernel's hub
+// over it; a plugin's Postgres test builds a hub over the same store.
+func NewApprovalStore(ctx context.Context, pool *pgxpool.Pool) domain.ApprovalStore {
+	if pool == nil {
+		return nil
+	}
+	if pg := postgres.NewPgApprovalStore(pool); pg.Ready(ctx) {
+		return pg
+	}
+	return nil
 }
 
 // buildActionRecordStore returns the ADR-0154 durable action record over the
