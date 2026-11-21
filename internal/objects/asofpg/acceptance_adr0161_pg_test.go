@@ -1,14 +1,12 @@
 package asofpg_test
 
 // ADR-0161 acceptance tests for the object model that need real Postgres
-// (M1-T1, ENG-2318). Pending ones skip naming their M1 ticket; with
-// CAMBRIAN_ACCEPTANCE_RED=1 they run on and fail on the missing behaviour.
-// They use this package's pgPool (helpers_test.go) and the as-of world
-// (asof_pg_test.go), so they run under `make test-pg` and pgtestgate.
+// (M1-T1, ENG-2318). None is pending any more: ENG-2490 turned the last A1
+// subtests on. They use this package's pgPool (helpers_test.go) and the as-of
+// world (asof_pg_test.go), so they run under `make test-pg` and pgtestgate.
 
 import (
 	"context"
-	"os"
 	"reflect"
 	"testing"
 
@@ -16,15 +14,6 @@ import (
 
 	"github.com/cambrian-sh/core/domain"
 )
-
-func m1PendingPg(t *testing.T, ticket, missing string) {
-	t.Helper()
-	if os.Getenv("CAMBRIAN_ACCEPTANCE_RED") == "1" {
-		t.Logf("RED mode: running pending acceptance test (%s): %s", ticket, missing)
-		return
-	}
-	t.Skipf("pending %s: %s", ticket, missing)
-}
 
 // R1 For random histories — late arrivals, edits, deletions, mapping repairs,
 // repair rollbacks, reinstatements, restore-after-delete, link retractions and
@@ -103,8 +92,7 @@ func TestPg_A1_I8_BatchedPointInTimeReadEqualsPointReads(t *testing.T) {
 //
 // Differential: world W holds every row; W' (a second namespace) only the rows
 // the reader may read, written op by op beside W. Every read of W as the
-// reader equals the same read of W'. The reads other tickets own stay pending
-// in their own subtests.
+// reader equals the same read of W'. Each feature's reads run in their own subtest.
 func TestPg_A1_A1_NewReadsHideRowsAsIfAbsent(t *testing.T) {
 	t.Parallel()
 	// The as-of reads (M1-T9) with freshness verdicts and fresher alternatives
@@ -121,15 +109,18 @@ func TestPg_A1_A1_NewReadsHideRowsAsIfAbsent(t *testing.T) {
 			t.Fatal("no object was ever visible to the reader: the differential compared nothing")
 		}
 	})
-	for _, p := range []struct{ name, ticket, missing string }{
-		{"measurement context", "ENG-2325 (M1-T7)", "no measurement context on observations yet"},
-		{"characteristic evaluations", "ENG-2327 (M1-T8)", "no characteristic evaluations yet"},
-		{"coverage reads", "ENG-2326 (M1-T13)", "no coverage read for a reader yet"},
-		{"decimal values and sums", "ENG-2323 (M1-T5)", "no decimal value type yet"},
+	// The reads the M1 feature tickets added (asof_a1_features_pg_test.go):
+	// measurement context on object reads and the query plane's instrument
+	// filter (M1-T7), characteristic evaluations beside the values they
+	// judge (M1-T8), the pre-connection mark history coverage puts on
+	// event-window answers (M1-T13), and decimal values with exact sums
+	// (M1-T5).
+	for _, f := range []struct{ name, feature string }{
+		{"measurement context", a1fMeasurement},
+		{"characteristic evaluations", a1fConformance},
+		{"coverage reads", a1fCoverage},
+		{"decimal values and sums", a1fDecimal},
 	} {
-		t.Run(p.name, func(t *testing.T) {
-			m1PendingPg(t, p.ticket, p.missing)
-			t.Fatalf("ADR-0161 A1: %s", p.missing)
-		})
+		t.Run(f.name, func(t *testing.T) { runA1Feature(t, f.feature) })
 	}
 }

@@ -68,6 +68,14 @@ func newAOEnv(t *testing.T, nss ...string) *aoEnv {
 // newAOEnvConns is newAOEnv with a pool of conns connections.
 func newAOEnvConns(t *testing.T, conns int32, nss ...string) *aoEnv {
 	t.Helper()
+	return newAOEnvDoc(t, conns, domain.OntologyDoc{Kinds: aoKinds(), Relations: aoRelations()},
+		[]string{"objects_aoorder", "objects_aocust"}, nss...)
+}
+
+// newAOEnvDoc is newAOEnvConns over another ontology: tables are its typed
+// object tables, cleaned per namespace with the shared history tables.
+func newAOEnvDoc(t *testing.T, conns int32, doc domain.OntologyDoc, tables []string, nss ...string) *aoEnv {
+	t.Helper()
 	pool, ctx := pgPoolIn(t, "asof_"+strings.ReplaceAll(nss[0], "-", "_")+"_test", conns)
 	clean := func(ns string) {
 		bg := context.Background()
@@ -82,10 +90,11 @@ func newAOEnvConns(t *testing.T, conns int32, nss ...string) *aoEnv {
 			`DELETE FROM resolutions WHERE namespace_id = $1`,
 			`DELETE FROM knowledge_items WHERE namespace_id = $1`,
 			`DELETE FROM evidence WHERE namespace_id = $1`,
-			`DELETE FROM objects_aoorder WHERE namespace_id = $1`,
-			`DELETE FROM objects_aocust WHERE namespace_id = $1`,
 		} {
 			_, _ = pool.Exec(bg, q, ns) // best-effort cleanup of a test namespace (the table may not exist yet)
+		}
+		for _, tbl := range tables {
+			_, _ = pool.Exec(bg, `DELETE FROM `+tbl+` WHERE namespace_id = $1`, ns) // best-effort, as above
 		}
 	}
 	for _, ns := range nss {
@@ -96,7 +105,7 @@ func newAOEnvConns(t *testing.T, conns int32, nss ...string) *aoEnv {
 			clean(ns)
 		}
 	})
-	o, err := ontology.Load(ctx, pool, domain.OntologyDoc{Kinds: aoKinds(), Relations: aoRelations()}, nil)
+	o, err := ontology.Load(ctx, pool, doc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
