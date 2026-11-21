@@ -49,7 +49,9 @@ type AddressedHub struct {
 	relationships ApprovalRelationships
 	// access is the approver fence for bound (per-action) approvals
 	// (ADR-0169 A1); nil ⇒ a bound request fails closed.
-	access      ApprovalAccess
+	access ApprovalAccess
+	// areaOwners resolve the area_owner rule, per action class (SetAreaOwners).
+	areaOwners  map[string]ApprovalAreaOwners
 	toolTimeout time.Duration
 	consent     time.Duration
 	sweepEvery  time.Duration
@@ -229,6 +231,7 @@ func NewAddressedHub(cfg AddressedHubConfig) *AddressedHub {
 		waiters:       map[string][]chan ApprovalItem{},
 		subs:          map[int]*approvalSub{},
 		handlers:      map[string]ApprovalHandler{},
+		areaOwners:    map[string]ApprovalAreaOwners{},
 		recoverers:    map[string]ApprovalRecoverer{},
 		local:         map[string]bool{},
 		actions:       cfg.ActionRecords,
@@ -322,6 +325,57 @@ func (h *AddressedHub) SetRelationships(r ApprovalRelationships) {
 	h.mu.Lock()
 	h.relationships = r
 	h.mu.Unlock()
+}
+
+// SetAreaOwners installs the area_owner resolver for one action class
+// (ADR-0165 D6). Tier-1 replace-one per class, called by the plugin that owns
+// the class at Build, before it raises anything; nil removes it. Without one an
+// area_owner rule of that class is unsatisfiable, and a request whose only
+// rules are area_owner fails closed at raise.
+func (h *AddressedHub) SetAreaOwners(class string, r ApprovalAreaOwners) {
+	class = strings.TrimSpace(class)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if r == nil {
+		delete(h.areaOwners, class)
+		return
+	}
+	h.areaOwners[class] = r
+}
+
+// areaOwner resolves the owner of the item's area; ok=false when no resolver is
+// installed for its class, the resolver errs or names no person (fail closed).
+func (h *AddressedHub) areaOwner(ctx context.Context, it ApprovalItem) (PrincipalRef, bool) {
+	h.mu.Lock()
+	r := h.areaOwners[it.ActionClass]
+	h.mu.Unlock()
+	if r == nil {
+		return PrincipalRef{}, false
+	}
+	owner, ok, err := r.AreaOwner(ctx, it)
+	if err != nil {
+		h.logger.Warn("approvals: area owner not resolved; the area_owner rule addresses nobody", "event", "approval_area_owner_error",
+			"approval", it.ID, "class", it.ActionClass, "object", it.Object, "err", err)
+		return PrincipalRef{}, false
+	}
+	if !ok || owner.IsZero() || !personish(owner.Kind) {
+		return PrincipalRef{}, false
+	}
+	return owner, true
+}
+
+// onlyUnresolvableAreaOwner reports whether every rule is area_owner and no
+// resolver is installed for the item's class: nobody could ever answer.
+func (h *AddressedHub) onlyUnresolvableAreaOwner(it ApprovalItem) bool {
+	for _, r := range it.Rules {
+		if r.Kind != ApprovalRuleAreaOwner {
+			return false
+		}
+	}
+	h.mu.Lock()
+	r := h.areaOwners[it.ActionClass]
+	h.mu.Unlock()
+	return len(it.Rules) > 0 && r == nil
 }
 
 // HandleKind registers the effect of an ASYNC kind. Later registrations replace.
@@ -536,6 +590,11 @@ func (h *AddressedHub) raise(ctx context.Context, req ApprovalRequest, async boo
 	}
 	if len(it.Rules) == 0 {
 		return h.failClosed(ctx, it, ApprovalUnroutable, "no approval rule covers action class "+it.ActionClass)
+	}
+	if h.onlyUnresolvableAreaOwner(it) {
+		return h.failClosed(ctx, it, ApprovalUnroutable,
+			"the approver rule ("+it.RuleSummary()+") needs the owner of the area of "+it.Object+
+				", and nothing resolves area owners for action class "+it.ActionClass)
 	}
 	if h.onlyUnresolvableRelationships(it) {
 		return h.failClosed(ctx, it, ApprovalNeedsHierarchy,
@@ -1111,6 +1170,10 @@ func (h *AddressedHub) answerable(ctx context.Context, it ApprovalItem, by Appro
 			}
 		case ApprovalRuleOperator:
 			if by.HasRole(ApprovalRoleOperator) {
+				return true, ""
+			}
+		case ApprovalRuleAreaOwner:
+			if owner, ok := h.areaOwner(ctx, it); ok && SamePerson(by.Principal, owner) {
 				return true, ""
 			}
 		case ApprovalRuleRelationship:

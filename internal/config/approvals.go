@@ -22,7 +22,9 @@ type ApprovalsConfig struct {
 	// shipped row replaces it; a new class is added. Class "*" is the fallback.
 	// approvers is any-of: "self", "operator", "person:<id>", "role:<name>",
 	// "relationship:<relation>" (resolved by the stage-2 hierarchy; fails
-	// closed with state needs_hierarchy until one is installed).
+	// closed with state needs_hierarchy until one is installed), "area_owner"
+	// (the owner of the area of the item's object, resolved by the plugin that
+	// owns the class; unsatisfiable without one).
 	Rules []ApprovalRuleConfig `json:"rules,omitempty"`
 	// NeverSelfApprovable lists action classes no person may approve for
 	// themself. Absent ⇒ the shipped list (public_record_release, payment).

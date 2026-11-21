@@ -44,10 +44,18 @@ const (
 	// beneficiary (Value = relation, e.g. "supervisor"). Resolved only by an
 	// installed ApprovalRelationships (stage 2); otherwise unsatisfiable.
 	ApprovalRuleRelationship ApprovalRuleKind = "relationship"
+	// ApprovalRuleAreaOwner: the owner of the area the request's object belongs
+	// to (ADR-0165 D6: a model activation goes to the owner of the model's
+	// area). Resolved at answer time by the ApprovalAreaOwners the plugin that
+	// owns the action class installed (AddressedHub.SetAreaOwners), from its own
+	// record of the object — never from what the raiser wrote on the item. With
+	// no resolver for the class, or a resolver error, it is unsatisfiable.
+	ApprovalRuleAreaOwner ApprovalRuleKind = "area_owner"
 )
 
 // ApprovalRule is one approver rule. Rendered (and configured) as "self",
-// "operator", "person:<id>", "role:<name>" or "relationship:<relation>".
+// "operator", "area_owner", "person:<id>", "role:<name>" or
+// "relationship:<relation>".
 type ApprovalRule struct {
 	Kind  ApprovalRuleKind
 	Value string
@@ -67,7 +75,7 @@ func ParseApprovalRule(s string) (ApprovalRule, error) {
 	kind, value, _ := strings.Cut(s, ":")
 	r := ApprovalRule{Kind: ApprovalRuleKind(strings.TrimSpace(kind)), Value: strings.TrimSpace(value)}
 	switch r.Kind {
-	case ApprovalRuleSelf, ApprovalRuleOperator:
+	case ApprovalRuleSelf, ApprovalRuleOperator, ApprovalRuleAreaOwner:
 		if r.Value != "" {
 			return ApprovalRule{}, fmt.Errorf("approval rule %q takes no value", s)
 		}
@@ -76,7 +84,7 @@ func ParseApprovalRule(s string) (ApprovalRule, error) {
 			return ApprovalRule{}, fmt.Errorf("approval rule %q needs a value (%s:<name>)", s, r.Kind)
 		}
 	default:
-		return ApprovalRule{}, fmt.Errorf("unknown approval rule kind in %q (want self|operator|person:<id>|role:<name>|relationship:<relation>)", s)
+		return ApprovalRule{}, fmt.Errorf("unknown approval rule kind in %q (want self|operator|area_owner|person:<id>|role:<name>|relationship:<relation>)", s)
 	}
 	return r, nil
 }
@@ -257,6 +265,17 @@ type ApprovalPolicy interface {
 // ("needs hierarchy").
 type ApprovalRelationships interface {
 	Approvers(ctx context.Context, beneficiary PrincipalRef, relation string) ([]string, error)
+}
+
+// ApprovalAreaOwners resolves the area_owner rule for one action class: the
+// person who owns the area of the item's object (ADR-0165 D6). The plugin that
+// raises the class installs it (AddressedHub.SetAreaOwners) and answers from its
+// own record of the object (e.g. the model registry for "model/<id>"), so the
+// approver follows the area's current owner, not a name copied onto the item.
+// ok=false when the object names no person as owner: the rule is then
+// unsatisfiable (fail closed), like an error.
+type ApprovalAreaOwners interface {
+	AreaOwner(ctx context.Context, item ApprovalItem) (owner PrincipalRef, ok bool, err error)
 }
 
 // ConfigApprovalPolicy is the OSS default ApprovalPolicy over ApprovalPolicyConfig.
