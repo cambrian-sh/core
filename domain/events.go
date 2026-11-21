@@ -384,6 +384,11 @@ type TypedRowTransactor interface {
 // (errors.As still finds it).
 type TypedRowTx interface {
 	TypedRowWriter
+	// OntologyChangeRecorder: the ontology change events of the objects this
+	// transaction's rows changed, written to the outbox in the transaction
+	// (ADR-0168 D1). Part of the transaction on purpose — a writer cannot
+	// emit them anywhere else.
+	OntologyChangeRecorder
 	// Exec runs one statement and returns the number of rows it affected.
 	Exec(ctx context.Context, sql string, args ...any) (rowsAffected int64, err error)
 	// Query runs one statement and calls row once per result row with a scan

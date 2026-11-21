@@ -196,7 +196,39 @@ func (s *PgKnowledgeStore) putItemTx(ctx context.Context, tx pgx.Tx, reg *domain
 			return "", false, err
 		}
 	}
+	if err := s.emitKnowledgeChange(ctx, tx, reg, ns, gotID, item); err != nil {
+		return "", false, err
+	}
 	return domain.KnowledgeItemID(gotID), true, nil
+}
+
+// emitKnowledgeChange writes the ontology change event of a newly stored
+// knowledge item, in its transaction (ADR-0168 D1). A proposal candidate is
+// not knowledge yet (its commit is the change) and an entity id with no kind
+// stem is no ontology object: neither emits.
+func (s *PgKnowledgeStore) emitKnowledgeChange(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns, itemID string, item domain.KnowledgeItem) error {
+	if strings.HasPrefix(item.SourceRef, domain.KnowledgeProposalSourceRefPrefix) {
+		return nil
+	}
+	kind, err := ontologyKindOf(s.kinds, ns, item.EntityID)
+	if errors.Is(err, errNoKindStem) {
+		return nil
+	}
+	props := make([]string, 0, len(item.Values))
+	for _, v := range item.Values {
+		props = append(props, v.Predicate)
+	}
+	return insertOntologyEvents(ctx, tx, []domain.OntologyChangeEvent{{
+		Key:               domain.OntologyEventKey("knowledge", ns, itemID),
+		NamespaceID:       ns,
+		ObjectID:          item.EntityID,
+		Kind:              kind,
+		ChangedProperties: domain.SortedProperties(props),
+		LogicalSource:     domain.OntologySourceKnowledge,
+		Origin:            domain.OntologyOriginLive,
+		EventTime:         item.AssertedAt,
+		DeclVersion:       reg.Version(),
+	}})
 }
 
 // currentResolvedItem loads the item the key's CURRENT resolution names under

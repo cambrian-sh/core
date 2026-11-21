@@ -19,8 +19,10 @@ package domain
 // assertions are the contract.
 
 import (
+	"errors"
 	"os"
 	"testing"
+	"time"
 )
 
 const a8T2 = "ENG-2513 (M7-T2 ontology change events through an outbox, ontology trigger)"
@@ -40,12 +42,75 @@ func a8Pending(t *testing.T, ticket, missing string) {
 // (live, fill, repair) (D1). The Postgres write-path halves are added by M7-T2
 // next to each writer; this test pins the event shape and origin vocabulary.
 func TestA8_I1_OntologyChangeEventShape(t *testing.T) {
-	a8Pending(t, a8T2, "no ontology change event type")
-	// Intended: a domain type (proposed name OntologyChangeEvent) with object
-	// id, kind, changed property names, logical source name, origin in
-	// exactly {live, fill, repair}, event time, learned time and declaration
-	// version; an unknown origin is refused by its validator; emission sits
-	// in the same transaction as the write (outbox), so a rolled-back write
-	// leaves no event and a committed write exactly one.
-	t.Fatal("ADR-0168 I1: no ontology change event in core")
+	// The Postgres write-path halves (one event per changed object, in the
+	// write's transaction, for typed rows, committed knowledge, approval
+	// resolution and action records) are TestPg_A8_I1_* in
+	// internal/infrastructure/postgres/ontology_outbox_pg_test.go.
+	at := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
+	ev := OntologyChangeEvent{
+		Key: OntologyEventKey("typed_row", "default", "ev_x@r1", "order/SO-1"), NamespaceID: "default",
+		ObjectID: "order/SO-1", Kind: "order", ChangedProperties: []string{"promised_date"},
+		LogicalSource: "ingress:odoo-sale-order", Origin: OntologyOriginLive,
+		EventTime: at, LearnedAt: at.Add(time.Second), DeclVersion: 7,
+	}
+	if err := ev.Validate(); err != nil {
+		t.Fatalf("a complete event is refused: %v", err)
+	}
+	// The origin vocabulary is exactly {live, fill, repair}.
+	for _, o := range []OntologyOrigin{OntologyOriginLive, OntologyOriginFill, OntologyOriginRepair} {
+		e := ev
+		e.Origin = o
+		if err := e.Validate(); err != nil {
+			t.Errorf("origin %q refused: %v", o, err)
+		}
+	}
+	for _, o := range []OntologyOrigin{"", "backfill", "replay", "LIVE"} {
+		e := ev
+		e.Origin = o
+		if err := e.Validate(); !errors.Is(err, ErrOntologyEventInvalid) {
+			t.Errorf("origin %q: %v, want ErrOntologyEventInvalid", o, err)
+		}
+	}
+	// Object, kind, logical source, key and event time are required.
+	for name, mut := range map[string]func(*OntologyChangeEvent){
+		"object": func(e *OntologyChangeEvent) { e.ObjectID = "" },
+		"kind":   func(e *OntologyChangeEvent) { e.Kind = "" },
+		"kind/":  func(e *OntologyChangeEvent) { e.Kind = "order/x" },
+		"source": func(e *OntologyChangeEvent) { e.LogicalSource = "" },
+		"key":    func(e *OntologyChangeEvent) { e.Key = "" },
+		"time":   func(e *OntologyChangeEvent) { e.EventTime = time.Time{} },
+	} {
+		e := ev
+		mut(&e)
+		if err := e.Validate(); !errors.Is(err, ErrOntologyEventInvalid) {
+			t.Errorf("missing %s: %v, want ErrOntologyEventInvalid", name, err)
+		}
+	}
+	// On the bus: the stream names the kind and the logical source, the
+	// payload carries the object, kind, changed properties (names only),
+	// logical source, origin and both clocks, and the timestamp is the
+	// learned time (a redelivery is the same signal).
+	sig := ev.Signal()
+	if sig.StreamID != "ontology/order/ingress:odoo-sale-order" {
+		t.Errorf("stream = %q", sig.StreamID)
+	}
+	if OntologyStreamID("order", "") != "ontology/order/*" {
+		t.Errorf("any-source stream = %q, want the prefix pattern", OntologyStreamID("order", ""))
+	}
+	p := sig.Payload
+	if p[OntologyPayloadObject] != "order/SO-1" || p[OntologyPayloadKind] != "order" || p[OntologyPayloadSource] != "ingress:odoo-sale-order" ||
+		p[OntologyPayloadOrigin] != "live" || p[OntologyPayloadEventTime] != at.Format(time.RFC3339Nano) ||
+		p[OntologyPayloadDeclVersion] != int64(7) || p[OntologyPayloadKey] != ev.Key {
+		t.Errorf("payload = %v", p)
+	}
+	if props, ok := p[OntologyPayloadProperties].([]any); !ok || len(props) != 1 || props[0] != "promised_date" {
+		t.Errorf("changed properties = %v", p[OntologyPayloadProperties])
+	}
+	if !sig.Timestamp.Equal(ev.LearnedAt) {
+		t.Errorf("timestamp = %v, want the learned time", sig.Timestamp)
+	}
+	// The key is deterministic (a retried write is the same event).
+	if OntologyEventKey("a", "b") != OntologyEventKey("a", "b") || OntologyEventKey("a", "b") == OntologyEventKey("ab") {
+		t.Error("event keys are not a deterministic function of their parts")
+	}
 }

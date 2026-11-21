@@ -14,6 +14,9 @@ to a landed change is a wiring regression, not a golden to regenerate.
 
 History of golden updates:
 
+- ENG-2513: `+ ontology-change-relay start=true stop=true` (lifecycles, both goldens) and
+  `Lifecycles` len 10 -> 11 (default), 11 -> 12 (all_on): the ADR-0168 D1 ontology change relay, a
+  kernel lifecycle started after the plugins' own so the reactive engine has replayed its journal.
 - ENG-2102: `+ runTrace: nil` (Kernel, default) and `+ runTrace: *runtrace.Writer`
   (Kernel, all_on): the kernel holds the run-trace file so Shutdown can close it.
 - ENG-2241: `- ArtifactOutputDir: string(set)` (ToolExecutor, both goldens): the

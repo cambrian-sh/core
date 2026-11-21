@@ -177,15 +177,43 @@ func (s *PgApprovalStore) PutApproval(ctx context.Context, it domain.ApprovalIte
 }
 
 // ResolveApproval CASes a pending item to its terminal state.
+//
+// The winning answer writes the approval's ontology change event in the same
+// transaction (ADR-0168 D1): object = the approval id, kind "approval",
+// logical source "approvals". A lost compare-and-set writes none.
 func (s *PgApprovalStore) ResolveApproval(ctx context.Context, it domain.ApprovalItem) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE approvals SET state = $2, resolved_at = $3, resolved_by = $4, choice = $5,
-		standing_id = $6, detail = $7, consumed = $8, intent = $9 WHERE id = $1 AND state = 'pending'`,
-		it.ID, string(it.State), apprNullTime(it.ResolvedAt), it.ResolvedBy, it.Choice, it.StandingID, it.Detail, it.Consumed,
-		apprEncodeIntent(it.Intent))
+	won := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE approvals SET state = $2, resolved_at = $3, resolved_by = $4, choice = $5,
+			standing_id = $6, detail = $7, consumed = $8, intent = $9 WHERE id = $1 AND state = 'pending'`,
+			it.ID, string(it.State), apprNullTime(it.ResolvedAt), it.ResolvedBy, it.Choice, it.StandingID, it.Detail, it.Consumed,
+			apprEncodeIntent(it.Intent))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return nil
+		}
+		won = true
+		at := it.ResolvedAt
+		if at.IsZero() {
+			at = time.Now().UTC()
+		}
+		return insertOntologyEvents(ctx, tx, []domain.OntologyChangeEvent{{
+			Key:               domain.OntologyEventKey("approval", it.ID, string(it.State)),
+			ObjectID:          it.ID,
+			Kind:              domain.OntologyKindApproval,
+			ChangedProperties: []string{"state"},
+			LogicalSource:     domain.OntologySourceApprovals,
+			Origin:            domain.OntologyOriginLive,
+			EventTime:         at,
+			LearnedAt:         at,
+		}})
+	})
 	if err != nil {
 		return false, fmt.Errorf("approvals: resolve: %w", err)
 	}
-	if tag.RowsAffected() == 1 {
+	if won {
 		return true, nil
 	}
 	var exists bool

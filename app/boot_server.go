@@ -434,6 +434,22 @@ func (b *kernelBuild) buildServer() error {
 		go consumer.Run(ctx)
 	}
 
+	// ADR-0168 D1: the ontology change relay. Every evidence-backed write fills
+	// the outbox in its own transaction whenever Postgres backs the substrate;
+	// the relay delivers it to the signal receiver (the premium reactive
+	// engine's durable intake; the OSS no-op receiver drains it). Not behind a
+	// flag: without the relay the outbox only grows. A lifecycle appended after
+	// the plugins' own, so it starts after the reactive engine has started and
+	// replayed its journal (a live signal before the replay registers would
+	// let the engine's cursor skip the backlog), and stops before it.
+	if substrate != nil && substrate.OntologyOutbox != nil && signalRcv != nil {
+		relay, rerr := substrate.OntologyRelay(signalRcv)
+		if rerr != nil {
+			return fmt.Errorf("ontology change relay (ADR-0168): %w", rerr)
+		}
+		b.lifecycles = append(b.lifecycles, Lifecycle{Name: "ontology-change-relay", Start: relay.Start, Stop: relay.Stop})
+	}
+
 	// ADR-0161 D11: rows written before migration 0068 get their typed-row clocks
 	// (mapping/source revision, learned_at) from a resumable background backfill.
 	// Not behind a flag: it is the second half of that migration, and no read

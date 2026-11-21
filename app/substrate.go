@@ -12,6 +12,7 @@ import (
 	"github.com/cambrian-sh/core/internal/infrastructure/postgres"
 	"github.com/cambrian-sh/core/internal/objects"
 	"github.com/cambrian-sh/core/internal/ontology"
+	"github.com/cambrian-sh/core/internal/ontologyevents"
 	"github.com/cambrian-sh/core/internal/substrate/operator"
 )
 
@@ -54,6 +55,18 @@ type Substrate struct {
 	// characteristics and their evaluations; plugins reach it as
 	// KernelServices.Conformance.
 	Conformance *postgres.PgConformanceStore
+	// OntologyOutbox is the read side of the ontology change outbox (ADR-0168
+	// D1): every evidence-backed write fills it in its own transaction, and
+	// the kernel's relay (OntologyRelay) drains it onto the signal bus.
+	OntologyOutbox *postgres.PgOntologyOutbox
+}
+
+// OntologyRelay composes the ontology change relay over this substrate's
+// outbox and the given signal receiver (ADR-0168 D1). The single
+// construction path: the kernel starts it at boot, premium's end-to-end
+// tests drive the same relay.
+func (s *Substrate) OntologyRelay(receiver domain.SignalReceiver) (*ontologyevents.Relay, error) {
+	return ontologyevents.NewRelay(s.OntologyOutbox, receiver, slog.Default())
 }
 
 // ObjectsSeam is the plugin seam over s.Objects (KernelServices.Objects): it
@@ -83,6 +96,8 @@ func NewSubstrate(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.
 		ClockBackfill: postgres.NewPgTypedRowClockBackfill(pool, slog.Default()),
 		Coverage:      postgres.NewPgSourceCoverageStore(pool),
 		Conformance:   postgres.NewPgConformanceStore(pool),
+
+		OntologyOutbox: postgres.NewPgOntologyOutbox(pool),
 	}
 	s.Query = postgres.NewPgQueryPlane(pool, s.Events, s.Knowledge, s.Evidence, s.Links, s.Entities, relations)
 	s.Objects = objects.NewReader(pool, kinds, relations)
