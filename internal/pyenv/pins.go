@@ -118,8 +118,14 @@ func Platform(goos, goarch string) (string, error) {
 		return "windows-x86_64", nil
 	case goos == "linux":
 		return "linux-" + arch + "-gnu", nil
+	case goos == "darwin" && arch == "aarch64":
+		// macOS 14 or later: the base lock's torch pin has no older arm64 wheel.
+		return "macos-aarch64", nil
 	case goos == "darwin":
-		return "macos-" + arch, nil
+		// Intel Macs are not a target (owner decision 2026-11-21, ENG-2579): the
+		// base lock pins torch 2.12.1, which publishes no macOS x86_64 wheel, so
+		// the environment could never be built there.
+		return "", fmt.Errorf("pyenv: Intel Macs (darwin/%s) are not supported: the sandbox base lock has no macOS x86_64 build", goarch)
 	}
 	return "", fmt.Errorf("pyenv: no pinned Python build for %s/%s", goos, goarch)
 }

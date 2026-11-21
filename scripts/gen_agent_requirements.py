@@ -301,6 +301,43 @@ def check_base_lock(lock_text: str, base_text: str) -> list[str]:
     return bad
 
 
+# The platforms the base lock must install on, wheels only: the pin table's
+# targets (internal/pyenv/pins.json) as uv --python-platform triples, with the
+# macOS floor the lock needs. Intel Macs are not a target (owner decision
+# 2026-11-21, ENG-2579): the torch pin publishes no macOS x86_64 wheel; macOS
+# arm64 needs macOS 14 or later for the same pin.
+DRY_RUN_PLATFORMS = {
+    "windows-x86_64": ("x86_64-pc-windows-msvc", {}),
+    "linux-x86_64-gnu": ("x86_64-manylinux_2_28", {}),
+    "linux-aarch64-gnu": ("aarch64-manylinux_2_28", {}),
+    "macos-aarch64": ("aarch64-apple-darwin", {"MACOSX_DEPLOYMENT_TARGET": "14.0"}),
+}
+
+
+def dry_run_platforms(lock_path: Path = None, run=subprocess.run) -> list[str]:
+    """Resolve the base lock for each target platform, wheels only, without
+    installing (the release-lock resolution dry run, ADR-0157 D7.4 / ADR-0164
+    D4). Returns one problem line per platform that does not resolve."""
+    uv = os.environ.get("UV") or shutil.which("uv")
+    if not uv:
+        raise SystemExit("--dry-run-platforms needs uv (set UV=<path> or put uv on PATH)")
+    lock_path = lock_path or BASE_LOCK
+    bad = []
+    with tempfile.TemporaryDirectory() as td:
+        for plat, (triple, extra_env) in DRY_RUN_PLATFORMS.items():
+            env = dict(os.environ, **extra_env)
+            res = run([uv, "pip", "compile", str(lock_path), "--python-platform", triple,
+                       "--python-version", BASE_LOCK_PYTHON, "--only-binary", ":all:", "--no-deps",
+                       "--no-header", "--no-annotate", "--no-config", "-o", str(Path(td) / (plat + ".txt"))],
+                      env=env, capture_output=True, text=True)
+            if res.returncode != 0:
+                tail = (res.stderr or res.stdout or "").strip().splitlines()[-3:]
+                bad.append(f"{plat} ({triple}): " + " | ".join(tail))
+            else:
+                print(f"ok    {plat} ({triple})")
+    return bad
+
+
 SDK_DIST = "cambrian-agent-sdk"
 # Modules the locked SDK wheel must ship: the kernel-socket channel every
 # sandboxed agent dials (ADR-0157 S2/S5).
@@ -364,7 +401,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="fail if committed files are stale")
     ap.add_argument("--base-lock", action="store_true",
                     help="regenerate agents/base.lock from agents/requirements.lock (uv, network)")
+    ap.add_argument("--dry-run-platforms", action="store_true",
+                    help="resolve agents/base.lock for every target platform, wheels only (uv, network)")
     args = ap.parse_args(argv)
+
+    if args.dry_run_platforms:
+        bad = dry_run_platforms()
+        for b in bad:
+            print("DOES NOT RESOLVE: " + b, file=sys.stderr)
+        return 1 if bad else 0
 
     if args.base_lock:
         lock_text = (AGENTS / "requirements.lock").read_text(encoding="utf-8")

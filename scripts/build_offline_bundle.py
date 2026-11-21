@@ -63,11 +63,8 @@ TARGETS = {
         "platforms": ["manylinux_2_28_aarch64", "manylinux_2_27_aarch64", "manylinux_2_24_aarch64",
                       "manylinux_2_17_aarch64", "manylinux2014_aarch64", "linux_aarch64"],
     },
-    "macos-x86_64": {
-        "env": {"sys_platform": "darwin", "platform_system": "Darwin", "os_name": "posix", "platform_machine": "x86_64"},
-        "platforms": [f"macosx_{v}_x86_64" for v in ("10_9", "10_12", "10_13", "10_14", "10_15", "11_0", "12_0", "13_0")]
-                     + ["macosx_10_9_universal2", "macosx_11_0_universal2"],
-    },
+    # No macos-x86_64: Intel Macs are not a target (owner decision 2026-11-21,
+    # ENG-2579; the base lock's torch pin has no macOS x86_64 wheel).
     "macos-aarch64": {
         "env": {"sys_platform": "darwin", "platform_system": "Darwin", "os_name": "posix", "platform_machine": "arm64"},
         "platforms": [f"macosx_{v}_arm64" for v in ("11_0", "12_0", "13_0", "14_0")]

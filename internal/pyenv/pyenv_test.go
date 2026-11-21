@@ -185,7 +185,7 @@ func TestEmbeddedPinTableCoversEveryPlatform(t *testing.T) {
 	if p.Installer.Name != "uv" || p.Installer.Version == "" {
 		t.Fatalf("installer pin: %+v", p.Installer)
 	}
-	for _, plat := range []string{"windows-x86_64", "linux-x86_64-gnu", "linux-aarch64-gnu", "macos-x86_64", "macos-aarch64"} {
+	for _, plat := range []string{"windows-x86_64", "linux-x86_64-gnu", "linux-aarch64-gnu", "macos-aarch64"} {
 		py, err := p.PythonAsset(plat)
 		if err != nil || !strings.Contains(py.Name, "install_only") || !strings.Contains(py.Name, p.Python.Version) {
 			t.Errorf("%s python asset %+v err %v", plat, py, err)
@@ -203,18 +203,26 @@ func TestEmbeddedPinTableCoversEveryPlatform(t *testing.T) {
 	if _, err := p.PythonAsset("linux-riscv64-gnu"); err == nil {
 		t.Fatal("an unpinned platform must be refused")
 	}
+	// ENG-2579 (owner decision 2026-11-21): Intel Macs are not a target; the
+	// base lock's torch pin has no macOS x86_64 wheel.
+	if _, err := p.PythonAsset("macos-x86_64"); err == nil {
+		t.Fatal("macos-x86_64 must not be pinned")
+	}
+	if _, err := p.InstallerAsset("macos-x86_64"); err == nil {
+		t.Fatal("macos-x86_64 must not have a pinned installer")
+	}
 }
 
 func TestPlatformMapping(t *testing.T) {
 	for _, c := range []struct{ goos, goarch, want string }{
 		{"windows", "amd64", "windows-x86_64"}, {"linux", "amd64", "linux-x86_64-gnu"},
-		{"linux", "arm64", "linux-aarch64-gnu"}, {"darwin", "arm64", "macos-aarch64"}, {"darwin", "amd64", "macos-x86_64"},
+		{"linux", "arm64", "linux-aarch64-gnu"}, {"darwin", "arm64", "macos-aarch64"},
 	} {
 		if got, err := Platform(c.goos, c.goarch); err != nil || got != c.want {
 			t.Errorf("Platform(%s,%s) = %q, %v; want %q", c.goos, c.goarch, got, err, c.want)
 		}
 	}
-	for _, c := range [][2]string{{"windows", "arm64"}, {"linux", "386"}, {"freebsd", "amd64"}} {
+	for _, c := range [][2]string{{"windows", "arm64"}, {"linux", "386"}, {"freebsd", "amd64"}, {"darwin", "amd64"}} {
 		if _, err := Platform(c[0], c[1]); err == nil {
 			t.Errorf("Platform(%s,%s) should be refused", c[0], c[1])
 		}
