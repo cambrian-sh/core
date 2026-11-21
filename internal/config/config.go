@@ -2400,6 +2400,10 @@ type ExecutionConfig struct {
 	// Rules are the operations brain's rule budgets (ADR-0163 D7, ENG-2355).
 	Rules RulesConfig `json:"rules"`
 
+	// Methods is the one sandboxed Python run's limits and queue (ADR-0164 D4,
+	// ENG-2358): decision-grade methods and exploratory code (methods.go).
+	Methods MethodsConfig `json:"methods"`
+
 	// Retention is how long rows nothing else prunes are kept (ENG-128): operator
 	// audit 365 days by default, derived/cache tables opt-in (retention.go).
 	Retention RetentionConfig `json:"retention"`
@@ -4063,6 +4067,19 @@ func DefaultConfig() *Config {
 				DrainerSliceTasks: 64,   // ENG-2169
 				DrainerWorkers:    4,    // ENG-2169
 			},
+			Methods: MethodsConfig{ // ADR-0164 D4, ENG-2358
+				CPUTimeSec:     300,
+				WallClockSec:   600,
+				MemoryMB:       2048,
+				MaxProcesses:   8,
+				MaxTasks:       64,
+				ScratchMB:      1024,
+				MaxConcurrent:  2,
+				MaxQueued:      64,
+				MaxInputFiles:  32,
+				MaxInputBytes:  256 << 20,
+				MaxOutputBytes: 8 << 20,
+			},
 			Rules: RulesConfig{ // ADR-0163 D7, ENG-2355
 				MaxEstimatedCost:        1_000_000,
 				MaxCost:                 1_000_000,
@@ -4823,6 +4840,9 @@ func (c *ExecutionConfig) Validate() *ConfigError {
 	}
 	if p := c.Pipelines; p.DrainerSliceTasks < 0 || p.DrainerSliceTasks > 100000 || p.DrainerWorkers < 0 || p.DrainerWorkers > 64 {
 		errs = append(errs, "pipelines: drainer_slice_tasks must be in [0, 100000] and drainer_workers in [0, 64] (0 uses the default / serial)")
+	}
+	if msg := c.Methods.validate(); msg != "" {
+		errs = append(errs, msg)
 	}
 	if r := c.Rules; r.EvaluationTimeoutMs < 0 || r.MaxInputs < 0 || r.MaxWindowPoints < 0 || r.MaxFanOut < 0 ||
 		r.MaxTextLength < 0 || r.MaxEvaluationsPerMinute < 0 {

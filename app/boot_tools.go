@@ -441,6 +441,11 @@ func (b *kernelBuild) buildToolExecutor() error {
 	if cambrianServer.Ledger != nil && b.runLedger != nil {
 		b.runLedger.bind(cambrianServer.Ledger.Writer)
 	}
+	// ADR-0164 D4: the sandboxed Python run stages ledger-id inputs through the
+	// ENFORCED reader (the caller's predicate on ctx; forbidden = absent).
+	if cambrianServer.Ledger != nil && b.methodsLedger != nil {
+		b.methodsLedger.bind(cambrianServer.Ledger.Reader)
+	}
 	// Effect-checked dispatch (T-20261106-kernel-does-not-check-that-a-declared): an
 	// agent's effects are derived from the tools the executor would let it call
 	// (grants × profile ceiling × live registry), so routing and enforcement read one

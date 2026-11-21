@@ -32,6 +32,9 @@ History of golden updates:
 - ENG-2232: `+ freeQueryOpen: false` (ToolExecutor, both goldens), the free-query
   guard's constructor control (ToolExecutorControls.FreeQueryOpen), false because
   execution.tools.free_query.require_explicit_grant defaults to true.
+- ENG-2358: `+ SandboxedPythonRun: *pyrun.Runner` (KernelServices, both goldens), the
+  one sandboxed Python run (ADR-0164 D4) composed by `app/sandboxed_python_run.go`
+  from the managed Python env, the tiered sandbox and the staged-inputs stager.
 - ENG-2355: `+ RuleBudgets: app.RuleBudgets` (KernelServices, both goldens), mirroring
   execution.rules (ADR-0163 D7) with its defaults for the premium rule store and runner.
 - ENG-2169: `+ PipelineDrainerSliceTasks: int=64` and `+ PipelineDrainerWorkers: int=4`

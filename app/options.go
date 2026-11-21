@@ -596,6 +596,14 @@ type KernelServices struct {
 	// Record fails with domain.ErrRunLedgerUnavailable. Never nil.
 	RunLedger domain.LedgerWriter
 
+	// SandboxedPythonRun is the kernel's one sandboxed Python run (ADR-0164 D4,
+	// ENG-2358): decision-grade methods and exploratory analysis code, offline,
+	// at a kernel-only tier that refuses on a host that cannot enforce it, under
+	// execution.methods' per-run limits and bounded queue, inputs only as a
+	// staged snapshot. Never nil: a kernel without a managed Python environment
+	// refuses every run with the reason.
+	SandboxedPythonRun domain.SandboxedPythonRun
+
 	// Events is the substrate's typed event/observation boundary (ADR-0108 D2):
 	// point lookups and history over stored rows, exact, nothing embedded.
 	// nil when no Postgres is configured.

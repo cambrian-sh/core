@@ -121,6 +121,7 @@ type kernelBuild struct {
 	deadLetterRetrier  *deadLetterRetrierHolder
 	principalDirectory *principalDirectoryHolder
 	runLedger          *runLedgerHolder
+	methodsLedger      *ledgerReaderHolder
 	ownedTurns         *ownedTurnRunner
 	credSeams          *credentialSeams
 	memIngestor        *kernelMemoryIngestor

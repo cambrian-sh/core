@@ -323,6 +323,7 @@ PipelineDrainerWorkers: int=4
 RuleBudgets: app.RuleBudgets
 RuleEvaluator: domain.FailClosedRuleEvaluator
 RunLedger: *app.runLedgerHolder
+SandboxedPythonRun: *pyrun.Runner
 Events: *postgres.PgEventStore
 Entities: *postgres.PgEntityStore
 Links: *postgres.PgLinkStore

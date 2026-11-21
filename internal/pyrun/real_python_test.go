@@ -1,0 +1,153 @@
+package pyrun
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/pyenv"
+	"github.com/cambrian-sh/core/internal/sandbox"
+)
+
+// TestE2E_RealCPython runs the real bootstrap on a real CPython through the
+// real sandbox (ADR-0164 D4, ENG-2358): the audit hook reports the connection
+// attempt, the attempt fails (offline), the script reads its staged input and
+// parameters, the thread variables are 1, and its typed outputs validate.
+//
+//	CAMBRIAN_PYRUN_PYTHON_HOME=<a CPython 3.12+ installation> go test -run RealCPython ./internal/pyrun/
+//
+// On Windows the installation's interpreter, DLLs and standard library (not
+// site-packages) are copied into a fresh folder that first gets the agents'
+// runtime read grant — what pyenv does for a managed generation (ADR-0157
+// D7.7.5) — so the AppContainer can read it. Elsewhere the installation is
+// used where it is.
+func TestE2E_RealCPython(t *testing.T) {
+	home := os.Getenv("CAMBRIAN_PYRUN_PYTHON_HOME")
+	if home == "" {
+		t.Skip("set CAMBRIAN_PYRUN_PYTHON_HOME to a CPython 3.12+ installation")
+	}
+	interp := realInterpreter(t, home)
+	env := newE2E(t, interp, nil)
+	addr, stop := listen(t)
+	defer stop()
+	host, port, _ := strings.Cut(addr, ":")
+	src := `import json, os, socket
+inputs = os.environ["CAMBRIAN_INPUTS"]
+with open(os.path.join(inputs, "parameters.json"), encoding="utf-8") as f:
+    params = json.load(f)
+with open(os.path.join(inputs, "series.csv"), encoding="utf-8") as f:
+    rows = [l for l in f.read().splitlines()[1:] if l]
+vals = [float(r.split(",")[1]) for r in rows]
+connected = True
+try:
+    s = socket.create_connection(("` + host + `", ` + port + `), timeout=3)
+    s.close()
+except OSError:
+    connected = False
+out = {"mean": sum(vals) / len(vals), "n": len(vals), "alpha": params["alpha"],
+       "connected": connected, "threads": os.environ.get("OPENBLAS_NUM_THREADS", "") + os.environ.get("OMP_NUM_THREADS", "")}
+with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", encoding="utf-8") as f:
+    json.dump(out, f)
+`
+	res, err := env.runner.Run(context.Background(), domain.SandboxedRunRequest{
+		Kind: domain.SandboxedRunExploratory, Label: "test:real-cpython", Script: src,
+		Files:      []domain.SandboxedRunFile{{Name: "series.csv", Data: []byte("t,v\n1,2\n2,4\n3,6\n")}},
+		Parameters: json.RawMessage(`{"alpha": 0.05}`),
+		Outputs: []domain.SandboxedOutputField{{Name: "mean", Type: "number"}, {Name: "n", Type: "integer"},
+			{Name: "alpha", Type: "number"}, {Name: "connected", Type: "boolean"}, {Name: "threads", Type: "string"}},
+	})
+	if !enforceable(t, res, err) {
+		return
+	}
+	mustSucceed(t, res, err)
+	assertKernelOnlyMechanism(t, res.Containment)
+	if string(res.Outputs["mean"]) != "4.0" || string(res.Outputs["n"]) != "3" || string(res.Outputs["threads"]) != `"11"` {
+		t.Errorf("outputs %v", res.Outputs)
+	}
+	if boolOut(t, res, "connected") {
+		t.Errorf("the real interpreter reached %s: the run must be offline", addr)
+	}
+	if len(res.NetworkAttempts) == 0 || !strings.Contains(strings.Join(res.NetworkAttempts, " "), port) {
+		t.Errorf("the audit hook did not report the attempt: %v\nstderr: %s", res.NetworkAttempts, res.Stderr)
+	}
+	assertNoRunFolders(t, env)
+}
+
+func realInterpreter(t *testing.T, home string) pyenv.Interpreter {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		for _, p := range []string{filepath.Join(home, "bin", "python3"), filepath.Join(home, "python3")} {
+			if _, err := os.Stat(p); err == nil {
+				return pyenv.Interpreter{Path: p, Home: home}
+			}
+		}
+		t.Fatalf("no python3 under %s", home)
+	}
+	dst, err := os.MkdirTemp("", "pyrunpy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dst) })
+	if err := sandbox.GrantAgentRuntimeRead(dst); err != nil {
+		t.Fatalf("grant the runtime read ACE on %s: %v", dst, err)
+	}
+	ents, err := os.ReadDir(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		n := strings.ToLower(e.Name())
+		if !e.IsDir() && (n == "python.exe" || strings.HasSuffix(n, ".dll")) {
+			copyFile(t, filepath.Join(home, e.Name()), filepath.Join(dst, e.Name()))
+		}
+	}
+	for _, d := range []string{"DLLs", "Lib"} {
+		src := filepath.Join(home, d)
+		_ = filepath.WalkDir(src, func(p string, de fs.DirEntry, err error) error {
+			if err != nil {
+				return nil //nolint:nilerr // best effort copy of a stdlib tree
+			}
+			rel, _ := filepath.Rel(src, p)
+			if de.IsDir() && (strings.EqualFold(de.Name(), "site-packages") || de.Name() == "__pycache__" ||
+				strings.EqualFold(de.Name(), "test") || strings.EqualFold(de.Name(), "idlelib") || strings.EqualFold(de.Name(), "tkinter")) {
+				return filepath.SkipDir
+			}
+			target := filepath.Join(dst, d, rel)
+			if de.IsDir() {
+				return os.MkdirAll(target, 0o755)
+			}
+			copyFile(t, p, target)
+			return nil
+		})
+	}
+	return pyenv.Interpreter{Path: filepath.Join(dst, "python.exe"), Home: dst, Granted: true}
+}
+
+func copyFile(t *testing.T, src, dst string) {
+	t.Helper()
+	in, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.Create(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
