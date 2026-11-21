@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,40 +74,63 @@ func resolutionLockKey(ns, kind, entity, actor string) int64 {
 // FULL item set via the kind's authority — never by comparing against "the prior
 // row", which is the arrival-order bug the memo forbids (§13).
 func (s *PgKnowledgeStore) PutItem(ctx context.Context, item domain.KnowledgeItem) (domain.KnowledgeItemID, bool, error) {
+	reg, err := s.checkItem(item)
+	if err != nil {
+		return "", false, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
+	gotID, inserted, err := s.putItemTx(ctx, tx, reg, item)
+	if err != nil {
+		return "", false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", false, err
+	}
+	return gotID, inserted, nil
+}
+
+// checkItem refuses an item no write path may store and returns the registry
+// it was validated against.
+func (s *PgKnowledgeStore) checkItem(item domain.KnowledgeItem) (*domain.KindRegistry, error) {
 	if item.Kind == "" || item.EntityID == "" {
-		return "", false, fmt.Errorf("knowledge put: kind and entity_id are required")
+		return nil, fmt.Errorf("knowledge put: kind and entity_id are required")
 	}
 	if item.AssertedAt.IsZero() {
 		// The resolver orders by AssertedAt; a zero value would silently lose
 		// to everything and make the "latest" word un-assertable.
-		return "", false, fmt.Errorf("knowledge put: asserted_at is required")
+		return nil, fmt.Errorf("knowledge put: asserted_at is required")
 	}
 	// ADR-0110 D2: a DECLARED kind's values must fit its declaration; the
 	// refusal names the constraint and carries domain.ErrKindRefused so async
 	// callers can tell permanent from transient.
 	reg := s.registry(item.NamespaceID)
 	if err := reg.ValidateItem(item); err != nil {
-		return "", false, err
+		return nil, err
 	}
-	entityScoped := reg.EntityScoped(item.Kind)
-	if entityScoped && item.AssertedBy == domain.ResolutionActorAll {
+	if reg.EntityScoped(item.Kind) && item.AssertedBy == domain.ResolutionActorAll {
 		// "*" is the entity row's actor column; an actor of that name would be
 		// indistinguishable from the cross-actor belief.
-		return "", false, fmt.Errorf("knowledge put: kind %q: actor %q is reserved for the entity-scoped resolution: %w",
+		return nil, fmt.Errorf("knowledge put: kind %q: actor %q is reserved for the entity-scoped resolution: %w",
 			item.Kind, domain.ResolutionActorAll, domain.ErrKindRefused)
 	}
-	ns := item.NamespaceID
-	ns = orDefaultNamespace(ns)
+	return reg, nil
+}
+
+// putItemTx is PutItem's write on tx: the erasure fence, the resolution lock,
+// the lifecycle check, the insert and the re-derivation. reg already
+// validated item. The caller commits (PutItem one item, PutItems a batch).
+func (s *PgKnowledgeStore) putItemTx(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, item domain.KnowledgeItem) (domain.KnowledgeItemID, bool, error) {
+	entityScoped := reg.EntityScoped(item.Kind)
+	ns := orDefaultNamespace(item.NamespaceID)
 	id := item.ID
 	if id == "" {
 		id = domain.KnowledgeItemID("ki_" + uuid.NewString())
 	}
-
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return "", false, err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
+	var err error
 
 	// ADR-0137 D5: an item derived from a document (a memory_fact names its source
 	// document) is written under that document's no-resurrection fence, taken BEFORE the
@@ -158,9 +183,6 @@ func (s *PgKnowledgeStore) PutItem(ctx context.Context, item domain.KnowledgeIte
 	if !inserted {
 		// Replay: the assertion is already recorded. Nothing changed, so the
 		// resolution cannot have changed either — return the existing identity.
-		if err := tx.Commit(ctx); err != nil {
-			return "", false, err
-		}
 		return domain.KnowledgeItemID(gotID), false, nil
 	}
 	if err := reg.ValidateTransition(item.Kind, current, item); err != nil {
@@ -173,9 +195,6 @@ func (s *PgKnowledgeStore) PutItem(ctx context.Context, item domain.KnowledgeIte
 		if err := s.rederive(ctx, tx, ns, item.Kind, item.EntityID, domain.ResolutionActorAll); err != nil {
 			return "", false, err
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return "", false, err
 	}
 	return domain.KnowledgeItemID(gotID), true, nil
 }
@@ -244,6 +263,18 @@ func insertItemTx(ctx context.Context, tx pgx.Tx, ns string, id domain.Knowledge
 	for _, v := range item.Values {
 		if err := insertValue(ctx, tx, gotID, v); err != nil {
 			return "", false, err
+		}
+	}
+	for i, c := range item.Citations {
+		// ADR-0166 D2: every citation names an evidence row in the only
+		// stored form (ev_<uuid>, ADR-0147 D17); a span is optional.
+		key, err := optionalEvidenceKey(c.EvidenceID)
+		if err != nil || key == nil {
+			return "", false, fmt.Errorf("knowledge item citation %d: evidence id %q: %w", i, c.EvidenceID, errors.Join(err, domain.ErrKindRefused))
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO knowledge_item_citations (item_id, ord, evidence_id, span)
+			VALUES ($1, $2, $3::text::uuid, $4)`, gotID, i, key, c.Span); err != nil {
+			return "", false, fmt.Errorf("knowledge item citation %d: %w", i, err)
 		}
 	}
 	return gotID, true, nil
@@ -594,7 +625,30 @@ func loadItems(ctx context.Context, q pgxQuerier, where string, args ...any) ([]
 			items[i].Values = append(items[i].Values, v)
 		}
 	}
-	return items, vrows.Err()
+	vrows.Close()
+	if err := vrows.Err(); err != nil {
+		return nil, err
+	}
+	// The spans each item cites (ADR-0166 D2), in the item's order.
+	crows, err := q.Query(ctx, `
+		SELECT item_id, 'ev_' || evidence_id::text, span
+		FROM knowledge_item_citations WHERE item_id = ANY($1) ORDER BY item_id, ord`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer crows.Close()
+	for crows.Next() {
+		var itemID, ev string
+		var c domain.Citation
+		if err := crows.Scan(&itemID, &ev, &c.Span); err != nil {
+			return nil, err
+		}
+		c.EvidenceID = domain.EvidenceID(ev)
+		if i, ok := pos[itemID]; ok {
+			items[i].Citations = append(items[i].Citations, c)
+		}
+	}
+	return items, crows.Err()
 }
 
 // EraseItems implements the compliance erasure (ADR-0106 addendum): delete the
@@ -666,6 +720,8 @@ func (s *PgKnowledgeStore) EraseItemsTx(ctx context.Context, tx pgx.Tx, namespac
 			WHERE k2.namespace_id = $1 AND k2.kind = $2
 			  AND (k2.entity_id = ANY($3) OR ($4 <> '' AND sv.value_entity_id = $4)
 			       OR k2.evidence_id = ANY(evidence_id_keys($5::text[]))
+			       OR EXISTS (SELECT 1 FROM knowledge_item_citations kc
+			                  WHERE kc.item_id = k2.id AND kc.evidence_id = ANY(evidence_id_keys($5::text[])))
 			       OR EXISTS (SELECT 1 FROM statement_values st
 			                  WHERE st.item_id = k2.id AND st.predicate = $6 AND st.value_text = ANY($7))))`,
 		namespace, kind, entities, sel.ValueEntityRef, evidenceIDs, sel.ValuePredicate, valueTexts)
@@ -827,4 +883,132 @@ func itemSourceDocument(item domain.KnowledgeItem) string {
 		}
 	}
 	return ""
+}
+
+var _ domain.KnowledgeBatchStore = (*PgKnowledgeStore)(nil)
+
+// PutItems writes items as PutItem would, in ONE transaction: every item or
+// none (ADR-0166 D3: a reviewed knowledge set commits atomically). The
+// resolution locks are taken in sorted key order, so two batches touching the
+// same keys cannot deadlock; the ids come back in the order of items.
+func (s *PgKnowledgeStore) PutItems(ctx context.Context, items []domain.KnowledgeItem) ([]domain.KnowledgeItemID, error) {
+	regs := make([]*domain.KindRegistry, len(items))
+	for i, it := range items {
+		reg, err := s.checkItem(it)
+		if err != nil {
+			return nil, fmt.Errorf("knowledge batch item %d (%s %s): %w", i, it.Kind, it.EntityID, err)
+		}
+		regs[i] = reg
+	}
+	order := make([]int, len(items))
+	for i := range order {
+		order[i] = i
+	}
+	lockKey := func(i int) string {
+		it := items[i]
+		actor := it.AssertedBy
+		if regs[i].EntityScoped(it.Kind) {
+			actor = domain.ResolutionActorAll
+		}
+		return strings.Join([]string{orDefaultNamespace(it.NamespaceID), it.Kind, it.EntityID, actor}, "\x1f")
+	}
+	sort.SliceStable(order, func(a, b int) bool { return lockKey(order[a]) < lockKey(order[b]) })
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after a successful commit
+	ids := make([]domain.KnowledgeItemID, len(items))
+	for _, i := range order {
+		id, _, err := s.putItemTx(ctx, tx, regs[i], items[i])
+		if err != nil {
+			return nil, fmt.Errorf("knowledge batch item %d (%s %s): %w", i, items[i].Kind, items[i].EntityID, err)
+		}
+		ids[i] = id
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// OpenBatch records b as its set's pending review (migration 0086). The
+// unique pending index decides between two concurrent reviews of one set: the
+// loser writes nothing and is told which review is pending.
+func (s *PgKnowledgeStore) OpenBatch(ctx context.Context, b domain.KnowledgeCommitBatch) error {
+	decisions, err := json.Marshal(b.Decisions)
+	if err != nil {
+		return fmt.Errorf("knowledge batch %s: decisions: %w", b.ID, err)
+	}
+	floor := b.ClassificationFloor
+	if floor == nil {
+		floor = []string{}
+	}
+	tag, err := s.pool.Exec(ctx, `INSERT INTO knowledge_commit_batches
+		(id, namespace_id, set_id, decisions, classification_floor, requested_by)
+		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+		b.ID, orDefaultNamespace(b.NamespaceID), b.SetID, decisions, floor, b.RequestedBy)
+	if err != nil {
+		return fmt.Errorf("knowledge batch %s: %w", b.ID, err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	pending, err := scanBatch(s.pool.QueryRow(ctx, batchSelect+` WHERE namespace_id = $1 AND set_id = $2 AND state = 'pending'`,
+		orDefaultNamespace(b.NamespaceID), b.SetID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		// No pending review of the set: the id itself exists (the same batch,
+		// ended). Report it as it stands.
+		got, gerr := s.GetBatch(ctx, b.ID)
+		if gerr != nil {
+			return gerr
+		}
+		return &domain.KnowledgeBatchPendingError{Pending: *got}
+	}
+	if err != nil {
+		return fmt.Errorf("knowledge batch %s: read the pending review: %w", b.ID, err)
+	}
+	return &domain.KnowledgeBatchPendingError{Pending: *pending}
+}
+
+// SetBatchApproval records the approval raised for a pending batch.
+func (s *PgKnowledgeStore) SetBatchApproval(ctx context.Context, id, approvalID string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE knowledge_commit_batches SET approval_id = $2, updated_at = now()
+		WHERE id = $1 AND state = 'pending'`, id, approvalID)
+	return err
+}
+
+// GetBatch returns one batch.
+func (s *PgKnowledgeStore) GetBatch(ctx context.Context, id string) (*domain.KnowledgeCommitBatch, error) {
+	b, err := scanBatch(s.pool.QueryRow(ctx, batchSelect+` WHERE id = $1`, id))
+	if err != nil {
+		return nil, fmt.Errorf("knowledge batch %s: %w", id, err)
+	}
+	return b, nil
+}
+
+// CloseBatch ends a pending batch; a batch already ended stays as it is.
+func (s *PgKnowledgeStore) CloseBatch(ctx context.Context, id, state, detail string) error {
+	if state != domain.KnowledgeBatchApplied && state != domain.KnowledgeBatchFailed {
+		return fmt.Errorf("knowledge batch %s: cannot close as %q", id, state)
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE knowledge_commit_batches SET state = $2, detail = $3, updated_at = now()
+		WHERE id = $1 AND state = 'pending'`, id, state, detail)
+	return err
+}
+
+const batchSelect = `SELECT id, namespace_id, set_id, decisions, classification_floor, requested_by, approval_id, state, detail
+	FROM knowledge_commit_batches`
+
+func scanBatch(row pgx.Row) (*domain.KnowledgeCommitBatch, error) {
+	var b domain.KnowledgeCommitBatch
+	var decisions []byte
+	if err := row.Scan(&b.ID, &b.NamespaceID, &b.SetID, &decisions, &b.ClassificationFloor, &b.RequestedBy,
+		&b.ApprovalID, &b.State, &b.Detail); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(decisions, &b.Decisions); err != nil {
+		return nil, fmt.Errorf("knowledge batch %s: decisions: %w", b.ID, err)
+	}
+	return &b, nil
 }

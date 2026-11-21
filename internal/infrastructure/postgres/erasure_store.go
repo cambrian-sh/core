@@ -661,7 +661,10 @@ func (s *PgErasureStore) eraseEvidenceRows(ctx context.Context, run *erasureRun,
 			}
 		}
 	}
-	if _, err := s.eraseItemsWhere(ctx, run, `ki.evidence_id = ANY(evidence_id_keys($1::text[]))`, []any{evidenceIDs},
+	// ADR-0166 D11: an item citing the evidence in any span citation joins the
+	// cascade, as one deriving from it does.
+	if _, err := s.eraseItemsWhere(ctx, run, `(ki.evidence_id = ANY(evidence_id_keys($1::text[]))
+		OR EXISTS (SELECT 1 FROM knowledge_item_citations kc WHERE kc.item_id = ki.id AND kc.evidence_id = ANY(evidence_id_keys($1::text[]))))`, []any{evidenceIDs},
 		domain.KnowledgeErasure{EvidenceIDs: evidenceIDs}); err != nil {
 		return err
 	}

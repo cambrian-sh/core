@@ -42,6 +42,20 @@ type KnowledgeItem struct {
 	ValidFrom      time.Time
 	ValidTo        time.Time
 	Values         []StatementValue
+	// Citations are the spans the item stands on (ADR-0166 D2): one or more
+	// evidence rows, each with a span reference inside it ("PFMEA!B7:B9").
+	// EvidenceID stays the item's primary evidence (the first citation's when
+	// both are set); every cited evidence id joins the ADR-0137 erasure
+	// cascade (ADR-0166 D11). Empty for an item that cites no span.
+	Citations []Citation
+}
+
+// Citation is one span a knowledge item cites: an evidence row and a span
+// reference inside it — "sheet!range" for a workbook, "" for the whole row
+// (ADR-0166 D2).
+type Citation struct {
+	EvidenceID EvidenceID `json:"evidence_id"`
+	Span       string     `json:"span,omitempty"`
 }
 
 // KnowledgeItemID identifies one knowledge item.

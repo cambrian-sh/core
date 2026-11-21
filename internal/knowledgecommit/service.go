@@ -40,10 +40,13 @@ import (
 // ErrNotProposable refuses a proposal the bridge cannot hold below a committed value.
 var ErrNotProposable = errors.New("knowledge proposal refused")
 
-// Hub is the slice of the approval hub the bridge uses.
+// Hub is the slice of the approval hub the bridge uses. Get reads a raised
+// approval back (a batch review whose approval was denied or expired frees
+// its set for the next review).
 type Hub interface {
 	Raise(ctx context.Context, req domain.ApprovalRequest) (domain.ApprovalItem, error)
 	HandleKind(kind string, fn domain.ApprovalHandler)
+	Get(ctx context.Context, id string) (domain.ApprovalItem, error)
 }
 
 // LinkWriter is the slice of the link store the bridge uses.
@@ -78,6 +81,10 @@ type Proposal struct {
 	ValidTo     time.Time
 	Negation    bool
 	EvidenceID  domain.EvidenceID
+	// Citations are the spans the candidate stands on (ADR-0166 D2): each an
+	// evidence id the proposer may read and a span inside it ("PFMEA!B7:B9").
+	// When EvidenceID is empty the first citation's evidence is the primary.
+	Citations []domain.Citation
 	// Classification is a HINT; the decision point's ClassifyWrite answer replaces it.
 	Classification []string
 	// ClientRef is the caller's idempotency key, folded into the candidate's
@@ -113,6 +120,10 @@ type Service struct {
 	authz domain.Authorizer
 	hub   Hub
 	links LinkWriter
+	// batches is the store's batch half (ADR-0166 D3): batch records and the
+	// all-or-nothing write. nil when the store has none; RequestBatchCommit
+	// then refuses.
+	batches domain.KnowledgeBatchStore
 	// evidence resolves cited evidence for the readability check (citedEvidence).
 	evidence EvidenceReader
 	now      func() time.Time
@@ -136,6 +147,11 @@ func New(store domain.KnowledgeStore, kinds domain.KindSource, a domain.Authoriz
 		logger = slog.Default()
 	}
 	s := &Service{store: store, kinds: kinds, authz: a, hub: hub, links: links, now: time.Now, logger: logger}
+	// The batch half is the same store's (one transaction writes a batch's
+	// items), so it is taken from the store rather than wired apart.
+	if bs, ok := store.(domain.KnowledgeBatchStore); ok {
+		s.batches = bs
+	}
 	for _, o := range opts {
 		o(s)
 	}
@@ -166,8 +182,19 @@ func (s *Service) Propose(ctx context.Context, by, forPerson domain.PrincipalRef
 	if err != nil {
 		return Result{}, err
 	}
+	if p.EvidenceID == "" && len(p.Citations) > 0 {
+		p.EvidenceID = p.Citations[0].EvidenceID
+	}
 	if err := s.citedEvidence(ctx, by, p.EvidenceID); err != nil {
 		return Result{}, err
+	}
+	for _, c := range p.Citations {
+		if c.EvidenceID == "" {
+			return Result{}, fmt.Errorf("%w: a citation names no evidence", ErrNotProposable)
+		}
+		if err := s.citedEvidence(ctx, by, c.EvidenceID); err != nil {
+			return Result{}, err
+		}
 	}
 	actor := by.String()
 	item := domain.KnowledgeItem{
@@ -181,6 +208,7 @@ func (s *Service) Propose(ctx context.Context, by, forPerson domain.PrincipalRef
 		ValidFrom:   p.ValidFrom,
 		ValidTo:     p.ValidTo,
 		Values:      p.Values,
+		Citations:   p.Citations,
 	}
 	item.SourceRef = domain.KnowledgeProposalSourceRefPrefix + actor + ":" + proposalHash(p)
 	if spec.Designated.Eligible(item) {
@@ -295,6 +323,9 @@ func (s *Service) Apply(ctx context.Context, it domain.ApprovalItem) error {
 	if it.State != domain.ApprovalApproved {
 		return fmt.Errorf("knowledge commit %s: item is %s, not approved", it.ID, it.State)
 	}
+	if strings.HasPrefix(it.Object, domain.KnowledgeBatchIDPrefix) {
+		return s.applyBatch(ctx, it)
+	}
 	approver := domain.ApproverActor(it.ResolvedBy)
 	if approver == "" {
 		// A standing approval names a grant, not the person who answered this one;
@@ -327,6 +358,7 @@ func (s *Service) Apply(ctx context.Context, it domain.ApprovalItem) error {
 		ValidFrom:      cand.ValidFrom,
 		ValidTo:        cand.ValidTo,
 		Values:         cand.Values,
+		Citations:      cand.Citations,
 	}
 	if !spec.Designated.Eligible(committed) {
 		// Writing it would record an approval that commits nothing — refuse loudly.
@@ -423,6 +455,13 @@ func proposalHash(p Proposal) string {
 	sort.Strings(vals)
 	parts := []string{p.Kind, p.EntityID, strings.Join(vals, "\x1d"),
 		timeKey(p.ValidFrom), timeKey(p.ValidTo), strconv.FormatBool(p.Negation), string(p.EvidenceID), p.ClientRef}
+	if len(p.Citations) > 0 { // keyed only when present, so an uncited proposal keeps its old key
+		cites := make([]string, 0, len(p.Citations))
+		for _, c := range p.Citations {
+			cites = append(cites, string(c.EvidenceID)+"\x1e"+c.Span)
+		}
+		parts = append(parts, strings.Join(cites, "\x1d"))
+	}
 	h := sha256.Sum256([]byte(strings.Join(parts, "\x1f")))
 	return hex.EncodeToString(h[:12])
 }

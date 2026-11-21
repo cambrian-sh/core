@@ -1,6 +1,9 @@
 package domain
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -49,4 +52,102 @@ func ApproverActor(resolvedBy string) string {
 		return resolvedBy
 	}
 	return UserPrincipal(resolvedBy).String()
+}
+
+// Batch commit (ADR-0166 D3, owner decision 2026-11-20): a drafted knowledge set
+// is confirmed in ONE review. The reviewer marks each candidate keep, fix (with
+// amended values) or reject; that is one hub approval of kind
+// ApprovalKindKnowledgeCommit whose Object names the batch, and the handler
+// applies every decision atomically — all committed items or none.
+
+// KnowledgeBatchIDPrefix marks an approval Object that names a batch, not a
+// single candidate.
+const KnowledgeBatchIDPrefix = "kcb_"
+
+// KnowledgeCommitAction is one candidate's decision in a batch review.
+type KnowledgeCommitAction string
+
+// The review decisions.
+const (
+	KnowledgeCommitKeep   KnowledgeCommitAction = "keep"
+	KnowledgeCommitFix    KnowledgeCommitAction = "fix"
+	KnowledgeCommitReject KnowledgeCommitAction = "reject"
+)
+
+// Valid reports whether a is one of the three decisions.
+func (a KnowledgeCommitAction) Valid() bool {
+	return a == KnowledgeCommitKeep || a == KnowledgeCommitFix || a == KnowledgeCommitReject
+}
+
+// KnowledgeCommitDecision is one candidate's decision. A fix carries the
+// reviewer's amended values (and, when set, amended citations); the committed
+// item is the amended candidate, marked "fixed" in its source ref.
+type KnowledgeCommitDecision struct {
+	Candidate KnowledgeItemID       `json:"candidate"`
+	Action    KnowledgeCommitAction `json:"action"`
+	Values    []StatementValue      `json:"values,omitempty"`
+	Citations []Citation            `json:"citations,omitempty"`
+}
+
+// Batch states.
+const (
+	KnowledgeBatchPending = "pending"
+	KnowledgeBatchApplied = "applied"
+	KnowledgeBatchFailed  = "failed"
+)
+
+// KnowledgeCommitBatch is one review of one knowledge set, recorded before its
+// approval is raised (approval arguments are not persisted, so the batch is
+// what the handler reads after a restart).
+type KnowledgeCommitBatch struct {
+	ID          string
+	NamespaceID string
+	// SetID names the knowledge set under review; one review of a set may be
+	// pending at a time.
+	SetID     string
+	Decisions []KnowledgeCommitDecision
+	// ClassificationFloor is added to every committed item's classification
+	// (narrow-only: more tags never widen who may read).
+	ClassificationFloor []string
+	RequestedBy         string
+	ApprovalID          string
+	State               string
+	Detail              string
+}
+
+// ErrKnowledgeBatchPending refuses a second review of a set whose review is
+// pending.
+var ErrKnowledgeBatchPending = errors.New("a review of this knowledge set is pending")
+
+// KnowledgeBatchPendingError names the pending review.
+type KnowledgeBatchPendingError struct {
+	Pending KnowledgeCommitBatch
+}
+
+func (e *KnowledgeBatchPendingError) Error() string {
+	ref := e.Pending.ApprovalID
+	if ref == "" {
+		ref = "batch " + e.Pending.ID
+	}
+	return fmt.Sprintf("%v: set %q (%s)", ErrKnowledgeBatchPending, e.Pending.SetID, ref)
+}
+
+func (e *KnowledgeBatchPendingError) Unwrap() error { return ErrKnowledgeBatchPending }
+
+// KnowledgeBatchStore is what the knowledge-commit bridge needs to commit a
+// batch: the batch records and an all-or-nothing write of several items.
+type KnowledgeBatchStore interface {
+	// OpenBatch records b as its set's pending review. When a review of the
+	// set is already pending it writes nothing and returns a
+	// *KnowledgeBatchPendingError naming it.
+	OpenBatch(ctx context.Context, b KnowledgeCommitBatch) error
+	// SetBatchApproval records the approval raised for a pending batch.
+	SetBatchApproval(ctx context.Context, id, approvalID string) error
+	// GetBatch returns one batch.
+	GetBatch(ctx context.Context, id string) (*KnowledgeCommitBatch, error)
+	// CloseBatch ends a pending batch as applied or failed (detail says why).
+	CloseBatch(ctx context.Context, id, state, detail string) error
+	// PutItems writes items as PutItem would, in ONE transaction: every item
+	// or none. Replays (an item whose source ref is stored) write nothing.
+	PutItems(ctx context.Context, items []KnowledgeItem) ([]KnowledgeItemID, error)
 }
