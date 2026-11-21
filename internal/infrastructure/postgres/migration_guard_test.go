@@ -3,11 +3,11 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"strconv"
 	"testing"
-	"time"
+
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
 
 	"github.com/cambrian-sh/core/internal/config"
 	"github.com/cambrian-sh/core/internal/migrate"
@@ -41,7 +41,7 @@ func TestNewPgVectorAdapter_ProtectedDBWithPendingMigrations_RefusesBeforeAnyWri
 		t.Fatalf("connect PG_TEST_DSN: %v", err)
 	}
 	defer func() { _ = server.Close(ctx) }() // best-effort close
-	name := fmt.Sprintf("cambrian_test_guard_%d", time.Now().UnixNano())
+	name := pgscratch.UniqueDatabaseName("cambrian_test_guard")
 	if _, err := server.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatalf("create scratch database: %v", err)
 	}

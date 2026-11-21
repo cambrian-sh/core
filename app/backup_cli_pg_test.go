@@ -10,7 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -41,7 +42,7 @@ func TestBackupCLI_RunVerifyDrill_EndToEnd_Pg(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db := fmt.Sprintf("cambrian_backup_cli_e2e_%d", time.Now().UnixNano()%1_000_000_000)
+	db := pgscratch.UniqueDatabaseName("cambrian_backup_cli_e2e")
 	admin := func(sql string) {
 		c := cc.Copy()
 		c.Database = "postgres"

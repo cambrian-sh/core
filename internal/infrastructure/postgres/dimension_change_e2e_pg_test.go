@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
+
 	"github.com/jackc/pgx/v5"
 
 	"github.com/cambrian-sh/core/domain"
@@ -39,7 +41,7 @@ func dimScratchDB(t *testing.T) func(dims int) *config.Config {
 		t.Fatalf("connect PG_TEST_DSN: %v", err)
 	}
 	defer admin.Close(ctx)
-	name := fmt.Sprintf("cambrian_test_dimchange_%d", time.Now().UnixNano())
+	name := pgscratch.UniqueDatabaseName("cambrian_test_dimchange")
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatalf("create scratch database: %v", err)
 	}

@@ -3,12 +3,13 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
 
 	"github.com/jackc/pgx/v5"
 
@@ -35,7 +36,7 @@ func bareScratchDB(t *testing.T) (*config.Config, func(q string) bool) {
 		t.Fatalf("connect PG_TEST_DSN: %v", err)
 	}
 	defer admin.Close(ctx)
-	name := fmt.Sprintf("cambrian_test_noext_%d", time.Now().UnixNano())
+	name := pgscratch.UniqueDatabaseName("cambrian_test_noext")
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatalf("create scratch database: %v", err)
 	}

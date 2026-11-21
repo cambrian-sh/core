@@ -212,6 +212,9 @@ func scratchDatabase(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A unique name per call: two processes running this test at once (two commit
+	// gates) must not create, or drop, each other's database (ENG-2581).
+	name = UniqueDatabaseName(name)
 	ident := pgx.Identifier{name}.Sanitize()
 	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+ident+" WITH (FORCE)"); err != nil {
 		t.Fatal(err)

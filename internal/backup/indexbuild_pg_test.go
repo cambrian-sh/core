@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -38,8 +39,7 @@ func TestRestore_HNSWRebuildOnSmallShm_EndToEnd_Pg(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stamp := time.Now().UnixNano() % 1_000_000_000
-	role := fmt.Sprintf("cambrian_shm_e2e_%d", stamp)
+	role := pgscratch.UniqueDatabaseName("cambrian_shm_e2e")
 	prefix := role
 	adminExec := func(sql string) {
 		t.Helper()

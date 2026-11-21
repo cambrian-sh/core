@@ -9,6 +9,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
+
 	"github.com/cambrian-sh/core/internal/config"
 	"github.com/cambrian-sh/core/internal/migrate"
 	"github.com/jackc/pgx/v5"
@@ -43,7 +45,7 @@ func TestPg_MigrationLock_KernelBootsRaceMigrateUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close(ctx)
-	name := fmt.Sprintf("cambrian_test_miglock_e2e_%d", time.Now().UnixNano())
+	name := pgscratch.UniqueDatabaseName("cambrian_test_miglock_e2e")
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}

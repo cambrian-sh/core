@@ -9,7 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -53,7 +54,7 @@ func newPgEnv(t *testing.T) *pgEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &pgEnv{admin: cc, prefix: fmt.Sprintf("cambrian_backup_e2e_%d", time.Now().UnixNano()%1_000_000_000),
+	return &pgEnv{admin: cc, prefix: pgscratch.UniqueDatabaseName("cambrian_backup_e2e"),
 		pg: backup.PG{Host: cc.Host, Port: fmt.Sprint(cc.Port), User: cc.User, Password: cc.Password, Container: container}}
 }
 

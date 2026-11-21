@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
 
 	"github.com/jackc/pgx/v5"
 
@@ -71,7 +72,7 @@ func retrievalScratchConfig(t *testing.T) *config.Config {
 		t.Fatalf("connect PG_TEST_DSN: %v", err)
 	}
 	defer admin.Close(ctx)
-	name := fmt.Sprintf("cambrian_test_eng1320_%d", time.Now().UnixNano())
+	name := pgscratch.UniqueDatabaseName("cambrian_test_eng1320")
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
 		t.Fatalf("create scratch database: %v", err)
 	}

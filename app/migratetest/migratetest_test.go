@@ -2,12 +2,12 @@ package migratetest
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
-	"time"
+
+	"github.com/cambrian-sh/core/internal/testing/pgscratch"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -45,7 +45,7 @@ func TestPg_ApplyLane(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close(ctx)
-	name := fmt.Sprintf("cambrian_test_migratetest_%d", time.Now().UnixNano())
+	name := pgscratch.UniqueDatabaseName("cambrian_test_migratetest")
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
