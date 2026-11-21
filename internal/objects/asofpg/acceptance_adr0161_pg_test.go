@@ -7,6 +7,7 @@ package asofpg_test
 // (asof_pg_test.go), so they run under `make test-pg` and pgtestgate.
 
 import (
+	"context"
 	"os"
 	"reflect"
 	"testing"
@@ -34,8 +35,9 @@ func m1PendingPg(t *testing.T, ticket, missing string) {
 //
 // The history is written through the REAL stores (PgEventStore, PgLinkStore)
 // and read through the REAL reader; the model (asof_r1_pg_test.go) is a pure Go
-// replay sampled at op boundaries. Erasure is M1-T12's (ENG-2336): its
-// subtest stays pending until the erased-input report exists.
+// replay sampled at op boundaries. The erasure case (M1-T12, ENG-2336) erases
+// part of the evidence through the real ADR-0137 store and checks the
+// erased-input report (asof_r1_erasure_pg_test.go).
 func TestPg_A1_R1_AsOfEqualsReplayForRandomHistories(t *testing.T) {
 	if _, ok := reflect.TypeOf(domain.ObjectsQuery{}).FieldByName("AsOf"); !ok {
 		t.Fatal("ADR-0161 R1: domain.ObjectsQuery has no AsOf")
@@ -50,8 +52,16 @@ func TestPg_A1_R1_AsOfEqualsReplayForRandomHistories(t *testing.T) {
 		})
 	})
 	t.Run("erasure", func(t *testing.T) {
-		m1PendingPg(t, "ENG-2336 (M1-T12)", "erased inputs are not yet reported as erased in as-of answers")
-		t.Fatal("ADR-0161 R1/D12: no erased-input report in as-of answers")
+		ns := "ao-r1e"
+		e := newAOEnv(t, ns)
+		t.Cleanup(func() {
+			_, _ = e.pool.Exec(context.Background(), `DELETE FROM typed_row_erasures WHERE namespace_id = $1`, ns) // best-effort cleanup of the test namespace
+		})
+		round := 0
+		rapid.Check(t, func(rt *rapid.T) {
+			round++
+			runR1Erasure(rt, e, ns, round)
+		})
 	})
 }
 

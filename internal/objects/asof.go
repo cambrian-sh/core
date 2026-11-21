@@ -269,10 +269,22 @@ func (r *Reader) GetAsOf(ctx context.Context, scope *domain.TagPredicate, namesp
 			}
 		}
 		st := assemble(spec, reg, rels, ns, entityID, raws[0], a, overwritten)
+		// ADR-0161 D12: the inputs the view admitted at T that were erased since.
+		erased, err := readErasedInputs(ctx, tx, scope, ns, entityID, a)
+		if err != nil {
+			return err
+		}
 		if !st.Exists {
-			return domain.ErrObjectNotFound
+			if len(erased) == 0 {
+				return domain.ErrObjectNotFound
+			}
+			// Everything the reader could have seen at T was erased: the
+			// answer is the report, not "never existed".
+			view = domain.ObjectView{EntityID: entityID, Kind: spec.Kind, Namespace: ns, ErasedInputs: erased}
+			return nil
 		}
 		view = st.View
+		view.ErasedInputs = erased
 		if view.Series, err = readSeriesSection(ctx, tx, scope, spec, ns, entityID, a.View, a.At); err != nil {
 			return err
 		}

@@ -77,6 +77,11 @@ func (h lcObjectsHandler) Execute(ctx context.Context, call domain.ToolCall) ([]
 //     the reader and through ledger_get — while the O2 entry does not.
 //  4. as_of(observed, T1) reproduces the cited read (999); as_of(reconstructed,
 //     T1) gives the corrected value (99), labelled reconstructed.
+//  5. ADR-0161 E5's erasure case (D12, M1-T12): one of the read's inputs (O1's
+//     status, its own evidence) is erased through the real ADR-0137 store;
+//     as_of(observed, T1) still reproduces the other input exactly and reports
+//     the erased one as erased (kind, property, source — never its value), in
+//     both views; the retirement history of an erased row goes with it.
 func TestPg_E2E_LedgerAsOfCitationsAndInputsRepaired(t *testing.T) {
 	pool, ctx := pgscratch.Pool(t, "kernel_ledger_cite_pg_test", pgscratch.Options{Shadow: true,
 		Migrations: []string{"0040_ontology_declarations.sql", "0041_ontology_drafts.sql"}})
@@ -84,6 +89,8 @@ func TestPg_E2E_LedgerAsOfCitationsAndInputsRepaired(t *testing.T) {
 		bg := context.Background()
 		for _, q := range []string{
 			`DELETE FROM ledger_entries WHERE writer LIKE '%` + lcAgent + `%'`,
+			`DELETE FROM typed_row_erasures WHERE namespace_id = $1`,
+			`DELETE FROM memory_erasures WHERE principal = 'lc-operator'`,
 			`DELETE FROM typed_row_retirement_log WHERE namespace_id = $1`,
 			`DELETE FROM typed_row_retirements WHERE namespace_id = $1`,
 			`DELETE FROM observations WHERE namespace_id = $1`,
@@ -99,7 +106,7 @@ func TestPg_E2E_LedgerAsOfCitationsAndInputsRepaired(t *testing.T) {
 	clean()
 	t.Cleanup(clean)
 	onto, err := ontology.Load(ctx, pool, domain.OntologyDoc{Kinds: []domain.KindSpec{{Kind: lcKind, Table: true,
-		Predicates: map[string]domain.ValueSpec{"amount": {Type: "number"}}}}}, nil)
+		Predicates: map[string]domain.ValueSpec{"amount": {Type: "number"}, "status": {Type: "text"}}}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +134,13 @@ func TestPg_E2E_LedgerAsOfCitationsAndInputsRepaired(t *testing.T) {
 	o2Ref := "crm/O2:" + o2 + ":amount@r4#h1"
 	observe(events, o1, 999, ev1, r1Ref, 1)
 	observe(events, o2, 5, ev2, o2Ref, 4)
+	ev3 := evidence("lc-ev-3", "ingress:shop")
+	statusRef := "shop/O1:" + o1 + ":status@r1#h1"
+	if _, err := events.RecordObservation(ctx, domain.Observation{NamespaceID: lcNS, EntityID: o1, Predicate: "status",
+		Value: domain.StatementValue{Type: "text", Text: "open", Predicate: "status"}, OccurredAt: time.Now().UTC().Add(-time.Hour),
+		EvidenceID: ev3, SourceRef: statusRef, TypedRowClocks: domain.TypedRowClocks{MappingRevision: 1, SourceRevision: "h1"}}); err != nil {
+		t.Fatal(err)
+	}
 	var t1 time.Time
 	if err := pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&t1); err != nil {
 		t.Fatal(err)
@@ -250,14 +264,67 @@ func TestPg_E2E_LedgerAsOfCitationsAndInputsRepaired(t *testing.T) {
 
 	// 4. The cited read is reproducible; the corrected value is labelled.
 	at := asOf.Citations[0].At
-	obs, err := seam.GetObjectAsOf(ctx, domain.SystemPrincipal, lcNS, o1, domain.ObjectAsOf{At: at, View: domain.ObjectViewObserved})
-	if err != nil || len(obs.Properties) != 1 || obs.Properties[0].Value.Number != 999 {
-		t.Fatalf("as_of(observed) at the cited time = %+v (%v), want the cited 999", obs.Properties, err)
+	read := func(view string) (domain.ObjectView, map[string]domain.ObjectProperty) {
+		t.Helper()
+		v, err := seam.GetObjectAsOf(ctx, domain.SystemPrincipal, lcNS, o1, domain.ObjectAsOf{At: at, View: view})
+		if err != nil {
+			t.Fatalf("as_of(%s) at the cited time: %v", view, err)
+		}
+		props := map[string]domain.ObjectProperty{}
+		for _, p := range v.Properties {
+			props[p.Property] = p
+		}
+		return v, props
 	}
-	rec, err := seam.GetObjectAsOf(ctx, domain.SystemPrincipal, lcNS, o1, domain.ObjectAsOf{At: at, View: domain.ObjectViewReconstructed})
-	if err != nil || len(rec.Properties) != 1 || rec.Properties[0].Value.Number != 99 || rec.AsOf == nil ||
-		rec.AsOf.View != domain.ObjectViewReconstructed || rec.Properties[0].MappingRevision != 2 {
-		t.Fatalf("as_of(reconstructed) at the cited time = %+v %+v (%v), want 99 from revision 2, labelled reconstructed",
-			rec.Properties, rec.AsOf, err)
+	if _, props := read(domain.ObjectViewObserved); props["amount"].Value.Number != 999 || props["status"].Value.Text != "open" {
+		t.Fatalf("as_of(observed) at the cited time = %+v, want the cited 999 and open", props)
+	}
+	rec, props := read(domain.ObjectViewReconstructed)
+	if props["amount"].Value.Number != 99 || props["amount"].MappingRevision != 2 || rec.AsOf == nil || rec.AsOf.View != domain.ObjectViewReconstructed {
+		t.Fatalf("as_of(reconstructed) at the cited time = %+v %+v, want 99 from revision 2, labelled reconstructed", props, rec.AsOf)
+	}
+
+	// 5. Erase one input of the cited read (its evidence; the selector is the
+	// evidence's source key) and re-read.
+	if _, err := events.RetireRows(ctx, lcNS, []string{statusRef}, domain.RetireSourceDeleted, "lc-tomb"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := events.ReinstateRows(ctx, lcNS, []string{statusRef}); err != nil {
+		t.Fatal(err)
+	}
+	eraser := postgres.NewPgErasureStore(postgres.NewPgDocumentLifecycle(postgres.NewPgKnowledgeStore(pool, onto)))
+	if _, err := eraser.Erase(ctx, domain.ErasureRequest{Principal: "lc-operator", PrincipalKind: domain.ErasureByOperator,
+		Reason: domain.ErasureReasonCompliance, Selector: domain.ErasureSelector{DocumentIDs: []string{"lc-ev-3"}}}); err != nil {
+		t.Fatal(err)
+	}
+	wantErased := []domain.ObjectErasedInput{{Kind: "observation", Property: "status", Source: "ingress:shop", MappingRevision: 1}}
+	for _, view := range []string{domain.ObjectViewObserved, domain.ObjectViewReconstructed} {
+		v, props := read(view)
+		if _, ok := props["status"]; ok {
+			t.Fatalf("as_of(%s) still shows the erased status: %+v", view, props)
+		}
+		var got []domain.ObjectErasedInput
+		for _, in := range v.ErasedInputs {
+			if in.ErasedAt.IsZero() || in.AppliedAt.After(at) || in.LearnedAt.After(at) {
+				t.Fatalf("as_of(%s) erased input clocks: %+v (T=%s)", view, in, at)
+			}
+			got = append(got, domain.ObjectErasedInput{Kind: in.Kind, Property: in.Property, Source: in.Source, MappingRevision: in.MappingRevision})
+		}
+		if !reflect.DeepEqual(got, wantErased) {
+			t.Fatalf("as_of(%s) erased inputs = %+v, want %+v", view, got, wantErased)
+		}
+	}
+	if _, props := read(domain.ObjectViewObserved); props["amount"].Value.Number != 999 {
+		t.Fatalf("the surviving cited input changed: %+v", props)
+	}
+	var history int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM typed_row_retirement_log WHERE namespace_id = $1 AND source_ref = $2)
+		+ (SELECT count(*) FROM typed_row_retirements WHERE namespace_id = $1 AND source_ref = $2)`, lcNS, statusRef).Scan(&history); err != nil || history != 0 {
+		t.Fatalf("the erased row's retirement history survived: %d rows (%v)", history, err)
+	}
+	var leaked int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM typed_row_erasures WHERE namespace_id = $1
+		AND (property = 'open' OR entity_id LIKE '%lc-ev-3%' OR source LIKE '%open%')`, lcNS).Scan(&leaked); err != nil || leaked != 0 {
+		t.Fatalf("the erasure trace kept erased content: %d rows (%v)", leaked, err)
 	}
 }

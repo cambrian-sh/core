@@ -323,6 +323,27 @@ type ObjectView struct {
 	Evidence []string
 	// AsOf states the view of an as-of answer; nil for a current one.
 	AsOf *ObjectAsOfAnswer
+	// ErasedInputs are the inputs an as-of answer's view admitted at T that
+	// have since been erased (ADR-0137): the answer is exact except there
+	// (ADR-0161 D12). Content-free; shown only to a reader who could have
+	// read the erased row. Nil on a current answer.
+	ErasedInputs []ObjectErasedInput
+}
+
+// ObjectErasedInput is one erased input of an as-of answer (ADR-0161 D12):
+// what kind of row it was and when, never what it said.
+type ObjectErasedInput struct {
+	// Kind is "observation" or "event"; Property the observation's predicate
+	// or the event's type.
+	Kind     string
+	Property string
+	// Source is the evidence source that delivered it; MappingRevision the
+	// ingress mapping revision that wrote it (0 = none or unknown).
+	Source          string
+	MappingRevision int
+	AppliedAt       time.Time
+	LearnedAt       time.Time
+	ErasedAt        time.Time
 }
 
 // Objects is the plugin seam over the object tables: it runs AS a principal,

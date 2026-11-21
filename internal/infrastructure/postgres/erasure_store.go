@@ -133,8 +133,12 @@ const (
 	// eraseConformanceEvaluations: characteristic evaluations of erased
 	// observations (ADR-0161 D12; migration 0074).
 	eraseConformanceEvaluations = "conformance_evaluations"
-	eraseLinks                  = "links"
-	eraseLedgerEntries          = "ledger_entries"
+	// eraseRetirements / eraseRetirementLog: the retirement state and log
+	// entries of erased typed rows (ADR-0161 D12; migration 0070).
+	eraseRetirements   = "typed_row_retirements"
+	eraseRetirementLog = "typed_row_retirement_log"
+	eraseLinks         = "links"
+	eraseLedgerEntries = "ledger_entries"
 	// eraseConversationMessages counts agent replies REDACTED in place (ENG-2109),
 	// not deleted: the transcript keeps the row.
 	eraseConversationMessages = "conversation_messages"
@@ -659,6 +663,11 @@ func (s *PgErasureStore) eraseEvidenceRows(ctx context.Context, run *erasureRun,
 	}
 	if _, err := s.eraseItemsWhere(ctx, run, `ki.evidence_id = ANY($1)`, []any{evidenceIDs},
 		domain.KnowledgeErasure{EvidenceIDs: evidenceIDs}); err != nil {
+		return err
+	}
+	// ADR-0161 D12: the typed rows below leave their content-free trace, and
+	// their retirement history goes with them (erasure_typed_rows.go).
+	if err := eraseTypedRowHistory(ctx, run, evidenceIDs); err != nil {
 		return err
 	}
 	for _, st := range []struct{ store, sql string }{
