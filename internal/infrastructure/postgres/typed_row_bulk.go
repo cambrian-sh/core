@@ -110,7 +110,7 @@ type obsKey struct {
 
 func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []domain.TypedRow, mints []domain.Entity) (domain.ChunkMerge, error) {
 	inserted := make([]bool, len(rows))
-	out := domain.ChunkMerge{Inserted: inserted, Minted: make([]bool, len(mints)), MintErrs: make([]error, len(mints))}
+	out := domain.ChunkMerge{Inserted: inserted, Skipped: make([]bool, len(rows)), Minted: make([]bool, len(mints)), MintErrs: make([]error, len(mints))}
 	if len(rows) == 0 && len(mints) == 0 {
 		return out, nil
 	}
@@ -119,6 +119,8 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 	eventOrd := map[string]int{}      // staged event id → row index
 	obsOrd := map[obsKey]int{}        // first row index per value identity
 	var blankRefObs []int             // observations without a source_ref: never conflict
+	var staged []stagedObs            // every observation, for the clear admission
+	obsAt := map[int]int{}            // row index → its obsRows position
 	for i, r := range rows {
 		switch {
 		case (r.Event == nil) == (r.Observation == nil):
@@ -166,6 +168,10 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 			if err != nil {
 				return domain.ChunkMerge{}, fmt.Errorf("typed row %d: %w", i, err)
 			}
+			staged = append(staged, stagedObs{row: i, ns: po.ns, entity: ob.EntityID, predicate: ob.Predicate,
+				evidence: string(ob.EvidenceID), occurredAt: ob.OccurredAt, sourceRef: ob.SourceRef,
+				clear: ob.Value.Type == domain.ValueTypeCleared})
+			obsAt[i] = len(obsRows)
 			obsRows = append(obsRows, []any{i, po.ns, ob.EntityID, ob.Predicate, ob.Value.Type,
 				po.date, po.num, po.text, po.ent, ob.Location, ob.OccurredAt.UTC(), conf, evKey,
 				ident.base, ident.key, ob.TimeBasis, declVersionOrNil(po.declVersion), rowClassificationArg(po.rowTags),
@@ -199,6 +205,32 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 		if err := objects.LockEntitiesTx(ctx, tx, ns, entities[ns]); err != nil {
 			return domain.ChunkMerge{}, err
 		}
+	}
+
+	// Typed absences (ADR-0161 D5): which clears land, decided under the
+	// locks exactly as row by row; the others are not staged at all.
+	skipped, err := admitClears(ctx, tx, staged)
+	if err != nil {
+		return domain.ChunkMerge{}, err
+	}
+	if len(skipped) > 0 {
+		kept := obsRows[:0:0]
+		var keptBlank []int
+		for _, i := range blankRefObs {
+			if !skipped[i] {
+				keptBlank = append(keptBlank, i)
+			}
+		}
+		blankRefObs = keptBlank
+		for _, o := range staged {
+			if skipped[o.row] {
+				out.Skipped[o.row] = true
+				delete(obsOrd, obsKey{o.ns, o.sourceRef, o.occurredAt.UTC()})
+				continue
+			}
+			kept = append(kept, obsRows[obsAt[o.row]])
+		}
+		obsRows = kept
 	}
 
 	if _, err := tx.Exec(ctx, createStaging); err != nil {

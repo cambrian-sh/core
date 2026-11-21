@@ -81,6 +81,10 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 		if err := readExtras(ctx, tx, scope, spec, ns, entityID, &view); err != nil {
 			return err
 		}
+		// Likewise the clears (ADR-0161 D6): no value, never existence.
+		if err := readCleared(ctx, tx, scope, spec, ns, entityID, &view); err != nil {
+			return err
+		}
 		// ADR-0161 D3: each shown value's latest characteristic evaluation.
 		if err := readConformance(ctx, tx, ns, entityID, nil, &view); err != nil {
 			return err
@@ -213,6 +217,43 @@ func readExtras(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, spec
 	return rows.Err()
 }
 
+// readCleared reads the declared properties whose value every source cleared
+// (ADR-0161 D6): the row's prov entries typed "cleared", each fenced by the
+// clearing row's tags/parties/row_tags exactly as an extra entry is
+// (sqlfence.ObjectExtraRowTags), in name order. A property the declarations
+// no longer list is skipped.
+func readCleared(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, spec domain.KindSpec,
+	ns, entityID string, view *domain.ObjectView) error {
+	b := &sqlb{scope: scope}
+	sql := "SELECT x.key, x.value FROM " + ident(TableName(spec.Kind)) + " o, jsonb_each(o." + colProv + ") AS x(key, value)" +
+		" WHERE o.namespace_id = " + b.arg(ns) + " AND o.entity_id = " + b.arg(entityID) +
+		" AND x.value->>'t' = " + b.arg(domain.ValueTypeCleared)
+	fence, args := sqlfence.ObjectExtraRowTags("x.value").Expr(scope, len(b.args))
+	b.args = append(b.args, args...)
+	if fence != "TRUE" {
+		sql += " AND " + fence
+	}
+	sql += " ORDER BY x.key"
+	rows, err := tx.Query(ctx, sql, b.args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var raw map[string]any
+		if err := rows.Scan(&key, &raw); err != nil {
+			return err
+		}
+		if _, declared := spec.Predicates[key]; !declared {
+			continue
+		}
+		pv := decodeProv(raw)
+		view.Cleared = append(view.Cleared, domain.ObjectCleared{Property: key, At: pv.at(), Source: pv.Source, EvidenceID: pv.Evidence})
+	}
+	return rows.Err()
+}
+
 // extraValue is an extra entry's typed value (written by jsonValue).
 func extraValue(key string, pv provenance) (domain.StatementValue, bool) {
 	v := domain.StatementValue{Predicate: key, Type: pv.Type}
@@ -337,7 +378,7 @@ func readAlternatives(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate
 	}
 	byPred := map[string][]Candidate{}
 	for _, c := range cands {
-		if vs, ok := spec.Predicates[c.Predicate]; ok && c.Value.Type == vs.Type {
+		if vs, ok := spec.Predicates[c.Predicate]; ok && ValueOrClear(vs, c) {
 			byPred[c.Predicate] = append(byPred[c.Predicate], c)
 		}
 	}
@@ -549,6 +590,9 @@ func citedEvidence(v domain.ObjectView) []string {
 		}
 	}
 	add(v.FirstSeenEvidence)
+	for _, c := range v.Cleared {
+		add(c.EvidenceID)
+	}
 	for _, p := range v.Properties {
 		add(p.EvidenceID)
 		for _, a := range p.Alternatives {
@@ -597,7 +641,7 @@ func readFresherAlternatives(ctx context.Context, tx pgx.Tx, scope *domain.TagPr
 	}
 	byPred := map[string][]Candidate{}
 	for _, c := range cands {
-		if vs, ok := spec.Predicates[c.Predicate]; ok && c.Value.Type == vs.Type {
+		if vs, ok := spec.Predicates[c.Predicate]; ok && ValueOrClear(vs, c) {
 			byPred[c.Predicate] = append(byPred[c.Predicate], c)
 		}
 	}

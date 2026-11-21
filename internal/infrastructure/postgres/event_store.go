@@ -156,6 +156,7 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 			$9::text, $10::timestamptz, $11::double precision, $12::text::uuid, $13::text, $14::text, $15::bigint, $16::text[],
 			$18::integer, $19::text, $20::text, $21::timestamptz, `+learnedAtExpr("$12::text::uuid")+`, $22::jsonb, $23::numeric, $24::bytea
 		FROM l
+		WHERE $4::text <> '`+domain.ValueTypeCleared+`' OR `+objects.ClearAdmissible("$1::text", "$2::text", "$3::text", "$12::text::uuid")+`
 		ON CONFLICT `+objects.IdentityConflictTarget(true)+` DO NOTHING`,
 		ns, ob.EntityID, ob.Predicate, ob.Value.Type,
 		date, num, text, ent,
@@ -167,6 +168,21 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 		return false, err
 	}
 	inserted := tag.RowsAffected() == 1
+	if !inserted && ob.Value.Type == domain.ValueTypeCleared {
+		// Not written: a retry of a stored clear (already stored, as any
+		// conflict), or nothing to clear (ADR-0161 D5) — not an output.
+		stored := false
+		if ident.base != "" {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM observations WHERE namespace_id = $1 AND `+
+				identityEquals("", 2)+` AND occurred_at = $6)`, ns, ident.base, ident.revKey(), ident.keyKey(), ident.textKey(),
+				ob.OccurredAt.UTC()).Scan(&stored); err != nil {
+				return false, err
+			}
+		}
+		if !stored {
+			return false, domain.ErrNothingToClear
+		}
+	}
 	if inserted {
 		if pending != nil {
 			// The lock the insert took is held until the typed-row
@@ -733,6 +749,24 @@ func (s *PgEventStore) checkObservation(ctx context.Context, q rowQuerier, ob do
 	// (monotonic adoption at observation granularity).
 	ns := orDefaultNamespace(ob.NamespaceID)
 	reg := s.kinds.KindsFor(ns)
+	if ob.Value.Type == domain.ValueTypeCleared {
+		// A typed absence (ADR-0161 D5): no value columns, refused on a series
+		// or an undeclared property of a strict kind; whether it lands at all
+		// is decided by the insert (objects.ClearAdmissible).
+		if obj, ok := reg.ObjectKind(ob.EntityID); ok {
+			vs, declared := obj.Predicates[ob.Predicate]
+			if err := domain.CheckClearedObservation(obj.Kind, ob.Predicate, vs, declared, obj.Open); err != nil {
+				return preparedObservation{}, fmt.Errorf("observation about a %q object: %w", obj.Kind, err)
+			}
+		} else if spec, ok := reg.Spec(ObservationKind); ok {
+			if vs, declared := spec.Predicates[ob.Predicate]; declared {
+				if err := domain.CheckClearedObservation(ObservationKind, ob.Predicate, vs, true, true); err != nil {
+					return preparedObservation{}, err
+				}
+			}
+		}
+		return preparedObservation{ns: ns, rowTags: rowTags, declVersion: reg.Version(), measurement: measurement}, nil
+	}
 	if obj, ok := reg.ObjectKind(ob.EntityID); ok {
 		v := ob.Value
 		v.Predicate = ob.Predicate

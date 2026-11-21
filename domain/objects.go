@@ -333,6 +333,12 @@ type ObjectView struct {
 	// (ADR-0161 D12). Content-free; shown only to a reader who could have
 	// read the erased row. Nil on a current answer.
 	ErasedInputs []ObjectErasedInput
+	// Cleared are the declared properties with no value because every source
+	// that gave one has since cleared it at the source (ADR-0161 D6, typed
+	// absence): "cleared at T (source S)". Each is shown only to a reader who
+	// may read the clearing row; name order. A clear never makes an object
+	// exist (ADR-0128 D12 counts values).
+	Cleared []ObjectCleared
 }
 
 // ObjectErasedInput is one erased input of an as-of answer (ADR-0161 D12):

@@ -844,6 +844,18 @@ func upsertRowSQL(spec domain.KindSpec, declVersion int64, ns, entity string, st
 		}
 		prov[p] = pv
 	}
+	// A cleared property (ADR-0161 D6) has no value: its column stays NULL
+	// and its prov entry, typed "cleared", records the winning clear with the
+	// clearing row's classification, fenced on read like an extra entry
+	// (readCleared). Rows without a clear are byte-identical to before.
+	for p, v := range st.Cleared {
+		pv := provOf(v)
+		pv.Type, pv.Tags, pv.Parties, pv.RowTags = domain.ValueTypeCleared, v.Tags, v.Parties, v.RowTags
+		if pv.Tags != nil && pv.Parties == nil {
+			pv.Parties = []string{}
+		}
+		prov[p] = pv
+	}
 	extra := map[string]provenance{}
 	for p, v := range st.Extra {
 		e := provOf(v)

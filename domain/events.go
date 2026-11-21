@@ -341,7 +341,10 @@ type TypedRowWriter interface {
 	RecordEvent(ctx context.Context, ev Event) (id EventID, inserted bool, err error)
 
 	// RecordObservation appends one observation. Idempotent on
-	// (namespace, source_ref) when SourceRef is set.
+	// (namespace, source_ref) when SourceRef is set. A cleared row
+	// (ValueTypeCleared, ADR-0161 D5) is written only when its source's
+	// current value of the property is a value; otherwise nothing is written
+	// and it returns ErrNothingToClear (not a failure).
 	RecordObservation(ctx context.Context, ob Observation) (inserted bool, err error)
 
 	// RetireRows records that the typed rows written under sourceRefs no longer
@@ -428,6 +431,11 @@ type TypedRowTx interface {
 // ErrRowClassificationRefused, as EnsureEntity returns it).
 type ChunkMerge struct {
 	Inserted []bool
+	// Skipped[i] is a cleared row (ADR-0161 D5) with nothing to clear — its
+	// source's current value of the property is not a value — so no row was
+	// written and none is stored: not an output (RecordObservation's
+	// ErrNothingToClear).
+	Skipped  []bool
 	Minted   []bool
 	MintErrs []error
 }

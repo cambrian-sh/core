@@ -94,6 +94,10 @@ type State struct {
 	Props map[string]Property
 	// Extra holds undeclared properties of an OPEN kind (the table's extra jsonb).
 	Extra map[string]Property
+	// Cleared holds the declared properties with no value because every
+	// source that gave one has since cleared it (ADR-0161 D6, typed absence):
+	// the winning clear by the D6 order — "cleared at T (source S)".
+	Cleared map[string]Property
 }
 
 // Current computes an object's state from its candidates (ADR-0149 D4). Pure,
@@ -112,13 +116,19 @@ type State struct {
 //   - a series property (ADR-0161 D1) has no single current value and is never
 //     projected (GetObject serves the series or a window summary, D6);
 //   - a derived property's value comes only from its function's source
-//     (domain.DerivedSource): a source value never replaces it (D1).
+//     (domain.DerivedSource): a source value never replaces it (D1);
+//   - a cleared row (domain.ValueTypeCleared, ADR-0161 D6 typed absence)
+//     competes within its source like a value: a source whose best row is a
+//     clear has no value and drops out, so its earlier values are neither the
+//     winner nor an alternative; another source's value is untouched. When
+//     every source cleared, the property has no value and State.Cleared
+//     records the winning clear.
 func Current(spec domain.KindSpec, cands []Candidate) State {
 	byPred := map[string][]Candidate{}
 	for _, c := range cands {
 		byPred[c.Predicate] = append(byPred[c.Predicate], c)
 	}
-	st := State{Props: map[string]Property{}, Extra: map[string]Property{}}
+	st := State{Props: map[string]Property{}, Extra: map[string]Property{}, Cleared: map[string]Property{}}
 	for pred, cs := range byPred {
 		vs, declared := spec.Predicates[pred]
 		switch {
@@ -132,15 +142,17 @@ func Current(spec domain.KindSpec, cands []Candidate) State {
 			}
 			var typed []Candidate
 			for _, c := range cs {
-				if c.Value.Type == vs.Type && (derived == "" || c.Source == derived) {
+				if ValueOrClear(vs, c) && (derived == "" || c.Source == derived) {
 					typed = append(typed, c)
 				}
 			}
-			if p, ok := pick(typed, vs.Authority); ok {
+			if p, cleared, ok := pick(typed, vs.Authority); ok {
 				st.Props[pred] = p
+			} else if cleared != nil {
+				st.Cleared[pred] = *cleared
 			}
 		case spec.Open:
-			if p, ok := pick(cs, nil); ok {
+			if p, _, ok := pick(cs, nil); ok {
 				st.Extra[pred] = p
 			}
 		}
@@ -149,11 +161,25 @@ func Current(spec domain.KindSpec, cands []Candidate) State {
 }
 
 // pick chooses the winner of one property's candidates and its conflict flag.
-func pick(cs []Candidate, authority []string) (Property, bool) {
+// With no source holding a value it reports ok=false and, when the sources
+// cleared it, the winning clear.
+func pick(cs []Candidate, authority []string) (Property, *Property, bool) {
 	if len(cs) == 0 {
-		return Property{}, false
+		return Property{}, nil, false
 	}
-	best := BestBySource(cs, authority)
+	all := bestEachSource(cs, authority)
+	best := liveSources(all)
+	if len(best) == 0 { // every source's best row is a clear
+		var win Candidate
+		better := betterUnder(authority)
+		first := true
+		for _, c := range all {
+			if first || better(c, win) {
+				win, first = c, false
+			}
+		}
+		return Property{}, &Property{Candidate: win}, false
+	}
 	sources := make([]string, 0, len(best))
 	for s := range best {
 		sources = append(sources, s)
@@ -172,13 +198,20 @@ func pick(cs []Candidate, authority []string) (Property, bool) {
 			p.Conflict = true
 		}
 	}
-	return p, true
+	return p, nil, true
 }
 
 // BestBySource is each source's best candidate among cs (one property's
 // candidates) under authority — the per-source values a conflict is judged
-// between. GetObject shows the other sources' ones as alternatives.
+// between. GetObject shows the other sources' ones as alternatives. A source
+// whose best row is a clear (ADR-0161 D6) holds no value and is left out, so
+// pass its clears with its values (ValueOrClear).
 func BestBySource(cs []Candidate, authority []string) map[string]Candidate {
+	return liveSources(bestEachSource(cs, authority))
+}
+
+// bestEachSource is each source's best row, a clear included.
+func bestEachSource(cs []Candidate, authority []string) map[string]Candidate {
 	better := betterUnder(authority)
 	out := map[string]Candidate{}
 	for _, c := range cs {
@@ -187,6 +220,23 @@ func BestBySource(cs []Candidate, authority []string) map[string]Candidate {
 		}
 	}
 	return out
+}
+
+// liveSources keeps the sources whose best row is a value.
+func liveSources(best map[string]Candidate) map[string]Candidate {
+	out := make(map[string]Candidate, len(best))
+	for s, c := range best {
+		if c.Value.Type != domain.ValueTypeCleared {
+			out[s] = c
+		}
+	}
+	return out
+}
+
+// ValueOrClear reports whether c is a candidate of the declared property vs:
+// a value of its declared type, or a clear (ADR-0161 D6).
+func ValueOrClear(vs domain.ValueSpec, c Candidate) bool {
+	return c.Value.Type == vs.Type || c.Value.Type == domain.ValueTypeCleared
 }
 
 // betterUnder orders candidates by (authority rank, event time, id).

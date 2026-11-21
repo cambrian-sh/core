@@ -139,7 +139,7 @@ func assemble(spec domain.KindSpec, reg *domain.KindRegistry, rels *domain.Relat
 	}
 	byPred := map[string][]Candidate{}
 	for _, c := range raw.Cands {
-		if vs, ok := spec.Predicates[c.Predicate]; ok && c.Value.Type == vs.Type {
+		if vs, ok := spec.Predicates[c.Predicate]; ok && ValueOrClear(vs, c) {
 			byPred[c.Predicate] = append(byPred[c.Predicate], c)
 		}
 	}
@@ -193,6 +193,13 @@ func assemble(spec domain.KindSpec, reg *domain.KindRegistry, rels *domain.Relat
 			}
 		}
 		v.Properties = append(v.Properties, op)
+	}
+	// Clears (ADR-0161 D6) among the fenced candidates: no value, shown as
+	// "cleared at T (source S)", never existence.
+	for _, p := range declaredProps(spec) {
+		if c, ok := st.Cleared[p.Name]; ok {
+			v.Cleared = append(v.Cleared, domain.ObjectCleared{Property: p.Name, At: c.At, Source: c.Source, EvidenceID: c.EvidenceID})
+		}
 	}
 	extras := make([]string, 0, len(st.Extra))
 	for k := range st.Extra {
