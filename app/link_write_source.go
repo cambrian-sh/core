@@ -46,6 +46,21 @@ type linkWriteSource struct {
 	// pairs writes the pair-level confirm and reject (postgres.PgLinkStore). nil
 	// refuses them (fail closed), like a nil review.
 	pairs linkPairWriter
+	// confirmed hears every confirmation after it is durable (ENG-2419: the
+	// characteristic evaluator re-judges the linked objects). nil = nobody
+	// listens. Observation only; it cannot refuse a confirmation.
+	confirmed domain.LinkObserver
+}
+
+// notifyConfirmed hands durable confirmations to the observer.
+func (w linkWriteSource) notifyConfirmed(ctx context.Context, namespace string, links []domain.Link) {
+	if w.confirmed == nil || len(links) == 0 {
+		return
+	}
+	if namespace == "" {
+		namespace = "default" // the store's own default (postgres.orDefaultNamespace)
+	}
+	w.confirmed.LinksConfirmed(ctx, namespace, links)
 }
 
 // linkPairWriter is the store's pair-level write half (consumer-side, AGENTS.md
@@ -121,6 +136,7 @@ func (w linkWriteSource) ConfirmLink(ctx context.Context, namespace, linkID, act
 	if err != nil {
 		return operator.LinkRecord{}, err
 	}
+	w.notifyConfirmed(ctx, namespace, []domain.Link{l})
 	return linkRecord(l), nil
 }
 
@@ -233,6 +249,7 @@ func (w linkWriteSource) ConfirmLinkPair(ctx context.Context, pair operator.Link
 	if err != nil {
 		return nil, err
 	}
+	w.notifyConfirmed(ctx, key.NamespaceID, confirmed)
 	return linkRecords(confirmed), nil
 }
 

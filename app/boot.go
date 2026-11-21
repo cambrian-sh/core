@@ -270,7 +270,7 @@ func (b *kernelBuild) kernel(lis net.Listener) *Kernel {
 		serving:         b.serving,
 		runTrace:        runTraceCloser(b.runTracer),
 		Links:           linkStore,
-		linkReviewLane:  substrate.LinkReview(),
+		linkReviewLane:  substrate.LinkReview(opts.LinkObserver), // ENG-2419: confirmations re-judge characteristics
 		OperatorEffects: operatorEffects,
 		MemorySharer:    sharer,
 		OperatorAudit:   operatorAudit,

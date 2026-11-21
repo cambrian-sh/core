@@ -91,8 +91,20 @@ func NewSubstrate(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.
 // confirm/reject writes guarded by the same per-row judgement. The single
 // construction of the lane — the kernel binds it to the operator console, and
 // premium's end-to-end tests drive the same adapter (the NewSubstrate rule).
-func (s *Substrate) LinkReview() operator.LinkWriter {
-	return linkWriteSource{links: s.Links, review: s.Query, pairs: s.Links}
+// observers hear every durable confirmation (Registry.AddLinkObserver,
+// ENG-2419); nil ones are skipped.
+func (s *Substrate) LinkReview(observers ...domain.LinkObserver) operator.LinkWriter {
+	var fan domain.MultiLinkObserver
+	for _, o := range observers {
+		if o != nil {
+			fan = append(fan, o)
+		}
+	}
+	w := linkWriteSource{links: s.Links, review: s.Query, pairs: s.Links}
+	if len(fan) > 0 {
+		w.confirmed = fan
+	}
+	return w
 }
 
 // Ontology is the live ontology declarations as the kernel composes them

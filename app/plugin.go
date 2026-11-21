@@ -231,6 +231,7 @@ type Registry struct {
 	decisionObs      []domain.DecisionObserver
 	activityObs      []domain.AgentActivityObserver
 	loginObs         []domain.LoginObserver
+	linkObs          []domain.LinkObserver
 	hooks            []domain.Hook
 	hookObs          []domain.HookObserver
 	transformers     []domain.EvidenceTransformer
@@ -587,6 +588,17 @@ func (r *Registry) AddAgentActivityObserver(o domain.AgentActivityObserver) {
 func (r *Registry) AddLoginObserver(o domain.LoginObserver) {
 	if o != nil {
 		r.loginObs = append(r.loginObs, o)
+	}
+}
+
+// AddLinkObserver registers a receiver for the links a person confirms in the
+// operator review lane (ENG-2419): the premium characteristic evaluator
+// re-judges the linked objects (ADR-0161 D3). Add-many. Observation only — it
+// runs after the confirmation is durable and cannot refuse it. MUST NOT panic;
+// called synchronously inside the confirm RPC.
+func (r *Registry) AddLinkObserver(o domain.LinkObserver) {
+	if o != nil {
+		r.linkObs = append(r.linkObs, o)
 	}
 }
 
@@ -1073,6 +1085,16 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 		}
 		fan = append(fan, reg.loginObs...)
 		opts.LoginObserver = fan
+	}
+	// LinkObservers (ENG-2419): same fan-out shape, so the review lane stays one
+	// nil check.
+	if len(reg.linkObs) > 0 {
+		fan := make(domain.MultiLinkObserver, 0, len(reg.linkObs)+1)
+		if opts.LinkObserver != nil {
+			fan = append(fan, opts.LinkObserver)
+		}
+		fan = append(fan, reg.linkObs...)
+		opts.LinkObserver = fan
 	}
 	// Lifecycle hooks (ADR-0139 D11): appended; the chain orders them. Observers
 	// fan out like the other observer seams.

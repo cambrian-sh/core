@@ -223,3 +223,66 @@ func TestLinkWriteSource_RejectLinkPairRetractsEveryReadableRow(t *testing.T) {
 		t.Fatalf("n=%d err=%v rejected=%v", n, err, pw.rejected)
 	}
 }
+
+// recordingLinkObserver records the confirmations it hears.
+type recordingLinkObserver struct {
+	namespaces []string
+	links      [][]domain.Link
+}
+
+func (r *recordingLinkObserver) LinksConfirmed(_ context.Context, namespace string, links []domain.Link) {
+	r.namespaces = append(r.namespaces, namespace)
+	r.links = append(r.links, links)
+}
+
+// ENG-2419: every durable confirmation — a row or a whole pair — reaches the
+// link observer (the characteristic evaluator re-judges from it); a refused
+// confirmation reaches nobody. The namespace is the store's default when the
+// caller named none.
+func TestLinkWriteSource_ConfirmationsReachTheLinkObserver(t *testing.T) {
+	obs := &recordingLinkObserver{}
+	review := &fakeLinkReview{readable: map[string]bool{"lnk_visible": true},
+		pairs: []domain.LinkPair{pairOf("entity:a/1", "entity:b/2", []string{"c1", "c2"}, nil)}}
+	w := linkWriteSource{links: &fakeLinkStore{}, review: review, pairs: &fakePairWriter{}, confirmed: obs}
+	ctx := context.Background()
+
+	if _, err := w.ConfirmLink(ctx, "", "lnk_hidden", "operator:ana"); !errors.Is(err, domain.ErrLinkRefused) {
+		t.Fatalf("confirm hidden: %v", err)
+	}
+	if len(obs.links) != 0 {
+		t.Fatalf("a refused confirmation was observed: %+v", obs.links)
+	}
+	if _, err := w.ConfirmLink(ctx, "", "lnk_visible", "operator:ana"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.ConfirmLinkPair(ctx, operator.LinkPairKey{Family: domain.LinkFamilyIdentity,
+		FromRef: "entity:a/1", ToRef: "entity:b/2", Relation: domain.RelationSameAs}, "operator:ana"); err != nil {
+		t.Fatal(err)
+	}
+	if len(obs.links) != 2 || len(obs.links[0]) != 1 || obs.links[0][0].ID != "lnk_conf" || len(obs.links[1]) != 2 {
+		t.Fatalf("observed %+v", obs.links)
+	}
+	if obs.namespaces[0] != "default" || obs.namespaces[1] != "default" {
+		t.Fatalf("namespaces %v, want default", obs.namespaces)
+	}
+}
+
+// The lane the kernel builds fans the registered observers out and skips nil.
+func TestSubstrateLinkReview_FansOutObservers(t *testing.T) {
+	a, b := &recordingLinkObserver{}, &recordingLinkObserver{}
+	s := &Substrate{}
+	w, ok := s.LinkReview(nil, a, b).(linkWriteSource)
+	if !ok || w.confirmed == nil {
+		t.Fatalf("observers not bound: %+v", w)
+	}
+	w.confirmed.LinksConfirmed(context.Background(), "ns", []domain.Link{{ID: "l"}})
+	if len(a.links) != 1 || len(b.links) != 1 {
+		t.Fatalf("fan-out missed an observer: a=%v b=%v", a.links, b.links)
+	}
+	if w, _ := s.LinkReview().(linkWriteSource); w.confirmed != nil {
+		t.Fatalf("no observers must leave the lane without one")
+	}
+	if w, _ := s.LinkReview(nil).(linkWriteSource); w.confirmed != nil {
+		t.Fatalf("a nil observer must leave the lane without one")
+	}
+}
