@@ -198,6 +198,10 @@ type Runner struct {
 	workersMu sync.Mutex
 	workers   map[string]*worker
 	closed    bool
+
+	// blas caches the BLAS probe per base generation (environment.go).
+	envMu sync.Mutex
+	blas  map[string]string
 }
 
 var _ domain.SandboxedPythonRun = (*Runner)(nil)
@@ -755,6 +759,10 @@ func (u unavailable) Run(context.Context, domain.SandboxedRunRequest) (domain.Sa
 func (u unavailable) RunBatch(context.Context, domain.SandboxedBatchRequest) (domain.SandboxedBatchResult, error) {
 	return domain.SandboxedBatchResult{Status: domain.SandboxedRunRefused, Cause: domain.SandboxedCauseUnavailable},
 		fmt.Errorf("%w: %s: %v", domain.ErrSandboxedRunRefused, domain.SandboxedCauseUnavailable, u.err)
+}
+
+func (u unavailable) Environment(context.Context) (domain.SandboxedEnvironment, error) {
+	return domain.SandboxedEnvironment{}, fmt.Errorf("%w: %s: %v", domain.ErrSandboxedRunRefused, domain.SandboxedCauseUnavailable, u.err)
 }
 
 func (unavailable) Close() error { return nil }

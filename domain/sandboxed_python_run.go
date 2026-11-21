@@ -40,6 +40,30 @@ type SandboxedPythonRun interface {
 	// requests still queued for the replaced set are refused. Batches are not
 	// computation records: the caller records what it scores.
 	RunBatch(ctx context.Context, req SandboxedBatchRequest) (SandboxedBatchResult, error)
+	// Environment names the environment runs execute in now: what a
+	// computation stamp is keyed by (ADR-0164 D5). It changes exactly when a
+	// result could change without the method, inputs or parameters changing:
+	// a new base generation (interpreter or release lock), another platform,
+	// another BLAS. err wraps ErrSandboxedRunRefused when no environment is
+	// usable (building, broken, unavailable on this host).
+	Environment(ctx context.Context) (SandboxedEnvironment, error)
+}
+
+// SandboxedEnvironment is the identity of the environment a run executes in
+// (ADR-0164 D5: base environment generation + release-lock hash,
+// platform/architecture + BLAS info).
+type SandboxedEnvironment struct {
+	// Generation is the base generation's full digest (pyenv: the digest of
+	// everything it is built from).
+	Generation string `json:"generation"`
+	// ReleaseLock is the sha256 of the base release lock it installed.
+	ReleaseLock string `json:"release_lock"`
+	// Platform is the generation's platform and architecture
+	// (e.g. "windows-x86_64").
+	Platform string `json:"platform"`
+	// BLAS is the BLAS the numeric libraries load at run time: library,
+	// version and the CPU kernel it selected (e.g. "openblas 0.3.29 Haswell").
+	BLAS string `json:"blas"`
 }
 
 // SandboxedRunKind says what is running, and so at which tier (ADR-0164 D6).

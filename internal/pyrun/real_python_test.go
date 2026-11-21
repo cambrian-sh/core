@@ -274,4 +274,16 @@ with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", enc
 		t.Fatalf("outputs %v", res.Outputs)
 	}
 	t.Logf("method packages in the sandbox: %v (%s)", res.Outputs, res.Containment)
+
+	// ADR-0164 D5: the environment identity's BLAS is probed through a
+	// contained run on the real numeric stack. Only where the test owns the
+	// interpreter's home (a copied folder on Windows) can it carry a marker.
+	if runtime.GOOS == "windows" {
+		writeBaseMarker(t, interp.Home, pyenv.Inputs{Platform: "windows-x86_64", PythonVersion: "3.12", LockSHA256: "test-lock"})
+		e, err := env.runner.Environment(context.Background())
+		if err != nil || !strings.Contains(strings.ToLower(e.BLAS), "openblas") || e.ReleaseLock != "test-lock" {
+			t.Fatalf("environment %+v, %v", e, err)
+		}
+		t.Logf("environment identity: %+v", e)
+	}
 }
