@@ -10,39 +10,25 @@ package domain
 // This is the "open-core test (OSS precondition blocks)" named by M2-T8; it has
 // no ID in the ADR's list, so it is named by its decision (D10).
 //
-// Pending tests skip naming their M2 ticket; with CAMBRIAN_ACCEPTANCE_RED=1 they
-// run on and fail on the missing behaviour.
+// Green since M2-T8 (ENG-2356): the port and its fail-closed default exist.
 
 import (
+	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-const a3RedEnv = "CAMBRIAN_ACCEPTANCE_RED"
-
-const a3T8 = "ENG-2356 (M2-T8 rule-reference step; core RuleEvaluator port)"
-
-func a3Pending(t *testing.T, ticket, missing string) {
-	t.Helper()
-	if os.Getenv(a3RedEnv) == "1" {
-		t.Logf("RED mode: running pending acceptance test (%s): %s", ticket, missing)
-		return
-	}
-	t.Skipf("pending %s: %s", ticket, missing)
-}
-
 // D10 Core references to rules: a core port domain.RuleEvaluator, registered by
-// premium through app.Registry; its OSS default fails closed; no rule semantics
-// in core.
+// premium through app.Registry (app TestRegistry_SetRuleEvaluator...); its OSS
+// default fails closed; no rule semantics in core.
 func TestA3_D10_OSSRuleEvaluatorFailsClosed(t *testing.T) {
-	a3Pending(t, a3T8, "no domain.RuleEvaluator port")
-	// Real today: the port is declared nowhere in package domain. A source scan
-	// keeps this file compiling before the type exists.
+	// The port is an interface declared in package domain.
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -69,9 +55,49 @@ func TestA3_D10_OSSRuleEvaluatorFailsClosed(t *testing.T) {
 	if !found {
 		t.Fatal("ADR-0163 D10: package domain declares no interface RuleEvaluator")
 	}
-	// Intended once the port exists: the OSS default evaluator (no premium)
-	// answers every Evaluate with unknown and a stable reason, and a core action
-	// precondition referencing a rule id blocks; with a premium evaluator
-	// registered through app.Registry the precondition follows its answer.
-	t.Fatal("ADR-0163 D10: fail-closed default not checked yet")
+
+	ctx := context.Background()
+	at := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
+	req := RuleEvaluationRequest{RuleID: "line3.overheat", Subjects: []string{"line/3"},
+		Principal: AgentPrincipal("monitor"), At: at}
+
+	// The OSS default answers every evaluation unknown with a stable reason.
+	d, err := FailClosedRuleEvaluator{}.EvaluateRule(ctx, req)
+	if err != nil {
+		t.Fatalf("the fail-closed default answers, it does not error: %v", err)
+	}
+	if d.Result != RuleUnknown || len(d.Reasons) != 1 || d.Reasons[0].Kind != RuleReasonUnavailable ||
+		!d.At.Equal(at) || d.View != ObjectViewObserved {
+		t.Fatalf("OSS default decision = %+v", d)
+	}
+
+	// A core precondition referencing a rule blocks without premium: with the
+	// default and with no evaluator at all.
+	for name, ev := range map[string]RuleEvaluator{"default": FailClosedRuleEvaluator{}, "nil": nil} {
+		if _, err := RulePrecondition(ctx, ev, req); !errors.Is(err, ErrRulePreconditionBlocked) {
+			t.Fatalf("%s evaluator: a precondition without premium must block, got %v", name, err)
+		}
+	}
+
+	// With an evaluator registered, the precondition follows its answer: true
+	// holds; false, unknown and an evaluation error block.
+	for result, holds := range map[RuleTruth]bool{RuleTrue: true, RuleFalse: false, RuleUnknown: false} {
+		ev := fixedRuleEvaluator{d: RuleDecision{Rule: "line3.overheat@2", At: at, View: ObjectViewObserved, Result: result}}
+		d, err := RulePrecondition(ctx, ev, req)
+		if holds != (err == nil) || d.Rule != "line3.overheat@2" {
+			t.Fatalf("%s: holds=%v err=%v decision=%+v", result, holds, err, d)
+		}
+	}
+	if _, err := RulePrecondition(ctx, fixedRuleEvaluator{err: errors.New("no version in effect")}, req); !errors.Is(err, ErrRulePreconditionBlocked) {
+		t.Fatalf("an evaluation error must block: %v", err)
+	}
+}
+
+type fixedRuleEvaluator struct {
+	d   RuleDecision
+	err error
+}
+
+func (f fixedRuleEvaluator) EvaluateRule(context.Context, RuleEvaluationRequest) (RuleDecision, error) {
+	return f.d, f.err
 }

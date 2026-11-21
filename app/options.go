@@ -85,6 +85,12 @@ type Options struct {
 	// different people, but because nobody is.
 	IdentityResolver domain.IdentityResolver
 
+	// RuleEvaluator answers core references to rules (ADR-0163 D10): premium
+	// registers its evaluator (Registry.SetRuleEvaluator). nil means the OSS
+	// default, domain.FailClosedRuleEvaluator: every answer unknown, so a
+	// precondition that references a rule blocks.
+	RuleEvaluator domain.RuleEvaluator
+
 	// NewAuthenticator, when non-nil, builds the Authenticator every operator-plane
 	// interceptor and the HTTP admin routes resolve bearers through (ADR-0142 D1).
 	// It receives the principal registry and the OSS default (local accounts plus
@@ -576,6 +582,19 @@ type KernelServices struct {
 	// filled in: the bounds the premium rule store checks at save and every
 	// rule evaluation runs under.
 	RuleBudgets RuleBudgets
+
+	// RuleEvaluator is the kernel's rule evaluator port (ADR-0163 D10): the
+	// one a plugin registered through Registry.SetRuleEvaluator, else the OSS
+	// default domain.FailClosedRuleEvaluator. Never nil.
+	RuleEvaluator domain.RuleEvaluator
+
+	// RunLedger records entries in the run ledger (ADR-0145 D1) for a plugin
+	// that produces a recorded decision outside a tool call or plan step — a
+	// pipeline's rule-reference step (ADR-0163 D8, ADR-0161 D10 citations).
+	// The kernel's classifying writer, bound once the ledger is wired (after
+	// plugin Build); with the ledger off (execution.ledger.enabled false) every
+	// Record fails with domain.ErrRunLedgerUnavailable. Never nil.
+	RunLedger domain.LedgerWriter
 
 	// Events is the substrate's typed event/observation boundary (ADR-0108 D2):
 	// point lookups and history over stored rows, exact, nothing embedded.

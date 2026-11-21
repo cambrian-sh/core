@@ -320,6 +320,8 @@ PipelineDrainerEnabled: true
 PipelineDrainerSliceTasks: int=64
 PipelineDrainerWorkers: int=4
 RuleBudgets: app.RuleBudgets
+RuleEvaluator: domain.FailClosedRuleEvaluator
+RunLedger: *app.runLedgerHolder
 Events: *postgres.PgEventStore
 Entities: *postgres.PgEntityStore
 Links: *postgres.PgLinkStore

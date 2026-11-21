@@ -54,6 +54,7 @@ func (b *kernelBuild) buildPluginSeams() error {
 	streamRegistry := &streamRegistryHolder{}
 	deadLetterRetrier := &deadLetterRetrierHolder{}
 	principalDirectory := &principalDirectoryHolder{}
+	b.runLedger = &runLedgerHolder{}
 	ownedTurns := &ownedTurnRunner{}
 	// ADR-0141: the credential provider's late-bound seams. Created here, before
 	// plugins Build, so KernelServices.ResolveCredential / OrgCredentials can be
@@ -329,9 +330,14 @@ func (b *kernelBuild) buildKernelServices() {
 		PipelineDrainerSliceTasks: cfg.Execution.Pipelines.DrainerSliceTasks,
 		PipelineDrainerWorkers:    cfg.Execution.Pipelines.DrainerWorkers,
 		RuleBudgets:               ruleBudgets(cfg.Execution.Rules),
-		Events:                    eventStore,
-		Entities:                  entityStore,
-		Links:                     linkStore,
+		// ADR-0163 D10: the registered rule evaluator, else the fail-closed default.
+		RuleEvaluator: ruleEvaluatorOrDefault(opts.RuleEvaluator),
+		// ADR-0163 D8: recorded decisions go to the run ledger, bound with the
+		// tool plane (buildToolExecutor → wireLedger) after plugin Build.
+		RunLedger: b.runLedger,
+		Events:    eventStore,
+		Entities:  entityStore,
+		Links:     linkStore,
 		// The identity producers' scan port (ENG-1393): retirements and scope
 		// applied inside, so premium never scans substrate tables with raw SQL.
 		IdentityScans: identityScans,

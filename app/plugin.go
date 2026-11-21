@@ -225,6 +225,8 @@ type Registry struct {
 	ingressResolver  domain.IngressResolver
 	identityResolver domain.IdentityResolver
 	identityOwner    string
+	ruleEvaluator    domain.RuleEvaluator
+	ruleOwner        string
 	authenticator    NewAuthenticatorFunc
 	authnOwner       string
 	ingressOwner     string
@@ -370,6 +372,24 @@ func (r *Registry) SetIdentityResolver(owner string, res domain.IdentityResolver
 	}
 	r.identityResolver = res
 	r.identityOwner = owner
+	return nil
+}
+
+// SetRuleEvaluator installs the evaluator that answers core references to rules
+// (ADR-0163 D10). Tier-1 replace-one: two evaluators could disagree about
+// whether a precondition holds, and there would be no way to say which answer
+// held. Unset, the kernel keeps domain.FailClosedRuleEvaluator (a precondition
+// without premium blocks). The evaluator may be registered before its backing
+// store exists (Register runs before Build); it is called only at request time.
+func (r *Registry) SetRuleEvaluator(owner string, ev domain.RuleEvaluator) error {
+	if ev == nil {
+		return fmt.Errorf("plugin %q: a nil rule evaluator cannot be registered", owner)
+	}
+	if r.ruleEvaluator != nil {
+		return fmt.Errorf("rule evaluator already registered by plugin %q; %q cannot also own it", r.ruleOwner, owner)
+	}
+	r.ruleEvaluator = ev
+	r.ruleOwner = owner
 	return nil
 }
 
@@ -1002,6 +1022,9 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 	}
 	if opts.IdentityResolver == nil && reg.identityResolver != nil {
 		opts.IdentityResolver = reg.identityResolver
+	}
+	if opts.RuleEvaluator == nil && reg.ruleEvaluator != nil {
+		opts.RuleEvaluator = reg.ruleEvaluator
 	}
 	if opts.NewAuthenticator == nil && reg.authenticator != nil {
 		opts.NewAuthenticator = reg.authenticator

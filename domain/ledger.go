@@ -267,6 +267,11 @@ type LedgerWriter interface {
 // half a model file or a cut-off CSV is worse than a named refusal.
 var ErrArtifactTooLarge = errors.New("ledger: artifact exceeds execution.ledger.artifacts.max_file_bytes")
 
+// ErrRunLedgerUnavailable refuses a record when the run ledger is off
+// (execution.ledger.enabled false) or not wired yet: a recorded decision that
+// cannot be recorded is refused, never silently dropped (ADR-0163 D8).
+var ErrRunLedgerUnavailable = errors.New("ledger: the run ledger is not available (execution.ledger.enabled)")
+
 // LedgerReader reads entries. Every implementation handed to a reader is
 // authz.EnforcingLedger: a nil entry means absent OR forbidden, by design.
 type LedgerReader interface {

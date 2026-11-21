@@ -120,6 +120,7 @@ type kernelBuild struct {
 	streamRegistry     *streamRegistryHolder
 	deadLetterRetrier  *deadLetterRetrierHolder
 	principalDirectory *principalDirectoryHolder
+	runLedger          *runLedgerHolder
 	ownedTurns         *ownedTurnRunner
 	credSeams          *credentialSeams
 	memIngestor        *kernelMemoryIngestor
