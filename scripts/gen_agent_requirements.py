@@ -37,6 +37,11 @@ the kernel only through it (ADR-0157 S2/S5), and the published 0.1.5 lacked it
 that pinned wheel from the index (network), verifies a locked hash, and reads its
 file list; --base-lock refuses to write a lock that fails it.
 
+--check reads only committed files: the agents' sources and the three lock files.
+It never asks the local Python what is installed, so it gives the same answer on
+every machine (``check_requirements``). Regeneration (no flag) still pins from the
+installed agent Python; run it from an env that matches base.lock.
+
 Usage:
   python scripts/gen_agent_requirements.py [--check]   # --check = fail on drift
   python scripts/gen_agent_requirements.py --base-lock # regenerate agents/base.lock
@@ -312,6 +317,74 @@ def check_base_lock(lock_text: str, base_text: str) -> list[str]:
     return bad
 
 
+def _norm(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name.strip().lower())
+
+
+def check_requirements(base_text: str, lock_text: str,
+                       agents: dict[str, tuple[str, set[str], set[str]]]) -> list[str]:
+    """Drift between the committed requirement files and base.lock, from files alone.
+
+    ``agents`` maps a system agent's name to (its requirements.txt text, its
+    top-level imports, its local module roots). Nothing here reads the installed
+    Python, so every machine gets the same answer. The old check regenerated from
+    the local install and called correct files stale on a machine whose Python
+    was behind the lock (ENG-2608, ENG-2616). Problems reported:
+
+    * a ``==`` pin in requirements.lock or a requirements.txt that base.lock does
+      not carry at that version;
+    * a requirements.txt pin missing from requirements.lock, or an SDK line other
+      than the loose ``SDK_REQ`` range;
+    * an agent import whose name is a base.lock distribution but is not among the
+      agent's direct requirements (an import added without regenerating). Import
+      names that differ from their distribution name (``docling`` from
+      ``docling-slim``) need installed metadata to map, so this rule cannot see
+      them; regeneration still catches those.
+    """
+    base = _pins(base_text)
+    locked = _pins(lock_text)
+    bad: list[str] = []
+
+    def pinned(where: str, text: str) -> dict[str, str]:
+        pins = _pins(text)
+        for name, ver in sorted(pins.items()):
+            if base.get(name) != ver:
+                bad.append(f"{where}: {name}=={ver} (base.lock: {base.get(name, 'missing')})")
+        return pins
+
+    pinned("agents/requirements.lock", lock_text)
+    sdk = _norm(SDK_IMPORT)
+    for name in sorted(agents):
+        req_text, imports, local_roots = agents[name]
+        where = f"agents/system/{name}/requirements.txt"
+        pins = pinned(where, req_text)
+        for n in sorted(pins):
+            if n not in locked:
+                bad.append(f"{where}: {n} is not in agents/requirements.lock")
+        sdk_lines = [l for l in _pins_lines(req_text) if _norm(re.split(r"[<>=!~;\s]", l, maxsplit=1)[0]) == sdk]
+        if sdk_lines != [SDK_REQ]:
+            bad.append(f"{where}: the SDK line must be exactly {SDK_REQ!r} (found {sdk_lines})")
+        for mod in sorted(imports):
+            if mod in _STDLIB or mod in local_roots or mod == SDK_IMPORT:
+                continue
+            n = _norm(mod)
+            if n in base and n not in pins:
+                bad.append(f"{where}: {name} imports {mod} but does not list {n}")
+    return bad
+
+
+def _committed_agents() -> dict[str, tuple[str, set[str], set[str]]]:
+    """Each system agent's committed requirements.txt, imports and local roots."""
+    out: dict[str, tuple[str, set[str], set[str]]] = {}
+    for name, out_dir, pys in _agent_units():
+        if out_dir.parent.name != "system":
+            continue
+        req = out_dir / "requirements.txt"
+        out[name] = (req.read_text(encoding="utf-8") if req.exists() else "",
+                     _top_imports(pys), _local_module_roots([out_dir]) | {name})
+    return out
+
+
 # The platforms the base lock must install on, wheels only: the pin table's
 # targets (internal/pyenv/pins.json) as uv --python-platform triples, with the
 # macOS floor the lock needs. Intel Macs are not a target (owner decision
@@ -435,32 +508,38 @@ def main(argv: list[str] | None = None) -> int:
         print("wrote " + BASE_LOCK.relative_to(CORE).as_posix())
         return 0
 
+    if args.check:
+        # Files only, never the installed Python: the same answer on every machine.
+        base_text = BASE_LOCK.read_text(encoding="utf-8") if BASE_LOCK.exists() else ""
+        lock_path = AGENTS / "requirements.lock"
+        lock_text = lock_path.read_text(encoding="utf-8") if lock_path.exists() else ""
+        stale_base = check_base_lock(lock_text, base_text)
+        stale_base += check_sdk_modules(base_text)
+        if stale_base:
+            print("STALE agents/base.lock (run scripts/gen_agent_requirements.py --base-lock):", file=sys.stderr)
+            for b in stale_base:
+                print("  " + b, file=sys.stderr)
+        drift = check_requirements(base_text, lock_text, _committed_agents())
+        if drift:
+            print("STALE requirements (run scripts/gen_agent_requirements.py from an env matching base.lock):",
+                  file=sys.stderr)
+            for d in drift:
+                print("  " + d, file=sys.stderr)
+        if drift or stale_base:
+            return 1
+        print("requirements up to date")
+        return 0
+
     files = generate()
     drift = []
     for path, content in files.items():
         existing = path.read_text(encoding="utf-8") if path.exists() else None
         if existing != content:
             drift.append(path)
-            if not args.check:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content, encoding="utf-8", newline="\n")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8", newline="\n")
 
     rel = lambda p: p.relative_to(CORE).as_posix()
-    if args.check:
-        base_text = BASE_LOCK.read_text(encoding="utf-8") if BASE_LOCK.exists() else ""
-        stale_base = check_base_lock((AGENTS / "requirements.lock").read_text(encoding="utf-8"), base_text)
-        stale_base += check_sdk_modules(base_text)
-        if stale_base:
-            print("STALE agents/base.lock (run scripts/gen_agent_requirements.py --base-lock):", file=sys.stderr)
-            for b in stale_base:
-                print("  " + b, file=sys.stderr)
-        if drift or stale_base:
-            print("STALE requirements (run scripts/gen_agent_requirements.py):", file=sys.stderr)
-            for p in drift:
-                print("  " + rel(p), file=sys.stderr)
-            return 1
-        print("requirements up to date")
-        return 0
     for p in sorted(files, key=lambda p: p.as_posix()):
         print(("wrote " if p in drift else "ok    ") + rel(p))
     return 0

@@ -463,7 +463,8 @@ PYTHON ?= python
 agent-reqs:
 	$(PYTHON) scripts/gen_agent_requirements.py
 
-# CI drift gate: the committed requirements must match a fresh generation.
+# Drift gate: the committed requirements must agree with agents/base.lock's pins.
+# It reads files only, never the installed Python, so every machine agrees (ENG-2616).
 # Chains the JS twin (ADR-0125) so one target gates both fleets.
 agent-reqs-check: agent-packages-check
 	$(PYTHON) scripts/gen_agent_requirements.py --check
