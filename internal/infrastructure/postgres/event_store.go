@@ -103,7 +103,7 @@ func (s *PgEventStore) recordEventTx(ctx context.Context, tx pgx.Tx, ev domain.E
 // RecordObservation appends one observation, idempotent on (namespace, source_ref).
 func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observation) (inserted bool, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		inserted, err = s.recordObservationTx(ctx, tx, ob)
+		inserted, err = s.recordObservationTx(ctx, tx, ob, nil)
 		return err
 	})
 	if err != nil {
@@ -113,8 +113,10 @@ func (s *PgEventStore) RecordObservation(ctx context.Context, ob domain.Observat
 }
 
 // recordObservationTx is RecordObservation inside tx (its own, or a TypedRowTx
-// savepoint).
-func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob domain.Observation) (bool, error) {
+// savepoint). pending is nil when the object row is recomputed here, after the
+// insert; a TypedRowTx passes its own set instead and recomputes every touched
+// object row once, before it commits (pgTypedRowTx.flushObjects, ENG-2461).
+func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob domain.Observation, pending *objectRowsPending) (bool, error) {
 	po, err := s.checkObservation(ctx, tx, ob)
 	if err != nil {
 		return false, err
@@ -159,6 +161,12 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 	}
 	inserted := tag.RowsAffected() == 1
 	if inserted {
+		if pending != nil {
+			// The lock the insert took is held until the typed-row
+			// transaction ends, so the deferred recompute runs under it.
+			pending.add(ns, ob.EntityID)
+			return true, nil
+		}
 		// The registry check happens here, after the lock (ApplyLockedStateTx).
 		if err := objects.ApplyLockedStateTx(ctx, tx, s.kinds, ns, ob.EntityID); err != nil {
 			return false, err

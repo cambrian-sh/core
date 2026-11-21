@@ -3,19 +3,32 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/objects"
 )
 
 // InTypedRowTx runs fn in one transaction over the typed-row writes and the
 // caller's own statements (domain.TypedRowTransactor, ADR-0161 D5): a repair
 // promotion writes the new revision's rows, reinstates and retires, and records
 // its registry rows, all committing together or not at all (review F8).
+//
+// The object rows the transaction's observations touch are recomputed once
+// each, after fn and before the commit (flushObjects), not once per
+// observation: one record is one transaction carrying one observation per
+// mapped output, and recomputing its object row after each of them left a
+// dead row version per output until a vacuum (ENG-2461). The history rows and
+// the object row still commit together (ADR-0149 D3).
 func (s *PgEventStore) InTypedRowTx(ctx context.Context, fn func(ctx context.Context, tx domain.TypedRowTx) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		return fn(ctx, &pgTypedRowTx{s: s, tx: tx})
+		t := &pgTypedRowTx{s: s, tx: tx}
+		if err := fn(ctx, t); err != nil {
+			return err
+		}
+		return t.flushObjects(ctx)
 	})
 }
 
@@ -27,6 +40,52 @@ func (s *PgEventStore) InTypedRowTx(ctx context.Context, fn func(ctx context.Con
 type pgTypedRowTx struct {
 	s  *PgEventStore
 	tx pgx.Tx
+	// pending are the entities whose observations this transaction inserted
+	// and whose object rows flushObjects has not recomputed yet.
+	pending objectRowsPending
+}
+
+// objectRowsPending is a set of (namespace, entity) whose object row is
+// recomputed later in the same transaction.
+type objectRowsPending map[string]map[string]bool
+
+func (p *objectRowsPending) add(ns, entity string) {
+	if *p == nil {
+		*p = objectRowsPending{}
+	}
+	if (*p)[ns] == nil {
+		(*p)[ns] = map[string]bool{}
+	}
+	(*p)[ns][entity] = true
+}
+
+// flushObjects recomputes every pending object row, in sorted (namespace,
+// entity) order. Each entity's lock was taken by its observation's insert
+// (objects.LockedInsertCTE) in a savepoint this transaction released, so it is
+// still held and the declarations are consulted under it, exactly as the
+// immediate recompute did. A row a later write in the transaction already
+// recomputed (a retirement, a mint, a chunk merge) is unchanged and the
+// upsert writes nothing.
+func (t *pgTypedRowTx) flushObjects(ctx context.Context) error {
+	nss := make([]string, 0, len(t.pending))
+	for ns := range t.pending {
+		nss = append(nss, ns)
+	}
+	sort.Strings(nss)
+	for _, ns := range nss {
+		ids := make([]string, 0, len(t.pending[ns]))
+		for e := range t.pending[ns] {
+			ids = append(ids, e)
+		}
+		sort.Strings(ids)
+		for _, e := range ids {
+			if err := objects.ApplyLockedStateTx(ctx, t.tx, t.s.kinds, ns, e); err != nil {
+				return err
+			}
+		}
+	}
+	t.pending = nil
+	return nil
 }
 
 var _ domain.TypedRowTx = (*pgTypedRowTx)(nil)
@@ -47,12 +106,20 @@ func (t *pgTypedRowTx) RecordEvent(ctx context.Context, ev domain.Event) (id dom
 }
 
 func (t *pgTypedRowTx) RecordObservation(ctx context.Context, ob domain.Observation) (inserted bool, err error) {
+	// The savepoint's own set: an entity joins the transaction's pending set
+	// only once its insert is released into the transaction.
+	var touched objectRowsPending
 	err = t.savepoint(ctx, func(sp pgx.Tx) error {
-		inserted, err = t.s.recordObservationTx(ctx, sp, ob)
+		inserted, err = t.s.recordObservationTx(ctx, sp, ob, &touched)
 		return err
 	})
 	if err != nil {
 		return false, err
+	}
+	for ns, ids := range touched {
+		for e := range ids {
+			t.pending.add(ns, e)
+		}
 	}
 	return inserted, nil
 }
