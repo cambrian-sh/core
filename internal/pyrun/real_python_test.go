@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -209,4 +210,68 @@ def score(rows):
 	if len(res.Artifacts) != 1 || res.Artifacts[0].SizeBytes != 64 || len(led.records()) != 1 {
 		t.Fatalf("artifacts %+v records %d", res.Artifacts, len(led.records()))
 	}
+}
+
+// TestE2E_RealCPythonMethodPackages is the ADR-0164 D4 import smoke for the
+// method packages of the base release lock (ENG-2359): statsmodels and
+// lifelines import and fit inside the sandboxed run, offline, from wheels the
+// lock pins by hash. Run on demand (it installs the packages into the copied
+// interpreter, from the network or uv's cache):
+//
+//	CAMBRIAN_PYRUN_PYTHON_HOME=<CPython 3.12 prefix> CAMBRIAN_PYRUN_METHOD_LOCK=<hashed requirements> \
+//	  go test -run RealCPythonMethodPackages ./internal/pyrun/
+//
+// CAMBRIAN_PYRUN_METHOD_LOCK holds the method packages' lines of agents/base.lock
+// (with their dependencies and hashes); uv must be on PATH. It installs with
+// --link-mode copy, as pyenv does, so every file inherits the folder's grant.
+func TestE2E_RealCPythonMethodPackages(t *testing.T) {
+	home, lock := os.Getenv("CAMBRIAN_PYRUN_PYTHON_HOME"), os.Getenv("CAMBRIAN_PYRUN_METHOD_LOCK")
+	if home == "" || lock == "" {
+		t.Skip("set CAMBRIAN_PYRUN_PYTHON_HOME and CAMBRIAN_PYRUN_METHOD_LOCK")
+	}
+	uv, err := exec.LookPath("uv")
+	if err != nil {
+		t.Skip("uv not on PATH")
+	}
+	interp := realInterpreter(t, home)
+	site := filepath.Join(interp.Home, "Lib", "site-packages")
+	if runtime.GOOS != "windows" {
+		site = filepath.Join(t.TempDir(), "site")
+	}
+	cmd := exec.Command(uv, "pip", "install", "--no-config", "--require-hashes", "--no-deps", "--only-binary", ":all:", "--link-mode", "copy",
+		"--python", interp.Path, "--target", site, "-r", lock)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install the method packages: %v\n%s", err, out)
+	}
+	env := newE2E(t, interp, nil)
+	src := `import json, os
+import numpy as np
+import statsmodels, statsmodels.api as sm
+import lifelines
+from lifelines import KaplanMeierFitter
+rng = np.random.default_rng(7)
+x = np.arange(50, dtype=float)
+y = 2.0 * x + 1.0 + rng.normal(0, 0.1, 50)
+ols = sm.OLS(y, sm.add_constant(x)).fit()
+km = KaplanMeierFitter().fit([5, 6, 6, 2, 4, 4, 7, 9], event_observed=[1, 0, 0, 1, 1, 1, 0, 1])
+out = {"statsmodels": statsmodels.__version__, "lifelines": lifelines.__version__,
+       "slope": float(ols.params[1]), "median": float(km.median_survival_time_)}
+with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", encoding="utf-8") as f:
+    json.dump(out, f)
+`
+	res, err := env.runner.Run(context.Background(), domain.SandboxedRunRequest{Kind: domain.SandboxedRunExploratory,
+		Label: "test:method-packages", Script: src,
+		Outputs: []domain.SandboxedOutputField{{Name: "statsmodels", Type: "string"}, {Name: "lifelines", Type: "string"},
+			{Name: "slope", Type: "number"}, {Name: "median", Type: "number"}}})
+	if !enforceable(t, res, err) {
+		return
+	}
+	mustSucceed(t, res, err)
+	assertKernelOnlyMechanism(t, res.Containment)
+	var slope float64
+	_ = json.Unmarshal(res.Outputs["slope"], &slope)
+	if string(res.Outputs["statsmodels"]) != `"0.15.0"` || string(res.Outputs["lifelines"]) != `"0.30.3"` || slope < 1.99 || slope > 2.01 {
+		t.Fatalf("outputs %v", res.Outputs)
+	}
+	t.Logf("method packages in the sandbox: %v (%s)", res.Outputs, res.Containment)
 }
