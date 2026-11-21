@@ -217,7 +217,7 @@ func TestE2E_PythonPackageLayerThroughOperatorApproval(t *testing.T) {
 		if _, err := env.Interpreter(); err != nil {
 			t.Fatalf("the managed base env under %s is not usable: %v", kernelDir, err)
 		}
-		hub, err := buildApprovalHub(ctx, cfg, pool)
+		hub, err := buildApprovalHub(ctx, cfg, pool, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

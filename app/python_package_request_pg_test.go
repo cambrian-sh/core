@@ -127,7 +127,7 @@ func TestPg_RequestPythonPackageThroughTheKernelTool(t *testing.T) {
 		te  *domain.ToolExecutor
 	}
 	boot := func() kernel {
-		hub, err := buildApprovalHub(ctx, cfg, pool)
+		hub, err := buildApprovalHub(ctx, cfg, pool, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

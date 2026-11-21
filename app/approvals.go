@@ -22,8 +22,16 @@ import (
 // It is the only construction of the hub; every approval kind — dangerous
 // tools, skill access, schedules, proactive plans, machine consent and choice,
 // account confirmation, publish — rides the instance it returns.
-func buildApprovalHub(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool) (*domain.AddressedHub, error) {
-	policy, err := domain.NewConfigApprovalPolicy(cfg.Approvals.PolicyConfig())
+//
+// declared are the plugins' approval classes (Registry.DeclareApprovalClass,
+// Options.ApprovalClasses): layered over the shipped rows and under the
+// operator's approvals block, so core's defaults name no premium class.
+func buildApprovalHub(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, declared []domain.ApprovalClassRule) (*domain.AddressedHub, error) {
+	base, err := domain.DefaultApprovalPolicyConfig().WithDeclared(declared)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := domain.NewConfigApprovalPolicy(cfg.Approvals.PolicyConfigOver(base))
 	if err != nil {
 		return nil, fmt.Errorf("approvals: %w", err)
 	}

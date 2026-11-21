@@ -178,8 +178,9 @@ func DefaultApprovalPolicyConfig() ApprovalPolicyConfig {
 			{Class: ApprovalKindPublish, Approvers: []string{"self"}},
 			// A knowledge commit (domain/knowledge_commit.go) is the person the
 			// proposal is for confirming it; a kind routed under its own
-			// CommitClass falls to "*" (operator) until the deployment names its
-			// approvers in the approvals config.
+			// CommitClass falls to "*" (operator) unless the plugin that owns the
+			// kind declares its row (Registry.DeclareApprovalClass) or the
+			// deployment names its approvers in the approvals config.
 			{Class: ApprovalKindKnowledgeCommit, Approvers: []string{"self"}},
 			// ADR-0163 D6: a rule activation goes to the owner of the rule's area
 			// (the item's beneficiary); no standing approval.
@@ -191,6 +192,46 @@ func DefaultApprovalPolicyConfig() ApprovalPolicyConfig {
 		NeverSelfApprovable: []string{"public_record_release", "payment"},
 		StandingMaxTTL:      30 * 24 * time.Hour,
 	}
+}
+
+// WithDeclared returns cfg with plugin-declared rows added (Registry.
+// DeclareApprovalClass): a plugin that raises approvals under its own action
+// class declares who answers them, so core's shipped defaults never name a
+// premium class (AGENTS.md §5.1). A declared row only fills a class cfg does not
+// hold: redeclaring a shipped class or the "*" fallback is refused, since a
+// plugin must not reroute core's own approvals. Declared rows are validated as
+// any policy row. The operator's approvals config is merged after this, so it
+// still replaces a declared row (routing is deployment data).
+func (cfg ApprovalPolicyConfig) WithDeclared(declared []ApprovalClassRule) (ApprovalPolicyConfig, error) {
+	out := cfg
+	out.Rules = append([]ApprovalClassRule(nil), cfg.Rules...)
+	have := map[string]bool{}
+	for _, r := range cfg.Rules {
+		have[strings.TrimSpace(r.Class)] = true
+	}
+	for _, d := range declared {
+		class := strings.TrimSpace(d.Class)
+		if class == "" || class == "*" {
+			return ApprovalPolicyConfig{}, fmt.Errorf("approvals: a declared row needs its own class (not empty or \"*\")")
+		}
+		if have[class] {
+			return ApprovalPolicyConfig{}, fmt.Errorf("approvals: class %q is already routed; a plugin declares only a class of its own", class)
+		}
+		if len(d.Approvers) == 0 {
+			return ApprovalPolicyConfig{}, fmt.Errorf("approvals: declared class %q lists no approvers", class)
+		}
+		for _, a := range d.Approvers {
+			if _, err := ParseApprovalRule(a); err != nil {
+				return ApprovalPolicyConfig{}, fmt.Errorf("approvals: declared class %q: %w", class, err)
+			}
+		}
+		row := d
+		row.Class = class
+		row.Approvers = append([]string(nil), d.Approvers...)
+		out.Rules = append(out.Rules, row)
+		have[class] = true
+	}
+	return out, nil
 }
 
 // ApprovalRoute is what the policy resolved for one request.

@@ -253,6 +253,48 @@ type Registry struct {
 	laneDigests      map[string]string
 	methodRoles      map[string]OperatorMethodRole // full method -> declared class
 	modulePaths      []string                      // AddSandboxModulePath, in order
+	approvalClasses  []domain.ApprovalClassRule    // plugin-declared approval routing rows
+}
+
+// DeclareApprovalClass declares who answers the approvals a plugin raises under
+// its own action class (e.g. premium's domain-knowledge reviews), so core's
+// shipped approval policy never names a premium class (AGENTS.md §5.1). The row
+// is layered over core's shipped rows and under the operator's approvals config,
+// which can still replace it.
+//
+// Tier-2 add-many. Refused: an empty or "*" class, a row with no or malformed
+// approvers, and the same class declared twice with different rows (two answers
+// to one routing question; an identical repeat is a no-op, like AddMigrations).
+// Redeclaring a class core ships is refused when the hub is built.
+func (r *Registry) DeclareApprovalClass(row domain.ApprovalClassRule) error {
+	row.Class = strings.TrimSpace(row.Class)
+	if _, err := (domain.ApprovalPolicyConfig{}).WithDeclared([]domain.ApprovalClassRule{row}); err != nil {
+		return err
+	}
+	for _, prev := range r.approvalClasses {
+		if prev.Class != row.Class {
+			continue
+		}
+		if sameApprovalClassRule(prev, row) {
+			return nil
+		}
+		return fmt.Errorf("approvals: class %q declared twice with different routing (%v vs %v)", row.Class, prev.Approvers, row.Approvers)
+	}
+	row.Approvers = append([]string(nil), row.Approvers...)
+	r.approvalClasses = append(r.approvalClasses, row)
+	return nil
+}
+
+func sameApprovalClassRule(a, b domain.ApprovalClassRule) bool {
+	if a.Class != b.Class || a.AllowStanding != b.AllowStanding || a.WaitOffline != b.WaitOffline || len(a.Approvers) != len(b.Approvers) {
+		return false
+	}
+	for i := range a.Approvers {
+		if strings.TrimSpace(a.Approvers[i]) != strings.TrimSpace(b.Approvers[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // DeclareOperatorMethodRoles declares the role class of methods of one premium
@@ -1103,6 +1145,25 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 				return composedPlugins{opts: opts}, fmt.Errorf("operator method roles: %s is %q on Options but a plugin declared %q", full, prev, role)
 			}
 			opts.OperatorMethodRoles[full] = role
+		}
+	}
+	// Approval classes: plugin-declared routing rows join any set directly on
+	// Options; one class with two different rows fails the boot, like the
+	// method roles above. Shipped-class clashes are refused by buildApprovalHub.
+	if len(reg.approvalClasses) > 0 {
+		for _, row := range reg.approvalClasses {
+			dup := false
+			for _, prev := range opts.ApprovalClasses {
+				if prev.Class == row.Class {
+					if !sameApprovalClassRule(prev, row) {
+						return composedPlugins{opts: opts}, fmt.Errorf("approvals: class %q is routed %v on Options but a plugin declared %v", row.Class, prev.Approvers, row.Approvers)
+					}
+					dup = true
+				}
+			}
+			if !dup {
+				opts.ApprovalClasses = append(opts.ApprovalClasses, row)
+			}
 		}
 	}
 	// Substrate consultant (ADR-0118 D5): plugin wins only if not set directly.

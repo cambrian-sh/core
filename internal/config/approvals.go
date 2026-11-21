@@ -54,7 +54,15 @@ type ApprovalRuleConfig struct {
 
 // PolicyConfig merges the block over the shipped policy data.
 func (c ApprovalsConfig) PolicyConfig() domain.ApprovalPolicyConfig {
-	out := domain.DefaultApprovalPolicyConfig()
+	return c.PolicyConfigOver(domain.DefaultApprovalPolicyConfig())
+}
+
+// PolicyConfigOver merges the block over base: the shipped policy data with
+// the plugins' declared rows (domain.ApprovalPolicyConfig.WithDeclared). The
+// block wins over both — a row whose class matches replaces it.
+func (c ApprovalsConfig) PolicyConfigOver(base domain.ApprovalPolicyConfig) domain.ApprovalPolicyConfig {
+	out := base
+	out.Rules = append([]domain.ApprovalClassRule(nil), base.Rules...)
 	for _, r := range c.Rules {
 		row := domain.ApprovalClassRule{Class: r.Class, Approvers: append([]string(nil), r.Approvers...),
 			AllowStanding: r.AllowStanding, WaitOffline: r.WaitOffline}

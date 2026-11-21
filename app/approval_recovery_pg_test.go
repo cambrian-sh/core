@@ -91,7 +91,7 @@ func bootRecoveryKernel(t *testing.T, dsn, person, lease, conv string, schedules
 	}
 	t.Cleanup(pool.Close)
 	cfg := config.DefaultConfig()
-	hub, err := buildApprovalHub(ctx, cfg, pool)
+	hub, err := buildApprovalHub(ctx, cfg, pool, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -133,6 +133,15 @@ type Options struct {
 	// default: nil — every premium method follows the fail-closed naming rule.
 	OperatorMethodRoles map[string]OperatorMethodRole
 
+	// ApprovalClasses route approvals raised under a plugin's own action class
+	// (e.g. premium's domain-knowledge reviews to the set's area owner). Core's
+	// shipped approval policy names no premium class: the plugin declares its
+	// rows (Registry.DeclareApprovalClass); this field is the directly-set form,
+	// merged with the plugins' declarations. Layered over the shipped rows and
+	// under the operator's approvals config. OSS default: nil — an undeclared
+	// class falls to the "*" row (operator).
+	ApprovalClasses []domain.ApprovalClassRule
+
 	// SubstrateConsultant, when non-nil, is consulted by the fact-lane retrieval
 	// path AFTER final assembly (ADR-0118 D5): it answers the modelled part of a
 	// query exactly through the SCOPED substrate seam and returns citations that

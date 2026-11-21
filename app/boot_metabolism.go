@@ -183,7 +183,7 @@ func (b *kernelBuild) buildApprovalsAndSessions() error {
 	// answer authorised at answer time — and every approval kind rides it
 	// (buildApprovalHub; the old in-memory operator hub and consent controller
 	// are deleted).
-	toolApproval, apprErr := buildApprovalHub(ctx, cfg, vec.Pool())
+	toolApproval, apprErr := buildApprovalHub(ctx, cfg, vec.Pool(), b.opts.ApprovalClasses)
 	if apprErr != nil {
 		return apprErr
 	}
