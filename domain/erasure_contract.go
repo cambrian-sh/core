@@ -61,6 +61,33 @@ type ErasureParticipant interface {
 	EraseEvidence(ctx context.Context, tx ErasureTx, evidenceIDs []string) (map[string]int, error)
 }
 
+// ErasedKnowledgeItem is one knowledge item an evidence erasure is about to remove,
+// content-free: ids and the kind only, never a statement value.
+type ErasedKnowledgeItem struct {
+	ID        KnowledgeItemID
+	Namespace string
+	Kind      string
+	EntityID  string
+}
+
+// KnowledgeItemsErasureParticipant is an ErasureParticipant that also needs the
+// knowledge items the erasure reaches through the erased evidence: every item deriving
+// from it (knowledge_items.evidence_id) or citing it in a span citation (ADR-0166 D11).
+// Core reads them inside the erase transaction, after every participant's EraseEvidence
+// and BEFORE it deletes them, and hands them over, so a plugin keeping records about
+// those items (premium domain knowledge: "source erased" marks, challenge notices,
+// revision rows) never reads core's knowledge tables itself (ADR-0057 open-core
+// boundary). Registered through app.Registry.AddErasureParticipant like any participant.
+//
+// The same rules as EraseEvidence apply: touch only the plugin's own rows, return
+// content-free counts per table, and fail the erase rather than leave a row behind.
+type KnowledgeItemsErasureParticipant interface {
+	ErasureParticipant
+	// EraseKnowledgeItems handles the participant's rows about items (non-empty, sorted
+	// by id; any kind — filter by Kind) through tx.
+	EraseKnowledgeItems(ctx context.Context, tx ErasureTx, items []ErasedKnowledgeItem) (map[string]int, error)
+}
+
 // ErasedRecords is what one executed erasure removed, content-free: ids, document ids
 // and content addresses, never text or a digest. It is what a plugin's async tail step
 // (ErasureTailStep) is handed to find the records IT derived from the erased ones.

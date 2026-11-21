@@ -720,10 +720,14 @@ func (s *PgErasureStore) eraseEvidenceRows(ctx context.Context, run *erasureRun,
 			}
 		}
 	}
+	// Participants keeping records about the items below get them before they go
+	// (ENG-2624): core reads its own tables, the plugin never does (ADR-0057).
+	if err := s.handOverKnowledgeItems(ctx, run, evidenceIDs); err != nil {
+		return err
+	}
 	// ADR-0166 D11: an item citing the evidence in any span citation joins the
 	// cascade, as one deriving from it does.
-	if _, err := s.eraseItemsWhere(ctx, run, `(ki.evidence_id = ANY(evidence_id_keys($1::text[]))
-		OR EXISTS (SELECT 1 FROM knowledge_item_citations kc WHERE kc.item_id = ki.id AND kc.evidence_id = ANY(evidence_id_keys($1::text[]))))`, []any{evidenceIDs},
+	if _, err := s.eraseItemsWhere(ctx, run, itemsCitingEvidence, []any{evidenceIDs},
 		domain.KnowledgeErasure{EvidenceIDs: evidenceIDs}); err != nil {
 		return err
 	}
@@ -751,6 +755,61 @@ func (s *PgErasureStore) eraseEvidenceRows(ctx context.Context, run *erasureRun,
 	} {
 		if err := run.exec(ctx, st.store, st.sql, evidenceIDs); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// itemsCitingEvidence is the condition (over alias ki, $1 = "ev_<uuid>" ids) of the
+// knowledge items an evidence erasure reaches: deriving from the evidence or citing it
+// in any span citation (ADR-0166 D11). EraseItemsTx selects the same items for
+// KnowledgeErasure.EvidenceIDs.
+const itemsCitingEvidence = `(ki.evidence_id = ANY(evidence_id_keys($1::text[]))
+		OR EXISTS (SELECT 1 FROM knowledge_item_citations kc WHERE kc.item_id = ki.id AND kc.evidence_id = ANY(evidence_id_keys($1::text[]))))`
+
+// handOverKnowledgeItems hands the knowledge items the erased evidence reaches to every
+// domain.KnowledgeItemsErasureParticipant, inside the transaction and before the items
+// are deleted (ENG-2624). Nothing is read when no participant asks for them.
+func (s *PgErasureStore) handOverKnowledgeItems(ctx context.Context, run *erasureRun, evidenceIDs []string) error {
+	var parts []domain.KnowledgeItemsErasureParticipant
+	for _, p := range s.participants {
+		if kp, ok := p.(domain.KnowledgeItemsErasureParticipant); ok {
+			parts = append(parts, kp)
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	rows, err := run.tx.Query(ctx, `SELECT ki.id, ki.namespace_id, ki.kind, ki.entity_id FROM knowledge_items ki
+		WHERE `+itemsCitingEvidence+` ORDER BY ki.id`, evidenceIDs)
+	if err != nil {
+		return fmt.Errorf("erase: knowledge items for participants: %w", err)
+	}
+	var items []domain.ErasedKnowledgeItem
+	for rows.Next() {
+		var it domain.ErasedKnowledgeItem
+		if err := rows.Scan(&it.ID, &it.Namespace, &it.Kind, &it.EntityID); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return nil
+	}
+	for _, p := range parts {
+		counts, err := p.EraseKnowledgeItems(ctx, erasureTx{tx: run.tx}, items)
+		if err != nil {
+			return fmt.Errorf("erase: participant %s: %w", p.Name(), err)
+		}
+		for store, n := range counts {
+			if n > 0 {
+				run.counts[store] += n
+			}
 		}
 	}
 	return nil
