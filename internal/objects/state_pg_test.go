@@ -35,7 +35,7 @@ func pgPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 	// seed in a shadowing scratch schema (0040 + 0041 there, everything else the
 	// migrated public tables) instead of TRUNCATE-ing the migrated table
 	// (T-20261114-postgres-adapter-tests-drop-migrated-tables).
-	pool, ctx := pgscratch.Pool(t, "objects_pg_test", pgscratch.Options{Shadow: true,
+	pool, ctx := pgscratch.Pool(t, "objects_pg_test", pgscratch.Options{Shadow: true, AsyncCommit: true,
 		Migrations: []string{"0040_ontology_declarations.sql", "0041_ontology_drafts.sql"}})
 	return pool, ctx
 }

@@ -3,10 +3,13 @@ package asofpg_test
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math/rand/v2"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,85 +23,155 @@ var aoReader = &domain.TagPredicate{AnyOfClauses: [][]string{{"public"}}}
 
 // ── I8: the batched point-in-time read equals point reads ───────────────────
 
+// i8Workers: I8's writers and point readers. I8 is the package's long pole
+// (2,000 objects written, 2 × 10,000 point reads), so it gets twice the
+// goroutines and connections of the other as-of tests (ENG-2444).
+const i8Workers = 2 * readWorkers
+
+// i8Hidden is the classification of one I8 evidence row: a fifth of the
+// evidence, chosen by a hash of its id, is hidden from aoReader. A hash and
+// not a shared random stream, so the rows can be written in any order.
+func i8Hidden(id string) []string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id)) // hash.Hash.Write never fails
+	if h.Sum32()%5 == 0 {
+		return []string{"hr"}
+	}
+	return []string{"public"}
+}
+
+// goTB is the testing.TB of an I8 writer goroutine: t.Fatal is only legal on
+// the test goroutine, so a writer records its first failure and stops its
+// goroutine; the phase then fails the test with it.
+type goTB struct {
+	testing.TB
+	mu    *sync.Mutex
+	first *string
+}
+
+func (g goTB) Helper() {}
+func (g goTB) Fatal(args ...any) {
+	g.fail(fmt.Sprint(args...))
+}
+func (g goTB) Fatalf(format string, args ...any) {
+	g.fail(fmt.Sprintf(format, args...))
+}
+func (g goTB) fail(msg string) {
+	g.mu.Lock()
+	if *g.first == "" {
+		*g.first = msg
+	}
+	g.mu.Unlock()
+	runtime.Goexit()
+}
+
 func runI8(t *testing.T, objectsN, pairsN int) {
 	ns := "ao-i8"
-	e := newAOEnv(t, ns)
+	e := newAOEnvConns(t, i8Workers, ns)
+	started := time.Now() // phase times are logged: they are what ENG-2444 profiled
 	rng := rand.New(rand.NewPCG(8, 2026))
 	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	ents := make([]string, objectsN)
+	refs := map[string]string{}         // entity -> its status ref
+	seriesEntities := map[string]bool{} // entities with series points (phase 2)
 	for i := range ents {
 		ents[i] = fmt.Sprintf("%s/O-%05d", aoOrder, i)
-	}
-	tagOf := func() []string {
-		if rng.IntN(5) == 0 {
-			return []string{"hr"} // hidden from aoReader
+		refs[ents[i]] = fmt.Sprintf("i8-%d@r1#1", i)
+		if i%10 == 0 {
+			seriesEntities[ents[i]] = true
 		}
-		return []string{"public"}
 	}
-	evN := 0
-	ev := func(source string, learned time.Time) domain.EvidenceID {
-		evN++
-		return e.evidence(ns, fmt.Sprintf("%s-ev-%d", ns, evN), source, tagOf(), learned)
+	// ev writes one evidence row; slot names it uniquely within the history.
+	ev := func(w *aoEnv, slot, source string, learned time.Time) domain.EvidenceID {
+		id := fmt.Sprintf("%s-ev-%s", ns, slot)
+		return w.evidence(ns, id, source, i8Hidden(id), learned)
+	}
+	// phase writes every object's part of one phase. Objects are independent
+	// (each object's writes keep their order), so they are written by
+	// i8Workers goroutines; the boundary after a phase follows all of them.
+	// Commit round trips made the sequential history the minute-long half of
+	// this test (ENG-2444).
+	phase := func(body func(w *aoEnv, i int, ent string)) {
+		t.Helper()
+		var mu sync.Mutex
+		var first string
+		next := make(chan int)
+		var wg sync.WaitGroup
+		for k := 0; k < i8Workers; k++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				w := *e
+				w.t = goTB{TB: t, mu: &mu, first: &first}
+				for i := range next {
+					body(&w, i, ents[i])
+				}
+			}()
+		}
+		for i := range ents {
+			next <- i
+		}
+		close(next)
+		wg.Wait()
+		if first != "" {
+			t.Fatal(first)
+		}
 	}
 	bounds := []time.Time{e.boundary()}
-	refs := map[string]string{} // entity -> its status ref
-	seriesEntities := map[string]bool{}
 	// Phase 1: a status from erp for every object.
-	for i, ent := range ents {
-		ref := fmt.Sprintf("i8-%d@r1#1", i)
-		refs[ent] = ref
-		e.observe(ns, ent, "status", txt([]string{"open", "picking", "shipped"}[i%3]), base.Add(time.Duration(i)*time.Second), ev("erp", bounds[0]), ref, nil)
-	}
+	phase(func(w *aoEnv, i int, ent string) {
+		w.observe(ns, ent, "status", txt([]string{"open", "picking", "shipped"}[i%3]), base.Add(time.Duration(i)*time.Second), ev(w, fmt.Sprintf("1-%d", i), "erp", bounds[0]), refs[ent], nil)
+	})
 	bounds = append(bounds, e.boundary())
 	// Phase 2: a disagreeing status and a qty from crm for half; a few series points.
-	for i, ent := range ents {
+	phase(func(w *aoEnv, i int, ent string) {
 		if i%2 == 0 {
-			e.observe(ns, ent, "status", txt("closed"), base.Add(time.Hour+time.Duration(i)*time.Second), ev("crm", bounds[1]), fmt.Sprintf("i8c-%d@r1#1", i), nil)
-			e.observe(ns, ent, "qty", num(float64(i%17)), base.Add(time.Duration(i)*time.Second), ev("crm", bounds[0]), fmt.Sprintf("i8q-%d@r1#1", i), nil)
+			w.observe(ns, ent, "status", txt("closed"), base.Add(time.Hour+time.Duration(i)*time.Second), ev(w, fmt.Sprintf("2c-%d", i), "crm", bounds[1]), fmt.Sprintf("i8c-%d@r1#1", i), nil)
+			w.observe(ns, ent, "qty", num(float64(i%17)), base.Add(time.Duration(i)*time.Second), ev(w, fmt.Sprintf("2q-%d", i), "crm", bounds[0]), fmt.Sprintf("i8q-%d@r1#1", i), nil)
 		}
-		if i%10 == 0 {
-			seriesEntities[ent] = true
+		if seriesEntities[ent] {
 			for k := 0; k < 4; k++ {
-				e.observe(ns, ent, "temp", num(float64(20+k+i%3)), base.Add(time.Duration(k)*time.Hour), ev("plc", bounds[1]), fmt.Sprintf("i8t-%d-%d", i, k), nil)
+				w.observe(ns, ent, "temp", num(float64(20+k+i%3)), base.Add(time.Duration(k)*time.Hour), ev(w, fmt.Sprintf("2t-%d-%d", i, k), "plc", bounds[1]), fmt.Sprintf("i8t-%d-%d", i, k), nil)
 			}
 		}
-	}
+	})
 	bounds = append(bounds, e.boundary())
 	// Phase 3: retirements (both reasons) and repairs under mapping rev 2;
 	// links confirmed; events with roles.
 	cust := aoCust + "/C-1"
-	for i, ent := range ents {
+	phase(func(w *aoEnv, i int, ent string) {
 		switch i % 7 {
 		case 0:
-			e.retire(ns, refs[ent], domain.RetireSourceDeleted)
+			w.retire(ns, refs[ent], domain.RetireSourceDeleted)
 		case 1:
 			nref := fmt.Sprintf("i8-%d@r2#1", i)
-			e.observe(ns, ent, "status", txt("repaired"), base.Add(time.Duration(i)*time.Second+time.Millisecond), ev("erp", bounds[0]), nref, nil)
-			e.retire(ns, refs[ent], domain.RetireSuperseded)
+			w.observe(ns, ent, "status", txt("repaired"), base.Add(time.Duration(i)*time.Second+time.Millisecond), ev(w, fmt.Sprintf("3r-%d", i), "erp", bounds[0]), nref, nil)
+			w.retire(ns, refs[ent], domain.RetireSuperseded)
 		}
 		if i%6 == 0 {
-			e.link(ns, fmt.Sprintf("%s-lnk-%d", ns, i), ent, cust, ev("erp", bounds[2]), fmt.Sprintf("lnk-%d", i))
+			w.link(ns, fmt.Sprintf("%s-lnk-%d", ns, i), ent, cust, ev(w, fmt.Sprintf("3l-%d", i), "erp", bounds[2]), fmt.Sprintf("lnk-%d", i))
 		}
 		if i%9 == 0 {
-			if _, _, err := e.events.RecordEvent(e.ctx, domain.Event{NamespaceID: ns, Type: "shipment", OccurredAt: base.Add(time.Duration(i) * time.Second),
-				EvidenceID: ev("wms", bounds[2]), SourceRef: fmt.Sprintf("i8e-%d", i),
+			if _, _, err := w.events.RecordEvent(w.ctx, domain.Event{NamespaceID: ns, Type: "shipment", OccurredAt: base.Add(time.Duration(i) * time.Second),
+				EvidenceID: ev(w, fmt.Sprintf("3e-%d", i), "wms", bounds[2]), SourceRef: fmt.Sprintf("i8e-%d", i),
 				Roles: []domain.EventRole{{Role: "shipped", EntityID: ent}, {Role: "to", EntityID: cust}}}); err != nil {
-				t.Fatal(err)
+				w.t.Fatal(err)
 			}
 		}
-	}
+	})
 	bounds = append(bounds, e.boundary())
 	// Phase 4: reinstatements, link retractions.
-	for i, ent := range ents {
+	phase(func(w *aoEnv, i int, ent string) {
 		if i%14 == 0 {
-			e.reinstate(ns, refs[ent])
+			w.reinstate(ns, refs[ent])
 		}
 		if i%12 == 0 {
-			e.retractLink(ns, fmt.Sprintf("%s-lnk-%d", ns, i))
+			w.retractLink(ns, fmt.Sprintf("%s-lnk-%d", ns, i))
 		}
-	}
+	})
 	bounds = append(bounds, e.boundary())
 
+	t.Logf("I8: history over %d objects written in %v", objectsN, time.Since(started).Round(time.Millisecond))
 	span := bounds[len(bounds)-1].Sub(bounds[0])
 	pairs := make([]domain.ObjectAsOfPair, pairsN)
 	for i := range pairs {
@@ -139,12 +212,13 @@ func runI8(t *testing.T, objectsN, pairsN int) {
 		if want := (len(pairs) + domain.ObjectsBatchDefaultPageSize - 1) / domain.ObjectsBatchDefaultPageSize; pages != want {
 			t.Errorf("%s: %d pages, want %d at the declared page size", view, pages, want)
 		}
+		t.Logf("I8 %s: %d pairs batched in %d pages, %v", view, len(pairs), pages, time.Since(started).Round(time.Millisecond))
 		// Every item equals the point read of its pair, under the same scope.
 		var mu sync.Mutex
 		var fails []string
 		var wg sync.WaitGroup
 		work := make(chan int)
-		for w := 0; w < 8; w++ {
+		for w := 0; w < i8Workers; w++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -162,6 +236,7 @@ func runI8(t *testing.T, objectsN, pairsN int) {
 		}
 		close(work)
 		wg.Wait()
+		t.Logf("I8 %s: point reads compared, %v", view, time.Since(started).Round(time.Millisecond))
 		if len(fails) > 0 {
 			sort.Strings(fails)
 			t.Fatalf("%s: %d of %d batch items differ from point reads; first: %s", view, len(fails), len(pairs), fails[0])
@@ -324,46 +399,56 @@ func runA1(rt *rapid.T, e *aoEnv, round int) int {
 
 	window := &domain.ObjectTimeWindow{From: base, To: base.Add(150 * time.Minute)}
 	samples := []int{len(bounds) - 1, rapid.IntRange(0, len(bounds)-1).Draw(rt, "s1")}
-	seen := 0
+	// Every read below is independent: they run on readWorkers goroutines and
+	// the first failure in this order fails the round (ENG-2444: the round
+	// trips, not the writes, were the cost). Each job compares W with W'.
+	var seenN atomic.Int64
+	var jobs []func() string
 	for _, j := range samples {
 		at := bounds[j]
 		for _, view := range []string{domain.ObjectViewObserved, domain.ObjectViewReconstructed} {
-			same := func(what, w, v string) {
+			same := func(what, w, v string) string {
 				w = strings.ReplaceAll(w, nsW+"-", "")
 				v = strings.ReplaceAll(v, nsV+"-", "")
 				if w != v {
-					rt.Fatalf("%s %s @%d: the reader sees something a world without the hidden rows does not give:\nW  %s\nW' %s", view, what, j, w, v)
+					return fmt.Sprintf("%s %s @%d: the reader sees something a world without the hidden rows does not give:\nW  %s\nW' %s", view, what, j, w, v)
 				}
+				return ""
 			}
 			// GetObject as of T (and with an event window).
 			for _, win := range []*domain.ObjectTimeWindow{nil, window} {
 				for _, ent := range append(append([]string{}, r1Entities...), cust) {
-					a := domain.ObjectAsOf{At: at, View: view, EventWindow: win}
-					vw, errW := e.reader.GetAsOf(e.ctx, aoReader, nsW, ent, a)
-					vv, errV := e.reader.GetAsOf(e.ctx, aoReader, nsV, ent, a)
-					if errors.Is(errW, domain.ErrObjectNotFound) != errors.Is(errV, domain.ErrObjectNotFound) {
-						rt.Fatalf("%s get %s @%d window=%v: existence differs: W %v, W' %v", view, ent, j, win != nil, errW, errV)
-					}
-					if errW == nil {
-						same("get "+ent, norm(vw, ""), norm(vv, ""))
-					}
-					// W' holds only rows the reader may read, so there the
-					// reader's answer is the unfenced one: a fence that hid
-					// everything cannot pass this differential vacuously.
-					vm, errM := e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, nsV, ent, a)
-					if errors.Is(errM, domain.ErrObjectNotFound) != errors.Is(errV, domain.ErrObjectNotFound) {
-						rt.Fatalf("%s get %s @%d: in W' the reader and the unfenced read disagree on existence: %v / %v", view, ent, j, errV, errM)
-					}
-					if errM == nil {
-						if a, b := norm(vv, ""), norm(vm, ""); a != b {
-							rt.Fatalf("%s get %s @%d: in W' the reader's answer differs from the unfenced one:\n%s\n%s", view, ent, j, a, b)
+					jobs = append(jobs, func() string {
+						a := domain.ObjectAsOf{At: at, View: view, EventWindow: win}
+						vw, errW := e.reader.GetAsOf(e.ctx, aoReader, nsW, ent, a)
+						vv, errV := e.reader.GetAsOf(e.ctx, aoReader, nsV, ent, a)
+						if errors.Is(errW, domain.ErrObjectNotFound) != errors.Is(errV, domain.ErrObjectNotFound) {
+							return fmt.Sprintf("%s get %s @%d window=%v: existence differs: W %v, W' %v", view, ent, j, win != nil, errW, errV)
 						}
-						seen++
-					}
+						if errW == nil {
+							if msg := same("get "+ent, norm(vw, ""), norm(vv, "")); msg != "" {
+								return msg
+							}
+						}
+						// W' holds only rows the reader may read, so there the
+						// reader's answer is the unfenced one: a fence that hid
+						// everything cannot pass this differential vacuously.
+						vm, errM := e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, nsV, ent, a)
+						if errors.Is(errM, domain.ErrObjectNotFound) != errors.Is(errV, domain.ErrObjectNotFound) {
+							return fmt.Sprintf("%s get %s @%d: in W' the reader and the unfenced read disagree on existence: %v / %v", view, ent, j, errV, errM)
+						}
+						if errM == nil {
+							if a, b := norm(vv, ""), norm(vm, ""); a != b {
+								return fmt.Sprintf("%s get %s @%d: in W' the reader's answer differs from the unfenced one:\n%s\n%s", view, ent, j, a, b)
+							}
+							seenN.Add(1)
+						}
+						return ""
+					})
 				}
 			}
 			// Bounded lists: entity set, event window, link filter; and a group.
-			for name, q := range map[string]domain.ObjectsQuery{
+			queries := map[string]domain.ObjectsQuery{
 				"entities": {Kind: aoOrder, AsOf: &domain.ObjectAsOf{At: at, View: view, Entities: r1Entities},
 					OrderBy: []domain.ObjectOrder{{Property: "qty", Desc: true}}},
 				"window": {Kind: aoOrder, AsOf: &domain.ObjectAsOf{At: at, View: view, EventWindow: window}},
@@ -371,65 +456,81 @@ func runA1(rt *rapid.T, e *aoEnv, round int) int {
 					Links: []domain.ObjectLinkFilter{{Path: []string{aoVerb}, Where: domain.ObjectCondition{Property: "segment", Op: domain.ObjectOpEq, Values: []domain.StatementValue{txt("smb")}}}}},
 				"group": {Kind: aoOrder, AsOf: &domain.ObjectAsOf{At: at, View: view, Entities: r1Entities},
 					GroupBy: []string{"status"}, Metrics: []domain.ObjectMetric{{Fn: domain.ObjectMetricCount}, {Fn: domain.ObjectMetricSum, Property: "qty"}}},
-			} {
-				qw, qv := q, q
-				qw.Namespace, qv.Namespace = nsW, nsV
-				rw, err := e.reader.List(e.ctx, aoReader, qw)
-				if err != nil {
-					rt.Fatal(err)
-				}
-				rv, err := e.reader.List(e.ctx, aoReader, qv)
-				if err != nil {
-					rt.Fatal(err)
-				}
-				same("list "+name, strings.Join(renderRows(rw.Rows), "\n")+strings.Join(renderGroups(rw.Groups), "\n"),
-					strings.Join(renderRows(rv.Rows), "\n")+strings.Join(renderGroups(rv.Groups), "\n"))
+			}
+			for _, name := range []string{"entities", "window", "links", "group"} {
+				q := queries[name]
+				jobs = append(jobs, func() string {
+					qw, qv := q, q
+					qw.Namespace, qv.Namespace = nsW, nsV
+					rw, err := e.reader.List(e.ctx, aoReader, qw)
+					if err != nil {
+						return err.Error()
+					}
+					rv, err := e.reader.List(e.ctx, aoReader, qv)
+					if err != nil {
+						return err.Error()
+					}
+					return same("list "+name, strings.Join(renderRows(rw.Rows), "\n")+strings.Join(renderGroups(rw.Groups), "\n"),
+						strings.Join(renderRows(rv.Rows), "\n")+strings.Join(renderGroups(rv.Groups), "\n"))
+				})
 			}
 			// Series reads and window summaries.
 			for _, w := range []domain.ObjectSeriesWindow{{LastN: 3}, {LastDuration: 2 * time.Hour}} {
 				for _, ent := range r1Entities {
-					req := domain.ObjectSeriesRequest{EntityID: ent, Property: "temp", AsOf: &domain.ObjectAsOf{At: at, View: view}, Window: w}
-					rqW, rqV := req, req
-					rqW.Namespace, rqV.Namespace = nsW, nsV
-					sw, errW := e.reader.Series(e.ctx, aoReader, rqW)
-					sv, errV := e.reader.Series(e.ctx, aoReader, rqV)
-					if errors.Is(errW, domain.ErrObjectNotFound) != errors.Is(errV, domain.ErrObjectNotFound) {
-						rt.Fatalf("%s series %s: existence differs: %v / %v", view, ent, errW, errV)
-					}
-					if errW == nil {
-						same("series "+ent, normSeries(sw.Series, ""), normSeries(sv.Series, ""))
-					}
+					jobs = append(jobs, func() string {
+						req := domain.ObjectSeriesRequest{EntityID: ent, Property: "temp", AsOf: &domain.ObjectAsOf{At: at, View: view}, Window: w}
+						rqW, rqV := req, req
+						rqW.Namespace, rqV.Namespace = nsW, nsV
+						sw, errW := e.reader.Series(e.ctx, aoReader, rqW)
+						sv, errV := e.reader.Series(e.ctx, aoReader, rqV)
+						if errors.Is(errW, domain.ErrObjectNotFound) != errors.Is(errV, domain.ErrObjectNotFound) {
+							return fmt.Sprintf("%s series %s: existence differs: %v / %v", view, ent, errW, errV)
+						}
+						if errW == nil {
+							return same("series "+ent, normSeries(sw.Series, ""), normSeries(sv.Series, ""))
+						}
+						return ""
+					})
 				}
 			}
 			// The batched read.
-			var pairs []domain.ObjectAsOfPair
-			for _, ent := range r1Entities {
-				pairs = append(pairs, domain.ObjectAsOfPair{EntityID: ent, At: at})
-			}
-			breq := domain.ObjectsBatchRequest{View: view, Pairs: pairs, EventWindow: 365 * 24 * time.Hour,
-				Series: []domain.ObjectSeriesSpec{{Property: "temp", Window: domain.ObjectSeriesWindow{LastN: 5}}}}
-			bw, bv := breq, breq
-			bw.Namespace, bv.Namespace = nsW, nsV
-			resW, err := e.reader.Batch(e.ctx, aoReader, bw)
-			if err != nil {
-				rt.Fatal(err)
-			}
-			resV, err := e.reader.Batch(e.ctx, aoReader, bv)
-			if err != nil {
-				rt.Fatal(err)
-			}
-			for i := range resW.Items {
-				iw, iv := resW.Items[i], resV.Items[i]
-				render := func(it domain.ObjectsBatchItem) string {
-					s := fmt.Sprintf("found=%v ", it.Found) + norm(domain.ObjectView{EntityID: it.EntityID, Kind: it.Kind, Properties: it.Properties, Links: it.Links, Series: it.Series}, "")
-					for _, ev := range it.Events {
-						s += fmt.Sprintf("E %s %s %s\n", ev.EventType, ev.Role, ev.At.Format(time.RFC3339Nano))
-					}
-					return s
+			jobs = append(jobs, func() string {
+				var pairs []domain.ObjectAsOfPair
+				for _, ent := range r1Entities {
+					pairs = append(pairs, domain.ObjectAsOfPair{EntityID: ent, At: at})
 				}
-				same("batch "+iw.EntityID, render(iw), render(iv))
-			}
+				breq := domain.ObjectsBatchRequest{View: view, Pairs: pairs, EventWindow: 365 * 24 * time.Hour,
+					Series: []domain.ObjectSeriesSpec{{Property: "temp", Window: domain.ObjectSeriesWindow{LastN: 5}}}}
+				bw, bv := breq, breq
+				bw.Namespace, bv.Namespace = nsW, nsV
+				resW, err := e.reader.Batch(e.ctx, aoReader, bw)
+				if err != nil {
+					return err.Error()
+				}
+				resV, err := e.reader.Batch(e.ctx, aoReader, bv)
+				if err != nil {
+					return err.Error()
+				}
+				for i := range resW.Items {
+					iw, iv := resW.Items[i], resV.Items[i]
+					render := func(it domain.ObjectsBatchItem) string {
+						s := fmt.Sprintf("found=%v ", it.Found) + norm(domain.ObjectView{EntityID: it.EntityID, Kind: it.Kind, Properties: it.Properties, Links: it.Links, Series: it.Series}, "")
+						for _, ev := range it.Events {
+							s += fmt.Sprintf("E %s %s %s\n", ev.EventType, ev.Role, ev.At.Format(time.RFC3339Nano))
+						}
+						return s
+					}
+					if msg := same("batch "+iw.EntityID, render(iw), render(iv)); msg != "" {
+						return msg
+					}
+				}
+				return ""
+			})
 		}
 	}
+	if msg := parallel(jobs); msg != "" {
+		rt.Fatal(msg)
+	}
+	seen := int(seenN.Load())
 	return seen
 }

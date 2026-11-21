@@ -38,11 +38,17 @@ func m1PendingPg(t *testing.T, ticket, missing string) {
 // replay sampled at op boundaries. The erasure case (M1-T12, ENG-2336) erases
 // part of the evidence through the real ADR-0137 store and checks the
 // erased-input report (asof_r1_erasure_pg_test.go).
+//
+// R1, I8 and A1 run in parallel (and R1's two cases beside each other): each
+// owns its namespaces and its scratch schema (newAOEnv), and the models only
+// reason about their own namespace's rows and clock boundaries (ENG-2444).
 func TestPg_A1_R1_AsOfEqualsReplayForRandomHistories(t *testing.T) {
+	t.Parallel()
 	if _, ok := reflect.TypeOf(domain.ObjectsQuery{}).FieldByName("AsOf"); !ok {
 		t.Fatal("ADR-0161 R1: domain.ObjectsQuery has no AsOf")
 	}
 	t.Run("history", func(t *testing.T) {
+		t.Parallel()
 		ns := "ao-r1"
 		e := newAOEnv(t, ns)
 		round := 0
@@ -52,6 +58,7 @@ func TestPg_A1_R1_AsOfEqualsReplayForRandomHistories(t *testing.T) {
 		})
 	})
 	t.Run("erasure", func(t *testing.T) {
+		t.Parallel()
 		ns := "ao-r1e"
 		e := newAOEnv(t, ns)
 		t.Cleanup(func() {
@@ -76,6 +83,7 @@ func TestPg_A1_R1_AsOfEqualsReplayForRandomHistories(t *testing.T) {
 // 10,000 pairs with T drawn per pair across it, paged at the declared page
 // size. Hidden rows behaving as absent is pinned for every read by A1.
 func TestPg_A1_I8_BatchedPointInTimeReadEqualsPointReads(t *testing.T) {
+	t.Parallel()
 	if _, ok := reflect.TypeOf(domain.ObjectsQuery{}).FieldByName("AsOf"); !ok {
 		t.Fatal("ADR-0161 I8: no as-of reads exist")
 	}
@@ -98,6 +106,7 @@ func TestPg_A1_I8_BatchedPointInTimeReadEqualsPointReads(t *testing.T) {
 // reader equals the same read of W'. The reads other tickets own stay pending
 // in their own subtests.
 func TestPg_A1_A1_NewReadsHideRowsAsIfAbsent(t *testing.T) {
+	t.Parallel()
 	// The as-of reads (M1-T9) with freshness verdicts and fresher alternatives
 	// (M1-T10: aoorder.status declares a freshness, so every compared answer
 	// carries its stale flag, age and alternatives).

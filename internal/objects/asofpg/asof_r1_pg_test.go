@@ -199,60 +199,88 @@ func runR1(rt *rapid.T, e *aoEnv, ns string, round int) {
 	for s := 0; s < 4; s++ {
 		samples = append(samples, rapid.IntRange(0, len(m.bounds)-1).Draw(rt, "sample"))
 	}
+	// The reads are independent: they run on readWorkers goroutines and the
+	// first failure in this (sample, view, entity, list) order fails the round
+	// (ENG-2444: the round trips, not the writes, were the cost).
+	type group struct {
+		j      int
+		view   string
+		found  []bool // per r1Entities index: the point read found it
+		listed []string
+	}
+	var groups []*group
+	var jobs []func() string
 	for _, j := range samples {
 		for _, view := range []string{domain.ObjectViewObserved, domain.ObjectViewReconstructed} {
 			at := m.bounds[j]
-			var found []string
-			for _, ent := range r1Entities {
+			g := &group{j: j, view: view, found: make([]bool, len(r1Entities))}
+			groups = append(groups, g)
+			for ei, ent := range r1Entities {
 				want := objects.Current(spec, m.cands(view, j, ent))
 				wantLinks := m.linksAt(j, ent)
-				v, err := e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, ns, ent, domain.ObjectAsOf{At: at, View: view})
-				if len(want.Props) == 0 && len(wantLinks) == 0 {
-					if !errors.Is(err, domain.ErrObjectNotFound) {
-						rt.Fatalf("%s @%d %s: nothing at T, want not found, got %v (%s)", view, j, ent, err, norm(v, ns))
+				jobs = append(jobs, func() string {
+					v, err := e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, ns, ent, domain.ObjectAsOf{At: at, View: view})
+					if len(want.Props) == 0 && len(wantLinks) == 0 {
+						if !errors.Is(err, domain.ErrObjectNotFound) {
+							return fmt.Sprintf("%s @%d %s: nothing at T, want not found, got %v (%s)", view, j, ent, err, norm(v, ns))
+						}
+						return ""
 					}
-					continue
-				}
+					if err != nil {
+						return fmt.Sprintf("%s @%d %s: %v", view, j, ent, err)
+					}
+					g.found[ei] = true
+					got := map[string]string{}
+					for _, p := range v.Properties {
+						got[p.Property] = renderValue(p.Value) + "|" + p.Source + "|" + p.At.Format(time.RFC3339Nano)
+					}
+					exp := map[string]string{}
+					for name, p := range want.Props {
+						exp[name] = renderValue(p.Value) + "|" + p.Source + "|" + p.At.Format(time.RFC3339Nano)
+					}
+					if !reflect.DeepEqual(got, exp) {
+						return fmt.Sprintf("%s @%d %s: as-of properties %v, replay %v", view, j, ent, got, exp)
+					}
+					var gotLinks []string
+					for _, l := range v.Links {
+						gotLinks = append(gotLinks, l.LinkID)
+					}
+					sort.Strings(gotLinks)
+					if !reflect.DeepEqual(gotLinks, wantLinks) {
+						return fmt.Sprintf("%s @%d %s: as-of links %v, replay %v", view, j, ent, gotLinks, wantLinks)
+					}
+					if v.AsOf == nil || v.AsOf.View != view || !v.AsOf.At.Equal(at) {
+						return fmt.Sprintf("the answer states its view and time: %+v", v.AsOf)
+					}
+					return ""
+				})
+			}
+			// The bounded list agrees with the point reads per entity (compared below).
+			jobs = append(jobs, func() string {
+				res, err := e.reader.List(e.ctx, domain.ScopeMaintenance, domain.ObjectsQuery{Namespace: ns, Kind: aoOrder,
+					AsOf: &domain.ObjectAsOf{At: at, View: view, Entities: r1Entities}})
 				if err != nil {
-					rt.Fatalf("%s @%d %s: %v", view, j, ent, err)
+					return err.Error()
 				}
-				found = append(found, ent)
-				got := map[string]string{}
-				for _, p := range v.Properties {
-					got[p.Property] = renderValue(p.Value) + "|" + p.Source + "|" + p.At.Format(time.RFC3339Nano)
+				for _, row := range res.Rows {
+					g.listed = append(g.listed, row.EntityID)
 				}
-				exp := map[string]string{}
-				for name, p := range want.Props {
-					exp[name] = renderValue(p.Value) + "|" + p.Source + "|" + p.At.Format(time.RFC3339Nano)
-				}
-				if !reflect.DeepEqual(got, exp) {
-					rt.Fatalf("%s @%d %s: as-of properties %v, replay %v", view, j, ent, got, exp)
-				}
-				var gotLinks []string
-				for _, l := range v.Links {
-					gotLinks = append(gotLinks, l.LinkID)
-				}
-				sort.Strings(gotLinks)
-				if !reflect.DeepEqual(gotLinks, wantLinks) {
-					rt.Fatalf("%s @%d %s: as-of links %v, replay %v", view, j, ent, gotLinks, wantLinks)
-				}
-				if v.AsOf == nil || v.AsOf.View != view || !v.AsOf.At.Equal(at) {
-					rt.Fatalf("the answer states its view and time: %+v", v.AsOf)
-				}
+				return ""
+			})
+		}
+	}
+	if msg := parallel(jobs); msg != "" {
+		rt.Fatal(msg)
+	}
+	for _, g := range groups {
+		var found []string
+		for ei, ok := range g.found {
+			if ok {
+				found = append(found, r1Entities[ei])
 			}
-			// The bounded list agrees with the point reads per entity.
-			res, err := e.reader.List(e.ctx, domain.ScopeMaintenance, domain.ObjectsQuery{Namespace: ns, Kind: aoOrder,
-				AsOf: &domain.ObjectAsOf{At: at, View: view, Entities: r1Entities}})
-			if err != nil {
-				rt.Fatal(err)
-			}
-			var listed []string
-			for _, row := range res.Rows {
-				listed = append(listed, row.EntityID)
-			}
-			if !reflect.DeepEqual(listed, found) {
-				rt.Fatalf("%s @%d: as-of list %v, point reads found %v", view, j, listed, found)
-			}
+		}
+		if !reflect.DeepEqual(g.listed, found) {
+			rt.Fatalf("%s @%d: as-of list %v, point reads found %v", g.view, g.j, g.listed, found)
 		}
 	}
 }

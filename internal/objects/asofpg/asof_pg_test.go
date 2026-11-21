@@ -58,10 +58,17 @@ type aoEnv struct {
 }
 
 // newAOEnv loads the as-of tests' ontology and cleans every namespace in nss
-// before and after the test.
+// before and after the test. Its scratch schema is named after the first
+// namespace, so tests on different namespaces can run in parallel.
 func newAOEnv(t *testing.T, nss ...string) *aoEnv {
 	t.Helper()
-	pool, ctx := pgPool(t)
+	return newAOEnvConns(t, readWorkers, nss...)
+}
+
+// newAOEnvConns is newAOEnv with a pool of conns connections.
+func newAOEnvConns(t *testing.T, conns int32, nss ...string) *aoEnv {
+	t.Helper()
+	pool, ctx := pgPoolIn(t, "asof_"+strings.ReplaceAll(nss[0], "-", "_")+"_test", conns)
 	clean := func(ns string) {
 		bg := context.Background()
 		for _, q := range []string{

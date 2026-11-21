@@ -90,6 +90,53 @@ func TestPool_IsolatedSeesNothingOfPublic(t *testing.T) {
 	}
 }
 
+// AsyncCommit turns synchronous_commit off on EVERY pooled connection (it is a
+// session setting, so it must be set per connection, not once), and only when asked;
+// MaxConns caps the pool.
+func TestPool_AsyncCommitIsPerConnectionAndOptIn(t *testing.T) {
+	setting := func(pool *pgxpool.Pool, ctx context.Context) []string {
+		t.Helper()
+		var conns []*pgxpool.Conn
+		defer func() {
+			for _, c := range conns {
+				c.Release()
+			}
+		}()
+		var out []string
+		for i := 0; i < 3; i++ { // hold three connections at once: three sessions
+			c, err := pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conns = append(conns, c)
+			var v, path string
+			if err := c.QueryRow(ctx, `SELECT current_setting('synchronous_commit'), current_setting('search_path')`).Scan(&v, &path); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(path, "pgscratch_async") {
+				t.Fatalf("search_path %q lost the scratch schema", path)
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	pool, ctx := Pool(t, "pgscratch_async_test", Options{AsyncCommit: true, MaxConns: 3})
+	if got := pool.Config().MaxConns; got != 3 {
+		t.Fatalf("MaxConns 3 gave a pool of %d", got)
+	}
+	for _, v := range setting(pool, ctx) {
+		if v != "off" {
+			t.Fatalf("AsyncCommit pool connection has synchronous_commit=%s, want off", v)
+		}
+	}
+	plain, pctx := Pool(t, "pgscratch_async_plain_test", Options{})
+	for _, v := range setting(plain, pctx) {
+		if v == "off" {
+			t.Fatal("a pool without AsyncCommit must keep the database's synchronous_commit")
+		}
+	}
+}
+
 func TestPool_RefusesAnUnsafeSchemaName(t *testing.T) {
 	if validSchema.MatchString(`x"; DROP SCHEMA public; --`) || validSchema.MatchString("Public") || !validSchema.MatchString("conv_store_test") {
 		t.Fatal("schema name validation")

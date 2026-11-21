@@ -45,6 +45,19 @@ type Options struct {
 	// applied, in order, into the scratch schema. The REAL files are read on purpose, so
 	// the scratch tables cannot drift from the DDL that ships (ADR-0064).
 	Migrations []string
+	// AsyncCommit sets synchronous_commit=off on every pooled connection: a commit
+	// returns before its WAL reaches disk. Visibility and ordering are unchanged (a
+	// committed row is seen by every later statement, clock_timestamp() after a commit
+	// still follows it); only crash durability is given up, which a disposable test
+	// database never needs. On the Docker test container one commit costs ~8.8 ms with
+	// it on and ~0.1 ms off (pgbench, ENG-2444), so a test that writes thousands of
+	// rows one commit at a time (the ADR-0161 as-of histories) spends most of its time
+	// waiting for fsync without it.
+	AsyncCommit bool
+	// MaxConns caps the pool (0 = pgxpool's default, max(4, NumCPU)). Tests that run
+	// in parallel, each with its own pool, cap theirs so the shared test server's
+	// max_connections is not spent by one package.
+	MaxConns int32
 }
 
 var validSchema = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
@@ -96,8 +109,15 @@ func Pool(t testing.TB, schema string, opt Options) (*pgxpool.Pool, context.Cont
 		searchPath += ", public"
 	}
 	// search_path is per session, so it is set on every new connection, not once.
+	if opt.MaxConns > 0 {
+		cfg.MaxConns = opt.MaxConns
+	}
+	session := "SET search_path TO " + searchPath
+	if opt.AsyncCommit {
+		session += "; SET synchronous_commit TO off"
+	}
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, "SET search_path TO "+searchPath)
+		_, err := conn.Exec(ctx, session)
 		return err
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

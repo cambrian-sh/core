@@ -127,6 +127,10 @@ func runR1Erasure(rt *rapid.T, e *aoEnv, ns string, round int) {
 	for s := 0; s < 3; s++ {
 		samples = append(samples, rapid.IntRange(0, len(m.bounds)-1).Draw(rt, "sample"))
 	}
+	// The reads are independent: they run on readWorkers goroutines and the
+	// first failure in this (sample, view, entity) order fails the round
+	// (ENG-2444: the round trips, not the writes, were the cost).
+	var jobs []func() string
 	for _, j := range samples {
 		for _, view := range []string{domain.ObjectViewObserved, domain.ObjectViewReconstructed} {
 			at := m.bounds[j]
@@ -139,39 +143,45 @@ func runR1Erasure(rt *rapid.T, e *aoEnv, ns string, round int) {
 					}
 				}
 				sort.Strings(wantErased)
-				v, err := e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, ns, ent, domain.ObjectAsOf{At: at, View: view})
-				if len(want.Props) == 0 && len(wantErased) == 0 {
-					if !errors.Is(err, domain.ErrObjectNotFound) {
-						rt.Fatalf("%s @%d %s: nothing at T and nothing erased, want not found, got %v (%s)", view, j, ent, err, norm(v, ns))
+				jobs = append(jobs, func() string {
+					v, err := e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, ns, ent, domain.ObjectAsOf{At: at, View: view})
+					if len(want.Props) == 0 && len(wantErased) == 0 {
+						if !errors.Is(err, domain.ErrObjectNotFound) {
+							return fmt.Sprintf("%s @%d %s: nothing at T and nothing erased, want not found, got %v (%s)", view, j, ent, err, norm(v, ns))
+						}
+						return ""
 					}
-					continue
-				}
-				if err != nil {
-					rt.Fatalf("%s @%d %s: %v", view, j, ent, err)
-				}
-				got := map[string]string{}
-				for _, p := range v.Properties {
-					got[p.Property] = renderValue(p.Value) + "|" + p.Source + "|" + p.At.Format(time.RFC3339Nano)
-				}
-				exp := map[string]string{}
-				for name, p := range want.Props {
-					exp[name] = renderValue(p.Value) + "|" + p.Source + "|" + p.At.Format(time.RFC3339Nano)
-				}
-				if !reflect.DeepEqual(got, exp) {
-					rt.Fatalf("%s @%d %s: as-of properties %v, replay of the surviving rows %v", view, j, ent, got, exp)
-				}
-				var gotErased []string
-				for _, in := range v.ErasedInputs {
-					if in.ErasedAt.IsZero() || in.AppliedAt.IsZero() {
-						rt.Fatalf("an erased input without its clocks: %+v", in)
+					if err != nil {
+						return fmt.Sprintf("%s @%d %s: %v", view, j, ent, err)
 					}
-					gotErased = append(gotErased, in.Kind+"|"+in.Property+"|"+in.Source)
-				}
-				sort.Strings(gotErased)
-				if !reflect.DeepEqual(gotErased, wantErased) {
-					rt.Fatalf("%s @%d %s: erased inputs %v, want %v", view, j, ent, gotErased, wantErased)
-				}
+					got := map[string]string{}
+					for _, p := range v.Properties {
+						got[p.Property] = renderValue(p.Value) + "|" + p.Source + "|" + p.At.Format(time.RFC3339Nano)
+					}
+					exp := map[string]string{}
+					for name, p := range want.Props {
+						exp[name] = renderValue(p.Value) + "|" + p.Source + "|" + p.At.Format(time.RFC3339Nano)
+					}
+					if !reflect.DeepEqual(got, exp) {
+						return fmt.Sprintf("%s @%d %s: as-of properties %v, replay of the surviving rows %v", view, j, ent, got, exp)
+					}
+					var gotErased []string
+					for _, in := range v.ErasedInputs {
+						if in.ErasedAt.IsZero() || in.AppliedAt.IsZero() {
+							return fmt.Sprintf("an erased input without its clocks: %+v", in)
+						}
+						gotErased = append(gotErased, in.Kind+"|"+in.Property+"|"+in.Source)
+					}
+					sort.Strings(gotErased)
+					if !reflect.DeepEqual(gotErased, wantErased) {
+						return fmt.Sprintf("%s @%d %s: erased inputs %v, want %v", view, j, ent, gotErased, wantErased)
+					}
+					return ""
+				})
 			}
 		}
+	}
+	if msg := parallel(jobs); msg != "" {
+		rt.Fatal(msg)
 	}
 }
