@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/authz"
 )
 
 // memStore is a minimal KnowledgeStore: append-only, idempotent on
@@ -448,5 +451,95 @@ func TestRequestCommit_RefusesAnEmptyRequesterOrCandidate(t *testing.T) {
 	}
 	if _, err := f.svc.RequestCommit(context.Background(), scout, alice, "", ""); !errors.Is(err, ErrNotProposable) {
 		t.Fatalf("no candidate: %v", err)
+	}
+}
+
+// ENG-2620 (ADR-0166 D9, ADR-0158 narrow-only): a proposal is classified at least
+// as the union of the evidence it cites, its primary evidence and every span
+// citation, on top of the classes it asks for; a proposer whose write ceiling
+// cannot carry a cited class is refused and nothing is written.
+type ceilingWriter struct {
+	domain.AllowAllAuthorizer
+	ceiling []string
+}
+
+func (c ceilingWriter) ClassifyWrite(_ context.Context, _ domain.PrincipalRef, hint []string) ([]string, domain.AccessDecision) {
+	var out []string
+	for _, t := range hint {
+		if slices.Contains(c.ceiling, t) {
+			out = append(out, t)
+		}
+	}
+	return out, domain.AccessDecision{Allowed: true, Reason: domain.ReasonAllowed}
+}
+
+func TestPropose_ClassifiedAtLeastAsTheCitedEvidence(t *testing.T) {
+	reg := testRegistry(t)
+	ev := memEvidence{
+		"ev_quality": {ID: "ev_quality", Classification: []string{"quality"}},
+		"ev_finance": {ID: "ev_finance", Classification: []string{"finance", "quality"}},
+		"ev_plain":   {ID: "ev_plain"},
+	}
+	newSvc := func(t *testing.T, a domain.Authorizer) (*Service, *memStore) {
+		t.Helper()
+		store := &memStore{reg: reg}
+		svc, err := New(store, reg, a, domain.NewAddressedHub(domain.AddressedHubConfig{}), &linkRec{}, nil, WithEvidence(ev))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc, store
+	}
+	classesOf := func(t *testing.T, store *memStore, id domain.KnowledgeItemID) []string {
+		t.Helper()
+		it, err := store.GetItem(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := append([]string(nil), it.Classification...)
+		sort.Strings(out)
+		return out
+	}
+
+	// The OSS default carries every class: the union of the hint and the cited rows.
+	svc, store := newSvc(t, nil)
+	p := closeProposal()
+	p.Classification = []string{"ops"}
+	p.EvidenceID = "ev_quality"
+	p.Citations = []domain.Citation{{EvidenceID: "ev_quality", Span: "A1"}, {EvidenceID: "ev_finance", Span: "B2"}}
+	res, err := svc.Propose(context.Background(), scout, alice, p, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(classesOf(t, store, res.CandidateID), ","); got != "finance,ops,quality" {
+		t.Fatalf("classification %s; want the hint plus every cited class", got)
+	}
+	// A primary evidence row alone floors it too; uncited evidence adds nothing.
+	p2 := closeProposal()
+	p2.EntityID, p2.EvidenceID = "case/2", "ev_quality"
+	res2, err := svc.Propose(context.Background(), scout, alice, p2, false, "")
+	if err != nil || strings.Join(classesOf(t, store, res2.CandidateID), ",") != "quality" {
+		t.Fatalf("primary evidence floor: %v %v", classesOf(t, store, res2.CandidateID), err)
+	}
+	p3 := closeProposal()
+	p3.EntityID, p3.EvidenceID = "case/3", "ev_plain"
+	res3, err := svc.Propose(context.Background(), scout, alice, p3, false, "")
+	if err != nil || len(classesOf(t, store, res3.CandidateID)) != 0 {
+		t.Fatalf("an unclassified row added classes: %v %v", classesOf(t, store, res3.CandidateID), err)
+	}
+
+	// A proposer who can write quality but not finance is refused for the finance
+	// citation, and writes nothing; the quality-only proposal passes.
+	svc, store = newSvc(t, ceilingWriter{ceiling: []string{"quality", "ops"}})
+	if _, err := svc.Propose(context.Background(), scout, alice, p, false, ""); err == nil {
+		t.Fatal("a proposal citing a class the proposer cannot carry was accepted")
+	} else if !errors.Is(err, authz.ErrWriteDenied) {
+		t.Fatalf("err = %v; want a write refusal naming the class", err)
+	}
+	if len(store.items) != 0 {
+		t.Fatalf("a refused proposal wrote %v", store.items)
+	}
+	if res, err := svc.Propose(context.Background(), scout, alice, p2, false, ""); err != nil ||
+		strings.Join(classesOf(t, store, res.CandidateID), ",") != "quality" {
+		t.Fatalf("a carriable floor: %v", err)
 	}
 }

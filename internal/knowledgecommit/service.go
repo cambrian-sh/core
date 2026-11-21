@@ -185,16 +185,25 @@ func (s *Service) Propose(ctx context.Context, by, forPerson domain.PrincipalRef
 	if p.EvidenceID == "" && len(p.Citations) > 0 {
 		p.EvidenceID = p.Citations[0].EvidenceID
 	}
-	if err := s.citedEvidence(ctx, by, p.EvidenceID); err != nil {
+	// ADR-0166 D9 (ENG-2620): the item is classified at least as the union of
+	// the evidence it cites, so nobody reads a candidate who could not read
+	// what it stands on. The classes join the hint below; a proposer who cannot
+	// carry them is refused there (ClassifyWriteStrict).
+	hint := append([]string(nil), p.Classification...)
+	classes, err := s.citedEvidenceClasses(ctx, by, p.EvidenceID)
+	if err != nil {
 		return Result{}, err
 	}
+	hint = append(hint, classes...)
 	for _, c := range p.Citations {
 		if c.EvidenceID == "" {
 			return Result{}, fmt.Errorf("%w: a citation names no evidence", ErrNotProposable)
 		}
-		if err := s.citedEvidence(ctx, by, c.EvidenceID); err != nil {
+		classes, err := s.citedEvidenceClasses(ctx, by, c.EvidenceID)
+		if err != nil {
 			return Result{}, err
 		}
+		hint = append(hint, classes...)
 	}
 	actor := by.String()
 	item := domain.KnowledgeItem{
@@ -217,7 +226,7 @@ func (s *Service) Propose(ctx context.Context, by, forPerson domain.PrincipalRef
 	}
 	// ENG-2115: fail closed — a proposal whose requested classification cannot be
 	// carried in full is refused (the error names the tags; it wraps ErrWriteDenied).
-	final, _, err := authz.ClassifyWriteStrict(ctx, s.authz, by, domain.ClassificationHint(p.Classification))
+	final, _, err := authz.ClassifyWriteStrict(ctx, s.authz, by, domain.ClassificationHint(uniqueTags(hint)))
 	if err != nil {
 		return Result{}, fmt.Errorf("knowledge proposal for %s: %w", p.EntityID, err)
 	}
@@ -422,27 +431,48 @@ func (s *Service) ProposeLink(ctx context.Context, by domain.PrincipalRef, p Lin
 // No evidence cited is not this check's business (the link store's admissibility
 // rule still requires evidence for a link).
 func (s *Service) citedEvidence(ctx context.Context, by domain.PrincipalRef, id domain.EvidenceID) error {
+	_, err := s.citedEvidenceClasses(ctx, by, id)
+	return err
+}
+
+// citedEvidenceClasses is citedEvidence returning the cited row's classification
+// (nil when nothing is cited), the floor a proposal citing it is classified at
+// (ADR-0166 D9).
+func (s *Service) citedEvidenceClasses(ctx context.Context, by domain.PrincipalRef, id domain.EvidenceID) ([]string, error) {
 	if id == "" {
-		return nil
+		return nil, nil
 	}
 	refuse := fmt.Errorf("%w: evidence %q is unknown or not readable by %s", ErrNotProposable, id, by.String())
 	if s.evidence == nil {
 		s.logger.Warn("knowledge proposal refused: no evidence store to check the citation against",
 			"event", "knowledge_proposal_evidence_unchecked", "by", by.String())
-		return refuse
+		return nil, refuse
 	}
 	ev, err := s.evidence.Get(ctx, id)
-	if err != nil {
+	if err != nil || ev == nil {
 		s.logger.Info("knowledge proposal refused: cited evidence not found", "event", "knowledge_proposal_evidence_refused",
 			"by", by.String(), "evidence", string(id), "err", err)
-		return refuse
+		return nil, refuse
 	}
 	if !authz.MayReadEvidence(ctx, s.authz, by, ev, s.logger) {
 		s.logger.Info("knowledge proposal refused: cited evidence not readable", "event", "knowledge_proposal_evidence_refused",
 			"by", by.String(), "evidence", string(id))
-		return refuse
+		return nil, refuse
 	}
-	return nil
+	return ev.Classification, nil
+}
+
+// uniqueTags trims, drops empties and de-duplicates tags, keeping first-seen order.
+func uniqueTags(tags []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(tags))
+	for _, t := range tags {
+		if t = strings.TrimSpace(t); t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // proposalHash keys a proposal by its content (and the caller's ref), so a retried

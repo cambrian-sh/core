@@ -3,6 +3,7 @@ package network_test
 import (
 	"context"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,5 +175,28 @@ func TestPg_E2E_RequestKnowledgeCommitOnlyForACandidateThePersonCanRead(t *testi
 			Citations: []*pb.KnowledgeCitation{{EvidenceId: "ev_00000000-0000-4000-8000-000000000000", Span: "X1"}}}}})
 	if err != nil || presp.GetAccepted() {
 		t.Fatalf("a citation of unknown evidence: %+v %v — want a refusal", presp, err)
+	}
+
+	// ENG-2620 (ADR-0166 D9): a proposal citing classified evidence is stored
+	// classified at least as that evidence, whatever classes it asked for.
+	const evQuality domain.EvidenceID = "ev_6f1c2a7e-2b0d-4c55-9a51-3c1f0d9e8b22"
+	if _, err := pool.Exec(ctx, `INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties, ingested_at)
+		VALUES (evidence_id_key($1), $2, 'pfmea-upload', $1, 'sha256:test-q', '{quality}', '{}', now()) ON CONFLICT DO NOTHING`, string(evQuality), ns); err != nil {
+		t.Fatal(err)
+	}
+	presp, err = c.ProposeKnowledge(asPlanner, &pb.ProposeKnowledgeRequest{LeaseId: string(lease), ClientRef: "cited-3",
+		Proposal: &pb.ProposeKnowledgeRequest_Item{Item: &pb.ProposedKnowledgeItem{Kind: "rccase", EntityId: "rccase/floored",
+			Values:         []*pb.KnowledgeValue{{Predicate: "status", Type: "text", Text: "open"}},
+			Classification: []string{"ops"},
+			Citations:      []*pb.KnowledgeCitation{{EvidenceId: string(evFile), Span: "A1"}, {EvidenceId: string(evQuality), Span: "B2"}}}}})
+	if err != nil || !presp.GetAccepted() {
+		t.Fatalf("a proposal citing classified evidence: %+v %v", presp, err)
+	}
+	floored, err := store.GetItem(ctx, domain.KnowledgeItemID(presp.GetCandidateId()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(floored.Classification, "quality") || !slices.Contains(floored.Classification, "ops") {
+		t.Fatalf("stored classification %v; want the cited evidence's quality and the asked ops", floored.Classification)
 	}
 }
