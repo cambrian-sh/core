@@ -122,6 +122,7 @@ type kernelBuild struct {
 	principalDirectory *principalDirectoryHolder
 	runLedger          *runLedgerHolder
 	methodsLedger      *ledgerReaderHolder
+	sandboxedRun       sandboxedRun
 	ownedTurns         *ownedTurnRunner
 	credSeams          *credentialSeams
 	memIngestor        *kernelMemoryIngestor
@@ -271,6 +272,7 @@ func (b *kernelBuild) kernel(lis net.Listener) *Kernel {
 		agentSockets:    agentSockets,
 		serving:         b.serving,
 		runTrace:        runTraceCloser(b.runTracer),
+		sandboxedRun:    b.sandboxedRun,
 		Links:           linkStore,
 		linkReviewLane:  substrate.LinkReview(opts.LinkObserver), // ENG-2419/2433: confirmations and retractions re-judge characteristics
 		OperatorEffects: operatorEffects,

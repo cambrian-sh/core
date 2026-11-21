@@ -151,3 +151,62 @@ func copyFile(t *testing.T, src, dst string) {
 		t.Fatal(err)
 	}
 }
+
+// TestE2E_RealCPythonWorkerAndArtifacts runs the bootstrap's worker branch and
+// an artifact output on a real CPython (ADR-0164 D4 revision 3, ENG-2379): the
+// entry point's score(rows) serves several batches in one process, prints go
+// to stderr (not the protocol), an exception in score fails that batch only
+// and the next batch restarts; a one-shot run's declared artifact is recorded.
+func TestE2E_RealCPythonWorkerAndArtifacts(t *testing.T) {
+	home := os.Getenv("CAMBRIAN_PYRUN_PYTHON_HOME")
+	if home == "" {
+		t.Skip("set CAMBRIAN_PYRUN_PYTHON_HOME to a CPython 3.12+ installation")
+	}
+	led := &recLedger{}
+	env := newE2E(t, realInterpreter(t, home), func(o *Options) { o.Ledger = led })
+	defer env.runner.Close()
+	ctx := context.Background()
+	src := `import os
+with open(os.path.join(os.environ["CAMBRIAN_INPUTS"], "model.txt"), encoding="utf-8") as f:
+    MODEL = f.read()
+print("loading the model")  # must not break the protocol
+def score(rows):
+    if any(r.get("v") == -1 for r in rows):
+        raise ValueError("planted")
+    print("scoring", len(rows))
+    return {"n": len(rows), "sum": float(sum(r["v"] for r in rows)), "model": MODEL, "pid": os.getpid()}
+`
+	pid := 0
+	for i, rows := range []json.RawMessage{rowsJSON(1, 2), rowsJSON(3), rowsJSON(-1), rowsJSON(4)} {
+		res, err := env.runner.RunBatch(ctx, batchReq("model:real", "v1", src, rows))
+		if !batchEnforceable(t, res, err) {
+			return
+		}
+		switch i {
+		case 0, 1:
+			if err != nil {
+				t.Fatalf("batch %d: %+v %v", i, res, err)
+			}
+			if p := pidOf(t, res); pid == 0 {
+				pid = p
+			} else if p != pid {
+				t.Errorf("batch %d in another process", i)
+			}
+		case 2:
+			if res.Status != domain.SandboxedRunFailed || !strings.Contains(res.Cause, "ValueError: planted") {
+				t.Fatalf("batch 2: %+v", res)
+			}
+		case 3:
+			if err != nil || !res.Restarted || string(res.Outputs["model"]) != `"model-v1"` || string(res.Outputs["sum"]) != "4.0" {
+				t.Fatalf("batch 3: %+v %v", res, err)
+			}
+		}
+	}
+	res, err := env.runner.Run(ctx, domain.SandboxedRunRequest{Kind: domain.SandboxedRunMethod, Provenance: "cmp_real",
+		Script:    `import os` + "\n" + `open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "model.pkl"), "wb").write(b"x" * 64)` + "\n",
+		Artifacts: []domain.SandboxedArtifactDecl{{Name: "model.pkl"}}})
+	mustSucceed(t, res, err)
+	if len(res.Artifacts) != 1 || res.Artifacts[0].SizeBytes != 64 || len(led.records()) != 1 {
+		t.Fatalf("artifacts %+v records %d", res.Artifacts, len(led.records()))
+	}
+}

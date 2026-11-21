@@ -4079,6 +4079,10 @@ func DefaultConfig() *Config {
 				MaxInputFiles:  32,
 				MaxInputBytes:  256 << 20,
 				MaxOutputBytes: 8 << 20,
+				// ADR-0164 D4 revision 3, ENG-2379.
+				MaxArtifactBytes:        100 << 20,
+				WorkerBatchWallClockSec: 60,
+				WorkerIdleSec:           600,
 			},
 			Rules: RulesConfig{ // ADR-0163 D7, ENG-2355
 				MaxEstimatedCost:        1_000_000,

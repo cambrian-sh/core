@@ -40,7 +40,8 @@ func strictPolicy() *sandbox.Policy {
 func baseOptions() Options {
 	return Options{Policy: strictPolicy(), Python: blockingPython{}, Stager: nopStager{},
 		Limits:        domain.SandboxedRunLimits{CPUTime: time.Minute, WallClock: time.Minute, MemoryMB: 512},
-		MaxConcurrent: 1, MaxQueued: 0, MaxOutputBytes: 1 << 20}
+		MaxConcurrent: 1, MaxQueued: 0, MaxOutputBytes: 1 << 20,
+		MaxArtifactBytes: 1 << 20, WorkerBatchWallClock: time.Minute, WorkerIdle: time.Minute}
 }
 
 type nopStager struct{}
@@ -79,6 +80,8 @@ func TestNew_RefusesWithoutContainment(t *testing.T) {
 		"no memory limit": func(o *Options) { o.Limits.MemoryMB = 0 },
 		"no slots":        func(o *Options) { o.MaxConcurrent = 0 },
 		"no output cap":   func(o *Options) { o.MaxOutputBytes = 0 },
+		"no artifact cap": func(o *Options) { o.MaxArtifactBytes = 0 },
+		"no idle limit":   func(o *Options) { o.WorkerIdle = 0 },
 		"network allowed": func(o *Options) {
 			tp := o.Policy.Tiers[sandbox.TierThirdParty]
 			tp.DenyNetwork = false

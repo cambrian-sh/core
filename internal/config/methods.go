@@ -39,6 +39,15 @@ type MethodsConfig struct {
 	MaxInputBytes int64 `json:"max_input_bytes"`
 	// MaxOutputBytes caps a run's outputs.json. Default 8 MiB.
 	MaxOutputBytes int64 `json:"max_output_bytes"`
+	// MaxArtifactBytes caps one declared artifact output (ADR-0164 D4: fitted
+	// pipelines, model files, Parquet parts of at most 100 MiB). Default 100 MiB.
+	MaxArtifactBytes int64 `json:"max_artifact_bytes"`
+	// WorkerBatchWallClockSec is a long-running worker's per-batch wall-clock
+	// limit in seconds (ADR-0164 D4 revision 3). Default 60.
+	WorkerBatchWallClockSec int `json:"worker_batch_wall_clock_sec"`
+	// WorkerIdleSec stops a long-running worker that served no batch for this
+	// long, giving its concurrency slot back. Default 600.
+	WorkerIdleSec int `json:"worker_idle_sec"`
 	// WorkRoot holds every run's working directory and staged inputs; "" ⇒
 	// <user cache>/cambrian/methods. Hidden from every run but its own folders.
 	WorkRoot string `json:"work_root,omitempty"`
@@ -81,6 +90,15 @@ func (m MethodsConfig) WithDefaults() MethodsConfig {
 	if m.MaxOutputBytes == 0 {
 		m.MaxOutputBytes = d.MaxOutputBytes
 	}
+	if m.MaxArtifactBytes == 0 {
+		m.MaxArtifactBytes = d.MaxArtifactBytes
+	}
+	if m.WorkerBatchWallClockSec == 0 {
+		m.WorkerBatchWallClockSec = d.WorkerBatchWallClockSec
+	}
+	if m.WorkerIdleSec == 0 {
+		m.WorkerIdleSec = d.WorkerIdleSec
+	}
 	if m.WorkRoot == "" {
 		m.WorkRoot = defaultMethodsWorkRoot()
 	}
@@ -90,6 +108,15 @@ func (m MethodsConfig) WithDefaults() MethodsConfig {
 // CPUTime / WallClock are the limits as durations (defaults applied by the caller).
 func (m MethodsConfig) CPUTime() time.Duration   { return time.Duration(m.CPUTimeSec) * time.Second }
 func (m MethodsConfig) WallClock() time.Duration { return time.Duration(m.WallClockSec) * time.Second }
+
+// WorkerBatchWallClock / WorkerIdle are the long-running worker's limits as
+// durations (defaults applied by the caller).
+func (m MethodsConfig) WorkerBatchWallClock() time.Duration {
+	return time.Duration(m.WorkerBatchWallClockSec) * time.Second
+}
+func (m MethodsConfig) WorkerIdle() time.Duration {
+	return time.Duration(m.WorkerIdleSec) * time.Second
+}
 
 func defaultMethodsWorkRoot() string {
 	if d, err := os.UserCacheDir(); err == nil && d != "" {
@@ -102,7 +129,7 @@ func defaultMethodsWorkRoot() string {
 func (m MethodsConfig) validate() string {
 	if m.CPUTimeSec < 0 || m.WallClockSec < 0 || m.MemoryMB < 0 || m.MaxProcesses < 0 || m.MaxTasks < 0 ||
 		m.ScratchMB < 0 || m.MaxConcurrent < 0 || m.MaxQueued < 0 || m.MaxInputFiles < 0 || m.MaxInputBytes < 0 ||
-		m.MaxOutputBytes < 0 {
+		m.MaxOutputBytes < 0 || m.MaxArtifactBytes < 0 || m.WorkerBatchWallClockSec < 0 || m.WorkerIdleSec < 0 {
 		return "methods: every limit must be >= 0 (0 uses the default)"
 	}
 	if m.MaxConcurrent > 256 {

@@ -11,16 +11,14 @@ package app
 // methods/acceptance_adr0164_test.go; numerics (F1-F3, R3) and the harness
 // entries (S1, S2, B1, B2) are in cambrian-benchmarks.
 //
-// I2, I3 and X1 run (ENG-2358, M3-T2): through the real composition
+// I2, I3 and X1 (ENG-2358, M3-T2) and I7, I8 and X3 (ENG-2379, M3-T12) run:
+// through the real composition
 // (newSandboxedPythonRun) and the real sandbox, with
 // internal/pyrun/testdata/fakepython as the interpreter (it follows the run
 // protocol; internal/pyrun's TestE2E_RealCPython runs a real CPython). On a
 // host whose sandbox cannot enforce the kernel-only tier every run is refused,
 // which is the I2 refuse path; the tests then assert that refusal and stop.
 //
-// A pending test skips naming the M3 ticket that turns it green; with
-// CAMBRIAN_ACCEPTANCE_RED=1 it runs on and fails on the missing behaviour, with
-// the intended assertions as comments.
 
 import (
 	"context"
@@ -43,19 +41,6 @@ import (
 	"github.com/cambrian-sh/core/internal/pyrun"
 	"github.com/cambrian-sh/core/internal/stagedinputs"
 )
-
-const a4RedEnv = "CAMBRIAN_ACCEPTANCE_RED"
-
-const a4T12 = "ENG-2379 (M3-T12 long-running mode and artifact outputs)"
-
-func a4Pending(t *testing.T, ticket, missing string) {
-	t.Helper()
-	if os.Getenv(a4RedEnv) == "1" {
-		t.Logf("RED mode: running pending acceptance test (%s): %s", ticket, missing)
-		return
-	}
-	t.Skipf("pending %s: %s", ticket, missing)
-}
 
 // a4RequireField fails when the struct type of v has no field name.
 func a4RequireField(t *testing.T, v any, name string) {
@@ -103,6 +88,26 @@ type a4Host struct {
 	python a4PythonGate
 	run    *pyrun.Runner
 	work   string
+	ledger *a4Ledger
+}
+
+// a4Ledger is the run ledger's classifying writer, recording what it is asked.
+type a4Ledger struct {
+	mu   sync.Mutex
+	recs []domain.LedgerRecord
+}
+
+func (l *a4Ledger) Record(_ context.Context, rec domain.LedgerRecord) (domain.LedgerEntry, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.recs = append(l.recs, rec)
+	return domain.LedgerEntry{ID: "led_a4art" + strings.Repeat("x", len(l.recs)), Kind: rec.Kind}, nil
+}
+
+func (l *a4Ledger) records() []domain.LedgerRecord {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]domain.LedgerRecord(nil), l.recs...)
 }
 
 // newA4Host composes the run exactly as the kernel does (newSandboxedPythonRun)
@@ -130,11 +135,13 @@ func newA4Host(t *testing.T, mut func(*config.MethodsConfig)) a4Host {
 		mut(m)
 	}
 	gate := a4PythonGate{a4FakePython(t)}
-	run, ok := newSandboxedPythonRun(cfg, gate, nil).(*pyrun.Runner)
+	led := &a4Ledger{}
+	run, ok := newSandboxedPythonRun(cfg, gate, nil, led).(*pyrun.Runner)
 	if !ok {
 		t.Fatal("newSandboxedPythonRun did not compose a runner")
 	}
-	return a4Host{cfg: cfg, python: gate, run: run, work: m.WorkRoot}
+	t.Cleanup(func() { _ = run.Close() })
+	return a4Host{cfg: cfg, python: gate, run: run, work: m.WorkRoot, ledger: led}
 }
 
 // assertNoRunFolders: no staged folder and no working directory survives.
@@ -277,7 +284,8 @@ func TestA4_I2_SandboxedRunOfflineLimitedRefusesIfUnenforceable(t *testing.T) {
 	r, err := pyrun.New(pyrun.Options{Policy: pol, Python: h.python,
 		Stager:        stagedinputs.New(stagedinputs.Config{Root: t.TempDir()}, nil),
 		Limits:        domain.SandboxedRunLimits{CPUTime: time.Minute, WallClock: time.Minute, MemoryMB: 256},
-		MaxConcurrent: 1, MaxOutputBytes: 1 << 20})
+		MaxConcurrent: 1, MaxOutputBytes: 1 << 20, MaxArtifactBytes: 1 << 20,
+		WorkerBatchWallClock: time.Minute, WorkerIdle: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,41 +409,228 @@ func TestA4_X1_FailedRunsCarryCauseAndAreNeverCached(t *testing.T) {
 	h.assertNoRunFolders(t)
 }
 
+// a4Rows is a batch of rows with a numeric "v".
+func a4Rows(vals ...float64) json.RawMessage {
+	rs := make([]map[string]float64, len(vals))
+	for i, v := range vals {
+		rs[i] = map[string]float64{"v": v}
+	}
+	b, _ := json.Marshal(rs)
+	return b
+}
+
+var a4ScoreOutputs = []domain.SandboxedOutputField{{Name: "n", Type: "integer"}, {Name: "sum", Type: "number"},
+	{Name: "model", Type: "string"}, {Name: "pid", Type: "integer", Optional: true}}
+
+func a4Batch(worker, version, script string, rows json.RawMessage) domain.SandboxedBatchRequest {
+	return domain.SandboxedBatchRequest{Kind: domain.SandboxedRunMethod, Label: "a4:worker", Worker: worker,
+		ArtifactSet: domain.SandboxedArtifactSet{Version: version,
+			Files: []domain.SandboxedRunFile{{Name: "model.txt", Data: []byte("model-" + version)}}},
+		Script: script, Rows: rows, Outputs: a4ScoreOutputs}
+}
+
+func a4BatchEnforceable(t *testing.T, res domain.SandboxedBatchResult, err error) bool {
+	t.Helper()
+	return a4Enforceable(t, domain.SandboxedRunResult{Status: res.Status, Cause: res.Cause, Containment: res.Containment}, err)
+}
+
+func a4PID(t *testing.T, res domain.SandboxedBatchResult) string {
+	t.Helper()
+	p, ok := res.Outputs["pid"]
+	if !ok {
+		t.Fatalf("no pid in %v", res.Outputs)
+	}
+	return string(p)
+}
+
 // I7 Long-running mode: a worker started for one artifact set stays offline and
 // within its limits across batches, returns per-batch typed outputs identical to a
 // one-shot run on the same rows, and is restarted on artifact change, crash or
 // limit breach (D4).
 func TestA4_I7_LongRunningWorker(t *testing.T) {
-	a4Pending(t, a4T12, "no long-running mode of the sandboxed run")
-	// Intended: start a worker for artifact set A (a pickled scorer); send 10
-	// batches -> each batch's outputs == a one-shot run on the same rows; a
-	// connection attempt inside fails; per-batch wall and total memory limits
-	// enforced; replace artifact set A by B -> worker restarted before the next
-	// batch; kill the worker -> restarted; the worker counts against the
-	// per-host concurrency limit.
-	t.Fatal("ADR-0164 I7: not implemented")
+	h := newA4Host(t, func(m *config.MethodsConfig) { m.MaxConcurrent = 4; m.WorkerBatchWallClockSec = 30 })
+	ctx := context.Background()
+	addr, stop := a4Listen(t)
+	defer stop()
+	script := a4Script("connect "+addr, "pid")
+	outs := append(append([]domain.SandboxedOutputField(nil), a4ScoreOutputs...),
+		domain.SandboxedOutputField{Name: "connected:" + addr, Type: "boolean"})
+	pid := ""
+	for i := 1; i <= 10; i++ {
+		rows := a4Rows(float64(i), 0.25, float64(3*i))
+		req := a4Batch("model:i7", "A", script, rows)
+		req.Outputs = outs
+		res, err := h.run.RunBatch(ctx, req)
+		if !a4BatchEnforceable(t, res, err) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("batch %d: %+v %v", i, res, err)
+		}
+		if p := a4PID(t, res); pid == "" {
+			pid = p
+		} else if p != pid {
+			t.Fatalf("batch %d ran in another process: the worker must stay up across batches", i)
+		}
+		if string(res.Outputs["connected:"+addr]) != "false" {
+			t.Fatalf("the worker reached %s: it must be offline", addr)
+		}
+		// Identical to a one-shot run on the same rows.
+		one, err := h.run.Run(ctx, domain.SandboxedRunRequest{Kind: domain.SandboxedRunMethod, Script: a4Script("score rows.json"),
+			Files:   []domain.SandboxedRunFile{{Name: "rows.json", Data: rows}, {Name: "model.txt", Data: []byte("model-A")}},
+			Outputs: a4ScoreOutputs[:3]})
+		if err != nil {
+			t.Fatalf("one-shot %d: %v", i, err)
+		}
+		for _, k := range []string{"n", "sum", "model"} {
+			if string(res.Outputs[k]) != string(one.Outputs[k]) {
+				t.Errorf("batch %d %s: worker %s, one-shot %s", i, k, res.Outputs[k], one.Outputs[k])
+			}
+		}
+	}
+	// Artifact set A replaced by B: restarted before the next batch.
+	b, err := h.run.RunBatch(ctx, a4Batch("model:i7", "B", a4Script("pid"), a4Rows(1)))
+	if err != nil || !b.Restarted || a4PID(t, b) == pid || string(b.Outputs["model"]) != `"model-B"` {
+		t.Fatalf("artifact change: %+v %v", b, err)
+	}
+	// Crash and limit breaches restart (per-batch wall clock, total memory).
+	for _, c := range []struct {
+		directive, cause string
+		limits           domain.SandboxedRunLimits
+	}{
+		{"crash_on 2", "exit 3", domain.SandboxedRunLimits{}},
+		{"sleep_on 2 30", domain.SandboxedCauseWallClock, domain.SandboxedRunLimits{WallClock: time.Second}},
+		{"hog_on 2", domain.SandboxedCauseMemory, domain.SandboxedRunLimits{MemoryMB: 128}},
+	} {
+		key := "model:i7-" + c.cause
+		mk := func() domain.SandboxedBatchRequest {
+			r := a4Batch(key, "A", a4Script(c.directive, "pid"), a4Rows(1))
+			r.Limits = c.limits
+			return r
+		}
+		first, err := h.run.RunBatch(ctx, mk())
+		if err != nil {
+			t.Fatalf("%s batch 1: %v", c.directive, err)
+		}
+		if bad, err := h.run.RunBatch(ctx, mk()); bad.Status != domain.SandboxedRunFailed || !strings.HasPrefix(bad.Cause, c.cause) || err == nil {
+			t.Fatalf("%s batch 2: status=%s cause=%q", c.directive, bad.Status, bad.Cause)
+		}
+		next, err := h.run.RunBatch(ctx, mk())
+		if err != nil || !next.Restarted || a4PID(t, next) == a4PID(t, first) {
+			t.Fatalf("%s batch 3 must run on a restarted worker: %+v %v", c.directive, next, err)
+		}
+	}
+	// The worker counts against the per-host concurrency limit: with the only
+	// slot held by an idle worker, a one-shot run waits in the queue and
+	// cannot start before its deadline.
+	h2 := newA4Host(t, func(m *config.MethodsConfig) { m.MaxConcurrent = 1 })
+	if _, err := h2.run.RunBatch(ctx, a4Batch("model:slot", "A", a4Script("pid"), a4Rows(1))); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if res, _ := h2.run.Run(short, domain.SandboxedRunRequest{Kind: domain.SandboxedRunMethod, Script: a4Script("set ok=true")}); res.Status != domain.SandboxedRunRefused || res.Cause != domain.SandboxedCauseCancelled {
+		t.Fatalf("a run beside a worker holding the only slot must wait and not start: %+v", res)
+	}
 }
 
 // I8 Artifact outputs: declared artifacts become run-ledger entries classified
 // from the run's inputs with the computation record as provenance; an undeclared
 // or over-100 MiB artifact makes the run failed (D4).
 func TestA4_I8_ArtifactOutputsBecomeLedgerEntries(t *testing.T) {
-	a4Pending(t, a4T12, "no artifact outputs of the sandboxed run")
-	// Intended: a run declaring artifact "model.pkl" writes it -> one run-ledger
-	// entry, classification = the inputs' classification, provenance = the
-	// computation record, never inlined as JSON; an extra undeclared file ->
-	// failed naming it; a declared artifact of 101 MiB -> failed naming the cap.
-	t.Fatal("ADR-0164 I8: not implemented")
+	h := newA4Host(t, nil)
+	ctx := context.Background()
+	if h.cfg.Execution.Methods.WithDefaults().MaxArtifactBytes != 100<<20 {
+		t.Fatalf("the artifact cap must default to 100 MiB")
+	}
+	res, err := h.run.Run(ctx, domain.SandboxedRunRequest{Kind: domain.SandboxedRunMethod, Label: "method:fit@1",
+		Script: a4Script("artifact model.pkl 2048"), Provenance: "cmp_i8",
+		Artifacts:            []domain.SandboxedArtifactDecl{{Name: "model.pkl"}},
+		InputClassifications: [][]string{{"finance"}},
+		Files:                []domain.SandboxedRunFile{{Name: "train.csv", Data: []byte("x,y\n1,2\n")}}})
+	if !a4Enforceable(t, res, err) {
+		return
+	}
+	a4Succeeded(t, res, err)
+	recs := h.ledger.records()
+	if len(res.Artifacts) != 1 || len(recs) != 1 || res.Artifacts[0].LedgerID == "" {
+		t.Fatalf("one run-ledger entry: artifacts %+v, records %d", res.Artifacts, len(recs))
+	}
+	r := recs[0]
+	if r.Kind != domain.LedgerArtifact || len(r.Body) != 2048 ||
+		!strings.Contains(string(r.ArgsJSON), `"computation":"cmp_i8"`) ||
+		len(r.SourceClassifications) != 1 || r.SourceClassifications[0][0] != "finance" {
+		t.Fatalf("entry: kind=%s body=%d args=%s classes=%v", r.Kind, len(r.Body), r.ArgsJSON, r.SourceClassifications)
+	}
+	if len(res.Outputs) != 0 {
+		t.Fatalf("an artifact is never inlined as JSON: %v", res.Outputs)
+	}
+	// Undeclared extra file -> failed naming it.
+	res, err = h.run.Run(ctx, domain.SandboxedRunRequest{Kind: domain.SandboxedRunMethod, Provenance: "cmp_i8",
+		Script:    a4Script("artifact model.pkl 10", "artifact extra.bin 10"),
+		Artifacts: []domain.SandboxedArtifactDecl{{Name: "model.pkl"}}})
+	if res.Status != domain.SandboxedRunFailed || !strings.Contains(res.Cause, "undeclared artifact extra.bin") || err == nil {
+		t.Errorf("undeclared: %+v", res)
+	}
+	// A declared artifact of 101 MiB -> failed naming the cap.
+	res, err = h.run.Run(ctx, domain.SandboxedRunRequest{Kind: domain.SandboxedRunMethod, Provenance: "cmp_i8",
+		Script:    a4Script("artifact big.parquet 105906176"),
+		Artifacts: []domain.SandboxedArtifactDecl{{Name: "big.parquet"}}})
+	if res.Status != domain.SandboxedRunFailed || !strings.Contains(res.Cause, "over the 104857600-byte artifact cap") || err == nil {
+		t.Errorf("101 MiB: %+v", res)
+	}
+	if len(h.ledger.records()) != 1 {
+		t.Errorf("failed runs recorded artifacts: %d records", len(h.ledger.records()))
+	}
+	h.assertNoRunFolders(t)
 }
 
 // X3 A long-running worker that crashes or breaches a limit mid-batch returns no
 // partial outputs for that batch and is restarted by the kernel; a request
 // against a worker whose artifact set changed is refused until it restarts (D4).
 func TestA4_X3_WorkerCrashMidBatch(t *testing.T) {
-	a4Pending(t, a4T12, "no long-running mode of the sandboxed run")
-	// Intended: the worker crashes after scoring half a batch -> the caller
-	// receives an error and no rows for that batch; the next batch is served by a
-	// restarted worker; artifact set changed while a request is queued -> that
-	// request refused ("artifact set changed; restarting") until restart.
-	t.Fatal("ADR-0164 X3: not implemented")
+	h := newA4Host(t, func(m *config.MethodsConfig) { m.MaxConcurrent = 4 })
+	ctx := context.Background()
+	first, err := h.run.RunBatch(ctx, a4Batch("model:x3", "A", a4Script("crash_on 2", "pid"), a4Rows(1, 2)))
+	if !a4BatchEnforceable(t, first, err) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashed, err := h.run.RunBatch(ctx, a4Batch("model:x3", "A", a4Script("crash_on 2", "pid"), a4Rows(1, 2)))
+	if crashed.Status != domain.SandboxedRunFailed || len(crashed.Outputs) != 0 || !errors.Is(err, domain.ErrSandboxedRunFailed) {
+		t.Fatalf("crash mid-batch: the caller gets an error and no rows: %+v %v", crashed, err)
+	}
+	next, err := h.run.RunBatch(ctx, a4Batch("model:x3", "A", a4Script("crash_on 2", "pid"), a4Rows(3)))
+	if err != nil || !next.Restarted || a4PID(t, next) == a4PID(t, first) {
+		t.Fatalf("the next batch is served by a restarted worker: %+v %v", next, err)
+	}
+	// Artifact set changed while a request is queued -> that request refused.
+	if _, err := h.run.RunBatch(ctx, a4Batch("model:x3q", "A", a4Script("sleep_on 2 2"), a4Rows(1))); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var queued domain.SandboxedBatchResult
+	var queuedErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = h.run.RunBatch(ctx, a4Batch("model:x3q", "A", a4Script("sleep_on 2 2"), a4Rows(1)))
+	}()
+	time.Sleep(300 * time.Millisecond)
+	go func() {
+		defer wg.Done()
+		queued, queuedErr = h.run.RunBatch(ctx, a4Batch("model:x3q", "A", a4Script("sleep_on 2 2"), a4Rows(1)))
+	}()
+	time.Sleep(300 * time.Millisecond)
+	b, err := h.run.RunBatch(ctx, a4Batch("model:x3q", "B", a4Script("pid"), a4Rows(1)))
+	wg.Wait()
+	if err != nil || !b.Restarted || string(b.Outputs["model"]) != `"model-B"` {
+		t.Fatalf("set B: %+v %v", b, err)
+	}
+	if queued.Status != domain.SandboxedRunRefused || queued.Cause != domain.SandboxedCauseArtifactSetChanged ||
+		!errors.Is(queuedErr, domain.ErrSandboxedRunRefused) {
+		t.Fatalf("queued set-A request: status=%s cause=%q err=%v", queued.Status, queued.Cause, queuedErr)
+	}
 }

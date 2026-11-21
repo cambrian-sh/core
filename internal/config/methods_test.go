@@ -18,7 +18,8 @@ func TestMethodsConfig_DefaultsOverrideAndBounds(t *testing.T) {
 	def := config.DefaultConfig().Execution.Methods
 	if def.CPUTimeSec != 300 || def.WallClockSec != 600 || def.MemoryMB != 2048 || def.MaxProcesses != 8 ||
 		def.MaxTasks != 64 || def.ScratchMB != 1024 || def.MaxConcurrent != 2 || def.MaxQueued != 64 ||
-		def.MaxInputFiles != 32 || def.MaxInputBytes != 256<<20 || def.MaxOutputBytes != 8<<20 || def.WorkRoot != "" {
+		def.MaxInputFiles != 32 || def.MaxInputBytes != 256<<20 || def.MaxOutputBytes != 8<<20 || def.WorkRoot != "" ||
+		def.MaxArtifactBytes != 100<<20 || def.WorkerBatchWallClockSec != 60 || def.WorkerIdleSec != 600 {
 		t.Fatalf("defaults = %+v", def)
 	}
 	load := func(t *testing.T, body string) *config.Config {
@@ -45,13 +46,15 @@ func TestMethodsConfig_DefaultsOverrideAndBounds(t *testing.T) {
 	if w.CPUTimeSec != 300 || w.MemoryMB != 512 || w.WorkRoot == "" || w.CPUTime() != 300*time.Second || w.WallClock() != 600*time.Second {
 		t.Errorf("WithDefaults: %+v", w)
 	}
-	if e := (config.MethodsConfig{}).WithDefaults(); e.MaxQueued != 64 || e.MaxInputBytes != 256<<20 {
+	if e := (config.MethodsConfig{}).WithDefaults(); e.MaxQueued != 64 || e.MaxInputBytes != 256<<20 ||
+		e.WorkerBatchWallClock() != time.Minute || e.WorkerIdle() != 10*time.Minute || e.MaxArtifactBytes != 100<<20 {
 		t.Errorf("an empty block with defaults = %+v", e)
 	}
 	for _, mut := range []func(*config.MethodsConfig){
 		func(m *config.MethodsConfig) { m.MemoryMB = -1 },
 		func(m *config.MethodsConfig) { m.MaxQueued = -1 },
 		func(m *config.MethodsConfig) { m.MaxConcurrent = 1000 },
+		func(m *config.MethodsConfig) { m.WorkerIdleSec = -1 },
 	} {
 		bad := config.DefaultConfig()
 		mut(&bad.Execution.Methods)

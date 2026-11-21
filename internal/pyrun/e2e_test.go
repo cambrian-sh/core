@@ -122,6 +122,7 @@ func newE2E(t *testing.T, interp pyenv.Interpreter, mut func(*Options)) e2eEnv {
 		Stager:        stagedinputs.New(stagedinputs.Config{Root: filepath.Join(work, "staged"), MaxFiles: 8, MaxTotalBytes: 1 << 20}, nil),
 		Limits:        domain.SandboxedRunLimits{CPUTime: time.Minute, WallClock: 2 * time.Minute, MemoryMB: 512},
 		MaxConcurrent: 2, MaxQueued: 16, MaxOutputBytes: 1 << 20,
+		MaxArtifactBytes: 1 << 20, WorkerBatchWallClock: 30 * time.Second, WorkerIdle: time.Minute,
 	}
 	if mut != nil {
 		mut(&o)

@@ -102,6 +102,9 @@ type Kernel struct {
 	// Shutdown closes it after everything that writes spans has stopped, so an
 	// in-process kernel releases the file (ENG-2102).
 	runTrace io.Closer
+	// sandboxedRun is the ADR-0164 D4 sandboxed Python run; Shutdown stops
+	// its long-running workers.
+	sandboxedRun io.Closer
 	// Health is the grpc.health.v1 checker (PLAT-03 / ADR-0065): SERVING once the DB is
 	// reachable, NOT_SERVING while draining. Registered on the main listener.
 	Health *health.Checker
@@ -435,6 +438,12 @@ func (k *Kernel) Shutdown(ctx context.Context) {
 	}
 	if k.ArtifactVault != nil {
 		_ = k.ArtifactVault.Close()
+	}
+
+	// 3b'. ADR-0164 D4: stop the sandboxed run's long-running workers (each
+	// kills its contained process tree and removes its folders).
+	if k.sandboxedRun != nil {
+		_ = k.sandboxedRun.Close() // best effort at shutdown: Close never fails today
 	}
 
 	// 3c. ENG-2102: the run-trace file, after every span writer above has stopped.

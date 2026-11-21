@@ -30,7 +30,17 @@ import (
 // first-party tier, exploratory code at the third-party tier, each in its own
 // launch (ADR-0164 D6). The runner is native only: the docker runner's image
 // would not carry the managed environment at its host path.
-func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.LedgerReader) domain.SandboxedPythonRun {
+// sandboxedRun is the run plus its shutdown: Close stops the long-running
+// workers (Kernel.Shutdown).
+type sandboxedRun interface {
+	domain.SandboxedPythonRun
+	Close() error
+}
+
+// ledger is the enforced reader ledger-id inputs are staged through;
+// artifacts the classifying writer declared artifact outputs are recorded
+// with (both late-bound: the ledger is wired with the tool plane).
+func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.LedgerReader, artifacts domain.LedgerWriter) sandboxedRun {
 	m := cfg.Execution.Methods.WithDefaults()
 	limits := domain.SandboxedRunLimits{CPUTime: m.CPUTime(), WallClock: m.WallClock(), MemoryMB: m.MemoryMB}
 	policy := methodsSandboxPolicy(cfg, m)
@@ -44,10 +54,12 @@ func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.
 	r, err := pyrun.New(pyrun.Options{
 		Policy: policy, Python: python, Stager: stager, Limits: limits,
 		MaxConcurrent: m.MaxConcurrent, MaxQueued: m.MaxQueued, MaxOutputBytes: m.MaxOutputBytes,
+		Ledger: artifacts, MaxArtifactBytes: m.MaxArtifactBytes,
+		WorkerBatchWallClock: m.WorkerBatchWallClock(), WorkerIdle: m.WorkerIdle(),
 	})
 	if err != nil {
 		slog.Error("ADR-0164 D4: sandboxed Python run unavailable; every run is refused", "err", err)
-		return pyrun.Unavailable(err)
+		return pyrun.Unavailable(err).(sandboxedRun)
 	}
 	slog.Info("ADR-0164 D4: sandboxed Python run composed (offline, kernel-only tier, refuse if unenforceable)",
 		"work_root", m.WorkRoot, "cpu_time_sec", m.CPUTimeSec, "wall_clock_sec", m.WallClockSec,

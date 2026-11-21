@@ -13,6 +13,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -37,6 +38,7 @@ func run() int {
 	var meta struct {
 		Inputs string `json:"inputs"`
 		Module string `json:"module"`
+		Mode   string `json:"mode"`
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "run.json"))
 	if err != nil {
@@ -55,6 +57,9 @@ func run() int {
 			return 2
 		}
 		script = string(b)
+	}
+	if meta.Mode == "worker" {
+		return worker(script, meta.Inputs)
 	}
 	out := map[string]any{}
 	var rawOut string
@@ -139,6 +144,23 @@ func run() int {
 				}
 			}
 			out["inputs_dir"] = meta.Inputs
+		case "artifact":
+			name, size, _ := strings.Cut(arg, " ")
+			n, _ := strconv.Atoi(size)
+			target := filepath.Join(outDir, filepath.FromSlash(name))
+			_ = os.MkdirAll(filepath.Dir(target), 0o700)
+			if err := os.WriteFile(target, make([]byte, n), 0o600); err != nil {
+				out["artifact_error"] = err.Error()
+			}
+		case "score":
+			b, err := os.ReadFile(filepath.Join(meta.Inputs, arg))
+			if err != nil {
+				out["score_error"] = err.Error()
+				break
+			}
+			for k, v := range score(b, meta.Inputs) {
+				out[k] = v
+			}
 		case "write_input":
 			err := os.WriteFile(filepath.Join(meta.Inputs, arg), []byte("tampered"), 0o600)
 			out["wrote_input"] = err == nil
@@ -164,6 +186,104 @@ func run() int {
 	if err := os.WriteFile(filepath.Join(outDir, "outputs.json"), body, 0o600); err != nil {
 		fmt.Fprintln(os.Stderr, "fakepython: outputs.json:", err)
 		return 2
+	}
+	return 0
+}
+
+// score is the stand-in for a model's score(rows): rows are objects with a
+// numeric "v"; the "model" is the artifact set's model.txt.
+func score(rows []byte, inputs string) map[string]any {
+	var rs []map[string]float64
+	_ = json.Unmarshal(rows, &rs)
+	sum := 0.0
+	for _, r := range rs {
+		sum += r["v"]
+	}
+	model, _ := os.ReadFile(filepath.Join(inputs, "model.txt"))
+	return map[string]any{"n": len(rs), "sum": sum, "model": string(model)}
+}
+
+// worker is the long-running mode: say ready, then answer each batch line.
+// Directives: "connect ADDR" once at start (its result goes into every
+// batch), "crash_on N" exits mid-batch N, "sleep_on N S", "hog_on N",
+// "error_on N" answers an error, "pid" adds the process id.
+func worker(script, inputs string) int {
+	dirs := map[string]string{}
+	connected := map[string]bool{}
+	for _, line := range strings.Split(script, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#fixture:") {
+			continue
+		}
+		verb, arg, _ := strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, "#fixture:")), " ")
+		arg = strings.TrimSpace(arg)
+		if verb == "connect" {
+			fmt.Fprintf(os.Stderr, "cambrian-sandbox: network attempt: socket.connect (%q,)\n", arg)
+			c, err := net.DialTimeout("tcp", arg, 3*time.Second)
+			if err == nil {
+				_ = c.Close()
+			}
+			connected[arg] = err == nil
+			continue
+		}
+		dirs[verb] = arg
+	}
+	proto := os.Stdout
+	fmt.Fprintln(proto, `{"ready": true}`)
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 64<<10), 16<<20)
+	batch := 0
+	for in.Scan() {
+		var q struct {
+			ID   int64           `json:"id"`
+			Rows json.RawMessage `json:"rows"`
+		}
+		if json.Unmarshal(in.Bytes(), &q) != nil {
+			continue
+		}
+		batch++
+		nth := func(verb string) (string, bool) {
+			v, ok := dirs[verb]
+			if !ok {
+				return "", false
+			}
+			n, rest, _ := strings.Cut(v, " ")
+			return rest, n == strconv.Itoa(batch)
+		}
+		if _, ok := nth("crash_on"); ok {
+			fmt.Fprintln(os.Stderr, "fakepython: crashing mid-batch", batch)
+			os.Exit(3)
+		}
+		if rest, ok := nth("sleep_on"); ok {
+			sec, _ := strconv.ParseFloat(rest, 64)
+			time.Sleep(time.Duration(sec * float64(time.Second)))
+		}
+		if _, ok := nth("hog_on"); ok {
+			var keep [][]byte
+			for {
+				b := make([]byte, 32<<20)
+				for i := range b {
+					b[i] = 1
+				}
+				keep = append(keep, b)
+				runtime.KeepAlive(keep)
+			}
+		}
+		var ans map[string]any
+		if _, ok := nth("error_on"); ok {
+			ans = map[string]any{"id": q.ID, "error": "ValueError: planted"}
+		} else {
+			o := score(q.Rows, inputs)
+			for k, v := range connected {
+				o["connected:"+k] = v
+			}
+			if _, ok := dirs["pid"]; ok {
+				o["pid"] = os.Getpid()
+			}
+			ans = map[string]any{"id": q.ID, "outputs": o}
+		}
+		b, _ := json.Marshal(ans)
+		fmt.Fprintln(proto, string(b))
 	}
 	return 0
 }

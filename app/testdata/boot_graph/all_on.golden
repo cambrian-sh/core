@@ -17,6 +17,7 @@ GRPC: nil
 agentSockets: *app.agentSocketServer
 serving: *app.servingSignal
 runTrace: *runtrace.Writer
+sandboxedRun: *pyrun.Runner
 Health: *health.Checker
 OperatorEffects: operator.CommandEffectsFuncs
 MemorySharer: *app.memorySharer

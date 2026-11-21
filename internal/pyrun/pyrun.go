@@ -111,7 +111,28 @@ _d = os.environ["` + EnvRunDir + `"]
 with open(os.path.join(_d, "run.json"), encoding="utf-8") as _f:
     _r = json.load(_f)
 os.environ["` + EnvInputs + `"] = _r["inputs"]
-if _r.get("module"):
+if _r.get("mode") == "worker":
+    _proto = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    if _r.get("module"):
+        _ns = runpy.run_module(_r["module"], run_name="cambrian_worker")
+    else:
+        _ns = runpy.run_path(os.path.join(_d, "main.py"), run_name="cambrian_worker")
+    _score = _ns["score"]
+    _proto.write(json.dumps({"ready": True}) + "\n")
+    _proto.flush()
+    for _line in sys.stdin:
+        if not _line.strip():
+            continue
+        _q = json.loads(_line)
+        try:
+            _a = {"id": _q["id"], "outputs": _score(_q["rows"])}
+        except Exception as _e:
+            _a = {"id": _q["id"], "error": "%s: %s" % (type(_e).__name__, _e)}
+        _proto.write(json.dumps(_a) + "\n")
+        _proto.flush()
+elif _r.get("module"):
     sys.argv = [_r["module"]]
     runpy.run_module(_r["module"], run_name="__main__", alter_sys=True)
 else:
@@ -151,6 +172,16 @@ type Options struct {
 	// ExtraReadPaths are shown read-only to every run besides the
 	// interpreter's home (a test's stand-in interpreter).
 	ExtraReadPaths []string
+	// Ledger records declared artifact outputs (the run ledger's classifying
+	// writer; a late-bound holder in the kernel). nil ⇒ a run that writes an
+	// artifact fails, naming the missing ledger.
+	Ledger domain.LedgerWriter
+	// MaxArtifactBytes caps one artifact output (> 0).
+	MaxArtifactBytes int64
+	// WorkerBatchWallClock is a long-running worker's per-batch wall-clock
+	// limit and WorkerIdle how long an idle worker keeps its slot (both > 0).
+	WorkerBatchWallClock time.Duration
+	WorkerIdle           time.Duration
 }
 
 // Runner implements domain.SandboxedPythonRun.
@@ -162,6 +193,11 @@ type Runner struct {
 	// running counts runs holding a slot; peak is its high-water mark (status
 	// and tests).
 	running, peak atomic.Int64
+
+	// workers are the long-running workers by key (worker.go).
+	workersMu sync.Mutex
+	workers   map[string]*worker
+	closed    bool
 }
 
 var _ domain.SandboxedPythonRun = (*Runner)(nil)
@@ -185,6 +221,10 @@ func New(o Options) (*Runner, error) {
 		return nil, fmt.Errorf("pyrun: max_concurrent must be >= 1 and max_queued >= 0 (got %d, %d)", o.MaxConcurrent, o.MaxQueued)
 	case o.MaxOutputBytes <= 0:
 		return nil, errors.New("pyrun: max_output_bytes must be > 0")
+	case o.MaxArtifactBytes <= 0:
+		return nil, errors.New("pyrun: max_artifact_bytes must be > 0")
+	case o.WorkerBatchWallClock <= 0 || o.WorkerIdle <= 0:
+		return nil, errors.New("pyrun: the worker batch wall-clock and idle limits must be > 0")
 	}
 	for _, t := range []sandbox.Tier{sandbox.TierFirstParty, sandbox.TierThirdParty} {
 		tp, ok := o.Policy.Tiers[t]
@@ -192,7 +232,7 @@ func New(o Options) (*Runner, error) {
 			return nil, fmt.Errorf("pyrun: tier %s must deny the network, confine writes and refuse when a control is unavailable (ADR-0164 D4)", t)
 		}
 	}
-	return &Runner{o: o, slots: make(chan struct{}, o.MaxConcurrent)}, nil
+	return &Runner{o: o, slots: make(chan struct{}, o.MaxConcurrent), workers: map[string]*worker{}}, nil
 }
 
 // Peak is the largest number of runs that held a slot at once.
@@ -232,6 +272,9 @@ func validate(req domain.SandboxedRunRequest) error {
 	if len(req.Parameters) > 0 && !json.Valid(req.Parameters) {
 		return errors.New("parameters are not valid JSON")
 	}
+	if err := validateArtifacts(req.Artifacts, req.Provenance); err != nil {
+		return err
+	}
 	if req.Limits.CPUTime < 0 || req.Limits.WallClock < 0 || req.Limits.MemoryMB < 0 {
 		return errors.New("limits must not be negative")
 	}
@@ -269,32 +312,12 @@ func (r *Runner) Run(ctx context.Context, req domain.SandboxedRunRequest) (domai
 	if err := validate(req); err != nil {
 		return refused(res, domain.SandboxedCauseInvalid, err)
 	}
-	// The queue: at most MaxConcurrent hold a slot, at most MaxQueued wait.
 	queued := time.Now()
-	select {
-	case r.slots <- struct{}{}:
-	default:
-		if r.waiting.Add(1) > int64(r.o.MaxQueued) {
-			r.waiting.Add(-1)
-			return refused(res, domain.SandboxedCauseQueueFull,
-				fmt.Errorf("%d runs running and %d waiting on this host", r.o.MaxConcurrent, r.o.MaxQueued))
-		}
-		select {
-		case r.slots <- struct{}{}:
-			r.waiting.Add(-1)
-		case <-ctx.Done():
-			r.waiting.Add(-1)
-			return refused(res, domain.SandboxedCauseCancelled, ctx.Err())
-		}
+	if cause, err := r.acquire(ctx); err != nil {
+		return refused(res, cause, err)
 	}
 	res.QueueWait = time.Since(queued)
-	n := r.running.Add(1)
-	for p := r.peak.Load(); n > p && !r.peak.CompareAndSwap(p, n); p = r.peak.Load() {
-	}
-	defer func() {
-		r.running.Add(-1)
-		<-r.slots
-	}()
+	defer r.release()
 	start := time.Now()
 	res, err := r.run(ctx, req, res)
 	res.Duration = time.Since(start)
@@ -303,6 +326,38 @@ func (r *Runner) Run(ctx context.Context, req domain.SandboxedRunRequest) (domai
 			"status", res.Status, "cause", res.Cause, "duration", res.Duration, "queue_wait", res.QueueWait)
 	}
 	return res, err
+}
+
+// acquire takes a concurrency slot: at most MaxConcurrent runs and workers
+// hold one, at most MaxQueued wait; beyond that the request is refused
+// queue_full, and a waiter whose ctx ends leaves the queue (cancelled).
+func (r *Runner) acquire(ctx context.Context) (string, error) {
+	select {
+	case r.slots <- struct{}{}:
+	default:
+		if r.waiting.Add(1) > int64(r.o.MaxQueued) {
+			r.waiting.Add(-1)
+			return domain.SandboxedCauseQueueFull,
+				fmt.Errorf("%d runs running and %d waiting on this host", r.o.MaxConcurrent, r.o.MaxQueued)
+		}
+		select {
+		case r.slots <- struct{}{}:
+			r.waiting.Add(-1)
+		case <-ctx.Done():
+			r.waiting.Add(-1)
+			return domain.SandboxedCauseCancelled, ctx.Err()
+		}
+	}
+	n := r.running.Add(1)
+	for p := r.peak.Load(); n > p && !r.peak.CompareAndSwap(p, n); p = r.peak.Load() {
+	}
+	return "", nil
+}
+
+// release gives a slot back.
+func (r *Runner) release() {
+	r.running.Add(-1)
+	<-r.slots
 }
 
 // run is one run holding a slot.
@@ -393,7 +448,11 @@ func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res do
 	if cause != "" {
 		return failed(res, cause)
 	}
-	res.Status, res.Outputs = domain.SandboxedRunSucceeded, out
+	arts, cause := r.collectArtifacts(ctx, req, filepath.Join(workdir, outDirName), staged.Sources())
+	if cause != "" {
+		return failed(res, cause)
+	}
+	res.Status, res.Outputs, res.Artifacts = domain.SandboxedRunSucceeded, out, arts
 	return res, nil
 }
 
@@ -413,7 +472,7 @@ func (r *Runner) spec(kind domain.SandboxedRunKind, l domain.SandboxedRunLimits,
 	}
 	tp := p.Tiers[tier]
 	tp.MemoryMB = l.MemoryMB
-	tp.CPUTimeSec = int(math.Ceil(l.CPUTime.Seconds()))
+	tp.CPUTimeSec = int(math.Ceil(l.CPUTime.Seconds())) // 0 for a worker: no CPU-time control
 	p.Tiers[tier] = tp
 	id, err := runID()
 	if err != nil {
@@ -448,13 +507,18 @@ func runID() (string, error) {
 // layOut writes run.json, inputs.json and main.py into <workdir>/run and makes
 // <workdir>/out.
 func layOut(workdir string, req domain.SandboxedRunRequest, inputs string, files map[string]string) error {
+	return layOutMode(workdir, req.Module, req.Script, string(req.Kind), req.Label, "", inputs, files)
+}
+
+// layOutMode is layOut for either mode ("" one-shot, "worker" long-running).
+func layOutMode(workdir, module, script, kind, label, mode, inputs string, files map[string]string) error {
 	runDir := filepath.Join(workdir, runDirName)
 	for _, d := range []string{runDir, filepath.Join(workdir, outDirName)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("run folder: %w", err)
 		}
 	}
-	meta, err := json.Marshal(map[string]any{"inputs": inputs, "module": req.Module, "kind": req.Kind, "label": req.Label})
+	meta, err := json.Marshal(map[string]any{"inputs": inputs, "module": module, "kind": kind, "label": label, "mode": mode})
 	if err != nil {
 		return err
 	}
@@ -471,8 +535,8 @@ func layOut(workdir string, req domain.SandboxedRunRequest, inputs string, files
 	if err := os.WriteFile(filepath.Join(runDir, "inputs.json"), man, 0o600); err != nil {
 		return fmt.Errorf("inputs.json: %w", err)
 	}
-	if req.Script != "" {
-		if err := os.WriteFile(filepath.Join(runDir, "main.py"), []byte(req.Script), 0o600); err != nil {
+	if script != "" {
+		if err := os.WriteFile(filepath.Join(runDir, "main.py"), []byte(script), 0o600); err != nil {
 			return fmt.Errorf("main.py: %w", err)
 		}
 	}
@@ -687,3 +751,10 @@ type unavailable struct{ err error }
 func (u unavailable) Run(context.Context, domain.SandboxedRunRequest) (domain.SandboxedRunResult, error) {
 	return refused(domain.SandboxedRunResult{}, domain.SandboxedCauseUnavailable, u.err)
 }
+
+func (u unavailable) RunBatch(context.Context, domain.SandboxedBatchRequest) (domain.SandboxedBatchResult, error) {
+	return domain.SandboxedBatchResult{Status: domain.SandboxedRunRefused, Cause: domain.SandboxedCauseUnavailable},
+		fmt.Errorf("%w: %s: %v", domain.ErrSandboxedRunRefused, domain.SandboxedCauseUnavailable, u.err)
+}
+
+func (unavailable) Close() error { return nil }

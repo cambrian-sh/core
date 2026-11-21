@@ -30,6 +30,16 @@ type SandboxedPythonRun interface {
 	// run started and did not succeed). ctx bounds the queue wait and the run:
 	// a cancelled ctx kills the run's process tree.
 	Run(ctx context.Context, req SandboxedRunRequest) (SandboxedRunResult, error)
+	// RunBatch is the long-running mode (ADR-0164 D4 revision 3, for ADR-0165
+	// D7 scoring workers): one contained process per worker key and declared
+	// artifact set, kept up across batches. The batch is scored by the entry
+	// point's score(rows) and its outputs validated like a one-shot run's. A
+	// crash, a limit breach or an error in the batch returns no outputs for
+	// it and the next batch is served by a restarted process; a request whose
+	// artifact set is not the worker's current one restarts the worker, and
+	// requests still queued for the replaced set are refused. Batches are not
+	// computation records: the caller records what it scores.
+	RunBatch(ctx context.Context, req SandboxedBatchRequest) (SandboxedBatchResult, error)
 }
 
 // SandboxedRunKind says what is running, and so at which tier (ADR-0164 D6).
@@ -74,6 +84,80 @@ type SandboxedRunRequest struct {
 	// Limits lower the configured per-run limits for this run; a zero field
 	// keeps the configured value, and a larger one is clamped to it.
 	Limits SandboxedRunLimits
+	// Artifacts are the run's declared artifact outputs (fitted pipelines,
+	// model files, Parquet dataset parts): files the run writes into its
+	// outputs folder beside outputs.json. Each becomes a run-ledger entry,
+	// never JSON; an undeclared file, a declared one over the size cap or a
+	// missing required one makes the run failed.
+	Artifacts []SandboxedArtifactDecl
+	// Provenance is the computation record the artifacts come from (ADR-0164
+	// D5): carried on every artifact's ledger entry. Required when Artifacts
+	// are declared.
+	Provenance string
+	// InputClassifications are the classifications of the kernel-written
+	// Files (the fenced reads they came from); artifacts carry them forward
+	// with those of the LedgerInputs, so an artifact is never easier to read
+	// than what it was built from.
+	InputClassifications [][]string
+}
+
+// SandboxedArtifactDecl is one declared artifact output.
+type SandboxedArtifactDecl struct {
+	// Name is the file's path relative to the outputs folder (forward slashes).
+	Name        string
+	ContentType string
+	Optional    bool
+}
+
+// SandboxedArtifact is one recorded artifact output.
+type SandboxedArtifact struct {
+	Name      string
+	LedgerID  string
+	SizeBytes int64
+}
+
+// SandboxedBatchRequest is one batch for a long-running worker.
+type SandboxedBatchRequest struct {
+	Kind  SandboxedRunKind
+	Label string
+	// Worker names the worker (e.g. "model:<id>"); ArtifactSet is the
+	// version of what it serves. One process per worker key.
+	Worker      string
+	ArtifactSet SandboxedArtifactSet
+	// Module / Script is the entry point; it must define score(rows) and
+	// return a JSON object for the batch.
+	Module string
+	Script string
+	// Rows is the batch: a JSON array.
+	Rows json.RawMessage
+	// Outputs is the declared schema of each batch's outputs.
+	Outputs []SandboxedOutputField
+	// Limits: WallClock is the per-batch limit, MemoryMB the worker's total;
+	// both only lower the configured ones. CPUTime is not used (a worker's
+	// CPU time accumulates over its life).
+	Limits SandboxedRunLimits
+}
+
+// SandboxedArtifactSet is what a worker serves: staged once per process.
+type SandboxedArtifactSet struct {
+	// Version identifies the set (a model version); a different version is
+	// a different worker process.
+	Version      string
+	Files        []SandboxedRunFile
+	LedgerInputs []string
+}
+
+// SandboxedBatchResult is one batch's outcome.
+type SandboxedBatchResult struct {
+	Status      SandboxedRunStatus
+	Cause       string
+	Outputs     map[string]json.RawMessage
+	Containment string
+	// Restarted is true when this batch started a fresh worker process.
+	Restarted bool
+	Stderr    string
+	QueueWait time.Duration
+	Duration  time.Duration
 }
 
 // SandboxedRunFile is one staged input file.
@@ -141,6 +225,11 @@ const (
 	SandboxedCauseQueueFull   = "queue_full"
 	SandboxedCauseInputs      = "inputs"
 	SandboxedCauseInvalid     = "invalid_request"
+	SandboxedCauseArtifacts   = "artifacts"
+	// SandboxedCauseArtifactSetChanged: the request's worker now serves
+	// another artifact set; it is restarting for that one.
+	SandboxedCauseArtifactSetChanged = "artifact_set_changed"
+	SandboxedCauseBatchError         = "batch_error"
 )
 
 // SandboxedRunResult is a run's outcome.
@@ -156,7 +245,9 @@ type SandboxedRunResult struct {
 	// the run is offline), as the interpreter's audit hook reported them.
 	NetworkAttempts []string
 	// Stderr is the tail of the run's standard error.
-	Stderr    string
+	Stderr string
+	// Artifacts are the recorded artifact outputs.
+	Artifacts []SandboxedArtifact
 	QueueWait time.Duration
 	Duration  time.Duration
 }

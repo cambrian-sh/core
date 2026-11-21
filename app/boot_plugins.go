@@ -56,6 +56,9 @@ func (b *kernelBuild) buildPluginSeams() error {
 	principalDirectory := &principalDirectoryHolder{}
 	b.runLedger = &runLedgerHolder{}
 	b.methodsLedger = &ledgerReaderHolder{}
+	// ADR-0164 D4: the sandboxed Python run; artifacts go to the run ledger
+	// through the same late-bound writer as plugin-recorded decisions.
+	b.sandboxedRun = newSandboxedPythonRun(b.cfg, b.pyEnv, b.methodsLedger, b.runLedger)
 	ownedTurns := &ownedTurnRunner{}
 	// ADR-0141: the credential provider's late-bound seams. Created here, before
 	// plugins Build, so KernelServices.ResolveCredential / OrgCredentials can be
@@ -346,7 +349,7 @@ func (b *kernelBuild) buildKernelServices() {
 		// ADR-0164 D4: the one sandboxed Python run (offline, kernel-only tier,
 		// refuse if unenforceable); ledger-id inputs read through the enforced
 		// reader, bound with the tool plane.
-		SandboxedPythonRun: newSandboxedPythonRun(cfg, b.pyEnv, b.methodsLedger),
+		SandboxedPythonRun: b.sandboxedRun,
 
 		// The verb vocabulary, so a plugin that takes a link verb from an
 		// OPERATOR (the ingress studio's mapping confirm) can refuse an

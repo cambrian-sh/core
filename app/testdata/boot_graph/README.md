@@ -32,6 +32,8 @@ History of golden updates:
 - ENG-2232: `+ freeQueryOpen: false` (ToolExecutor, both goldens), the free-query
   guard's constructor control (ToolExecutorControls.FreeQueryOpen), false because
   execution.tools.free_query.require_explicit_grant defaults to true.
+- ENG-2379: `+ sandboxedRun: *pyrun.Runner` (Kernel, both goldens). Shutdown closes the sandboxed run,
+  which stops its long-running workers.
 - ENG-2358: `+ SandboxedPythonRun: *pyrun.Runner` (KernelServices, both goldens), the
   one sandboxed Python run (ADR-0164 D4) composed by `app/sandboxed_python_run.go`
   from the managed Python env, the tiered sandbox and the staged-inputs stager.
