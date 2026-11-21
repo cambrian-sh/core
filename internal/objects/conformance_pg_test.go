@@ -56,6 +56,30 @@ func TestPg_GetObjectShowsTheCurrentValuesConformance(t *testing.T) {
 		c.Supersedes != first || c.Value != "42" {
 		t.Fatalf("conformance of the current value: %+v", c)
 	}
+	// ENG-2582: an evaluation recorded with no time is stamped by the database
+	// clock, so an as-of read at a database boundary taken before it never
+	// shows it — whatever the host clock says.
+	var boundary time.Time
+	if err := e.pool.QueryRow(e.ctx, `SELECT clock_timestamp()`).Scan(&boundary); err != nil {
+		t.Fatal(err)
+	}
+	third := judge("t-new", "42", base.Add(time.Hour), domain.VerdictInSpec, 3, domain.ConformanceEvaluationID(domain.ConformanceEvaluation{
+		Namespace: e.ns, ObservationRef: "t-new", Verdict: domain.VerdictOutOfSpec,
+		Characteristic: domain.CharacteristicRef{ID: "chr_t", Version: 2, Label: "lporder.total v2"}, Supersedes: first}))
+	hist, err := store.Evaluations(e.ctx, e.ns, "t-new")
+	if err != nil || len(hist) != 3 || hist[2].ID != third || !hist[2].EvaluatedAt.After(boundary) {
+		t.Fatalf("the unstamped evaluation is stamped after the database boundary: %+v %v (boundary %s)", hist, err, boundary)
+	}
+	asOf, err := e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, e.ns, "lporder/o1", domain.ObjectAsOf{At: boundary, View: domain.ObjectViewObserved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range asOf.Properties {
+		if p.Property == "total" && (p.Conformance == nil || p.Conformance.Characteristic.Version != 2) {
+			t.Fatalf("as of the boundary, total's conformance = %+v; want version 2, not the later version 3", p.Conformance)
+		}
+	}
+
 	// North cannot read south's total, so neither the value nor its judgement shows.
 	v, err = e.reader.Get(e.ctx, northOnly, e.ns, "lporder/o1")
 	if err == nil {

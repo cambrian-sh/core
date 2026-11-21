@@ -143,8 +143,13 @@ func (s *PgConformanceStore) RecordEvaluation(ctx context.Context, e domain.Conf
 	if e.ID == "" {
 		e.ID = domain.ConformanceEvaluationID(e)
 	}
-	if e.EvaluatedAt.IsZero() {
-		e.EvaluatedAt = time.Now().UTC()
+	// An unset EvaluatedAt is stamped by the database clock, the clock every
+	// as-of read compares against (ADR-0161 D6, ENG-2582): a host clock ahead
+	// of or behind it would let an as-of read at a database boundary show an
+	// evaluation recorded after it, or hide one recorded before.
+	var evaluatedAt any
+	if !e.EvaluatedAt.IsZero() {
+		evaluatedAt = e.EvaluatedAt.UTC()
 	}
 	cands := e.Candidates
 	if cands == nil {
@@ -166,11 +171,12 @@ func (s *PgConformanceStore) RecordEvaluation(ctx context.Context, e domain.Conf
 INSERT INTO conformance_evaluations (id, namespace_id, entity_id, kind, property, observation_ref, evidence_id,
        value, observed_at, verdict, characteristic_id, characteristic_version, characteristic_label,
        candidates, inputs, supersedes, evaluated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::numeric, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::numeric, $9, $10, $11, $12, $13, $14, $15, $16,
+        COALESCE($17::timestamptz, clock_timestamp()))
 ON CONFLICT (id) DO NOTHING`,
 		e.ID, e.Namespace, e.EntityID, e.Kind, e.Property, e.ObservationRef, string(e.EvidenceID),
 		value, e.ObservedAt.UTC().Truncate(time.Microsecond), string(e.Verdict), e.Characteristic.ID,
-		e.Characteristic.Version, e.Characteristic.Label, candJSON, inJSON, e.Supersedes, e.EvaluatedAt.UTC())
+		e.Characteristic.Version, e.Characteristic.Label, candJSON, inJSON, e.Supersedes, evaluatedAt)
 	if err != nil {
 		return false, fmt.Errorf("conformance evaluation %s: %w", e.ObservationRef, err)
 	}
