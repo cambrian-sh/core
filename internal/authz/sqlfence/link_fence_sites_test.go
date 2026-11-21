@@ -206,6 +206,15 @@ var typedRowSiteInventory = []string{
 	`internal/objects/get.go: typedRowVisible("en.first_seen_evidence")`,
 	`internal/objects/get.go: typedRowVisible("ev.evidence_id")`,
 	`internal/objects/get.go: typedRowVisible("o.evidence_id")`,
+	// As-of, batch, history and series object reads (M1-T9 and later, ENG-2434):
+	// each fences its own event/observation/mint row with its classification.
+	`internal/objects/asof.go: typedRowVisible("ev.evidence_id")`,
+	`internal/objects/asof.go: typedRowVisible("o.evidence_id")`,
+	`internal/objects/asof_list.go: typedRowVisible("o.evidence_id")`,
+	`internal/objects/batch.go: typedRowVisible("ev.evidence_id")`,
+	`internal/objects/history.go: typedRowVisible("en.first_seen_evidence")`,
+	`internal/objects/history.go: typedRowVisible("o.evidence_id")`,
+	`internal/objects/series.go: typedRowVisible("o.evidence_id")`,
 	`internal/ontology/violations.go: TypedRowExists("en.first_seen_evidence")`,
 	`internal/ontology/violations.go: TypedRowExists("o.evidence_id")`,
 }
