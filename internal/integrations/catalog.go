@@ -44,9 +44,9 @@ const (
 	TrustOfficial  = "official"
 	TrustCommunity = "community"
 	// TrustCurated is a community server Cambrian has reviewed and pins, which may
-	// launch with the vetted containment tier (owner decision 2026-11-06 for
-	// code-sandbox, whose code already runs in its own Docker container;
-	// T-20261106-mark-code-sandbox-vetted-add-a-curated-catalog). It is provenance
+	// launch with the vetted containment tier (owner decision 2026-11-06, made
+	// for the Docker code sandbox, retired for run_python by ENG-2366; no
+	// builtin entry is curated now). It is provenance
 	// plus review, not a claim that the vendor published it ("official").
 	TrustCurated = "curated"
 )

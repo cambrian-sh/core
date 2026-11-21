@@ -88,6 +88,8 @@ func run() int {
 			return n
 		case "stderr":
 			fmt.Fprintln(os.Stderr, arg)
+		case "stdout":
+			fmt.Fprintln(os.Stdout, arg)
 		case "spin":
 			x := 0
 			for {

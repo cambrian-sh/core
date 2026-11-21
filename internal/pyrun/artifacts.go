@@ -19,6 +19,10 @@ import (
 // ArtifactToolName names the producer on an artifact's ledger entry.
 const ArtifactToolName = "sandboxed_python_run"
 
+// ExploratoryGrade is what every exploratory run's outputs carry (ADR-0164
+// D6): agent-written code is never decision-grade.
+const ExploratoryGrade = "own method — not decision-grade"
+
 // validateArtifacts refuses a malformed artifact declaration before anything
 // runs: names are relative slash paths inside the outputs folder (never
 // outputs.json, never "..", unique), and artifacts need the computation record
@@ -80,7 +84,7 @@ func (r *Runner) collectArtifacts(ctx context.Context, req domain.SandboxedRunRe
 			return nil
 		}
 		_, ok := want[name]
-		if !ok {
+		if !ok && !req.CollectOutputs {
 			problem = fmt.Sprintf("%s: undeclared artifact %s", domain.SandboxedCauseArtifacts, name)
 			return nil
 		}
@@ -104,6 +108,10 @@ func (r *Runner) collectArtifacts(ctx context.Context, req domain.SandboxedRunRe
 	if problem != "" {
 		return nil, problem
 	}
+	if req.CollectOutputs && len(files) > domain.MaxCollectedOutputs {
+		return nil, fmt.Sprintf("%s: the run wrote %d output files, over the %d kept", domain.SandboxedCauseArtifacts,
+			len(files), domain.MaxCollectedOutputs)
+	}
 	got := map[string]bool{}
 	for _, f := range files {
 		got[f.name] = true
@@ -126,8 +134,12 @@ func (r *Runner) collectArtifacts(ctx context.Context, req domain.SandboxedRunRe
 		if err != nil {
 			return out, fmt.Sprintf("%s: %s: %v", domain.SandboxedCauseArtifacts, f.name, err)
 		}
-		args, _ := json.Marshal(map[string]string{"artifact": f.name, "computation": req.Provenance,
-			"label": req.Label, "kind": string(req.Kind)})
+		meta := map[string]string{"artifact": f.name, "computation": req.Provenance,
+			"label": req.Label, "kind": string(req.Kind)}
+		if req.Kind == domain.SandboxedRunExploratory {
+			meta["grade"] = ExploratoryGrade
+		}
+		args, _ := json.Marshal(meta)
 		ct := want[f.name].ContentType
 		if ct == "" {
 			ct = artifactContentType(f.name)

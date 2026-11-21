@@ -79,3 +79,5 @@ History of golden updates:
 - ENG-2585: `+ KnowledgeBridge *knowledgecommit.Service` (KernelServices, both goldens) — the
   one ADR-0166 knowledge-commit bridge (the same service as the agent plane's ProposeKnowledge),
   so a plugin proposes candidates with span citations and submits one review per knowledge set.
+- ENG-2366: `KernelTools len=11 -> 12`, `+ run_python *exploratory.Tool` (both goldens) — the agents'
+  exploratory code on the sandboxed Python run (ADR-0164 D4/D6), replacing the Docker code sandbox.

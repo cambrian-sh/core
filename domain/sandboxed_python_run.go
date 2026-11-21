@@ -123,7 +123,22 @@ type SandboxedRunRequest struct {
 	// with those of the LedgerInputs, so an artifact is never easier to read
 	// than what it was built from.
 	InputClassifications [][]string
+	// DerivedFrom are run-ledger entries the kernel-written Files were read
+	// from (an exploratory run's staged inputs: the ledger records of the
+	// caller's file reads). Artifacts carry them as derivation beside the
+	// staged LedgerInputs, so they inherit those entries' classifications.
+	DerivedFrom []string
+	// CollectOutputs makes every file the run writes into its outputs folder
+	// (besides outputs.json) an artifact without declaring it: exploratory
+	// code cannot name its charts and tables ahead (ADR-0164 D6). Only for
+	// SandboxedRunExploratory; Artifacts must then be empty. The per-artifact
+	// size cap holds, and at most MaxCollectedOutputs files are kept.
+	CollectOutputs bool
 }
+
+// MaxCollectedOutputs bounds the files a CollectOutputs run may leave; more is
+// a failed run (artifacts).
+const MaxCollectedOutputs = 20
 
 // SandboxedArtifactDecl is one declared artifact output.
 type SandboxedArtifactDecl struct {
@@ -270,6 +285,9 @@ type SandboxedRunResult struct {
 	NetworkAttempts []string
 	// Stderr is the tail of the run's standard error.
 	Stderr string
+	// Stdout is the tail of the run's standard output (what exploratory code
+	// prints is its answer).
+	Stdout string
 	// Artifacts are the recorded artifact outputs.
 	Artifacts []SandboxedArtifact
 	QueueWait time.Duration

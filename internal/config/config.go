@@ -3639,7 +3639,7 @@ type MCPToolConfig struct {
 	// Effects declare the tool's effect classes (ADR-0086 closed set: read,
 	// write, egress, spend, admin). Declared effects win over inference.
 	Effects []string `json:"effects,omitempty"`
-	// StagedInputs marks an execution tool (the code sandbox's execute_code)
+	// StagedInputs marks an MCP execution tool
 	// whose `inputs` argument the kernel stages: each ledger id or path is read
 	// under the caller's access and written into a per-run folder the server
 	// mounts read-only for that call only (execution.tools.staged_inputs;

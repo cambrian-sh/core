@@ -10,10 +10,10 @@ import (
 // KernelDirPlaceholder names the kernel's own bundle directory (the directory
 // holding configs/, prompts/, tools/; config.ResolveBaseDir, made absolute) as an
 // args placeholder "${CAMBRIAN_KERNEL_DIR}". It lets a catalog entry launch a
-// script the kernel ships, such as the code sandbox's server
-// (tools/code_sandbox/server.py, launched with `uv run --directory
-// ${CAMBRIAN_KERNEL_DIR} ... python tools/code_sandbox/server.py`), from a stdio
-// server whose working directory is its own sandbox workdir. Kernel-provided:
+// script the kernel ships (e.g. `uv run --directory ${CAMBRIAN_KERNEL_DIR} ...`)
+// from a stdio server whose working directory is its own sandbox workdir. (Its
+// first user, the Docker code sandbox, was retired for run_python, ENG-2366.)
+// Kernel-provided:
 // env_values refuses CAMBRIAN_* names, so no setting can redirect it.
 const KernelDirPlaceholder = "CAMBRIAN_KERNEL_DIR"
 

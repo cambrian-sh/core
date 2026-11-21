@@ -10,8 +10,8 @@ import (
 
 // wireStagedInputs gives the ToolExecutor its input stager
 // (execution.tools.staged_inputs, default on; owner decision 2026-11-10, option C;
-// decisions/code-sandbox-files-per-run-mount.md). It acts only on a tool whose MCP
-// policy declares staged_inputs (the code sandbox's execute_code): each call's
+// decisions/code-sandbox-files-per-run-mount.md). It acts only on a tool that
+// declares staged inputs (an MCP tool's policy, or run_python's Spec): each call's
 // `inputs` are read under the caller's access — ledger ids through the run
 // ledger's ENFORCED reader, paths through the configured file-reading tool via
 // the executor — into a per-run folder the server mounts read-only for that call.

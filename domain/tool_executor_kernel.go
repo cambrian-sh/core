@@ -58,7 +58,22 @@ func (e *ToolExecutor) runKernelTool(ctx context.Context, req ToolCallRequest, k
 	if eff == nil {
 		return denied(reason, argHash)
 	}
-	result, err := kt.Call(WithScope(ctx, eff), KernelToolCall{AgentID: req.AgentID, ArgsJSON: req.ArgsJSON, SessionTokenID: req.SessionTokenID})
+	// A kernel tool that declares staged inputs (run_python, ADR-0164 D4) gets
+	// them through the one staging path every execution tool uses: resolved
+	// under the caller's access, an unreadable input refusing the whole call.
+	var staged StagedCall
+	if spec := kt.Spec(); spec.StagedInputs {
+		sc, resp, stop := e.stageInputs(ctx, req, spec, argHash)
+		if stop {
+			return resp
+		}
+		if sc != nil {
+			staged = sc
+			defer sc.Cleanup()
+		}
+	}
+	result, err := kt.Call(WithScope(ctx, eff), KernelToolCall{AgentID: req.AgentID, ArgsJSON: req.ArgsJSON,
+		SessionTokenID: req.SessionTokenID, Staged: staged})
 	// ENG-531: what a kernel tool hands back is content the session consumed,
 	// under the tool's own provenance (KernelToolSource; SourceTool otherwise).
 	class := SourceTool

@@ -22,7 +22,7 @@ covers its procedure, a skill. Do not write an agent.
 | --- | --- | --- | --- |
 | [`assistant`](assistant.yaml) | General help: read files and documents, summarise, write checked reports, organise files (create folders, move and rename) | `file-report`, `summarise`, `organise-files` | filesystem reads + `write_file`, `create_directory`, `move_file`, pdf-reader, markitdown, time, calculator |
 | [`researcher`](researcher.yaml) | Web research with citations | `web-research`, `summarise` | web-search, fetch, pdf-reader, markitdown, filesystem reads, time |
-| [`data-analyst`](data-analyst.yaml) | Data analysis and charts in a sandbox | `exploratory-analysis`, `chart-report` | code-sandbox, filesystem reads + `write_file`, sqlite |
+| [`data-analyst`](data-analyst.yaml) | Data analysis and charts in a sandbox | `exploratory-analysis`, `chart-report` | `run_python` (kernel tool), filesystem reads + `write_file`, sqlite |
 
 File organising is part of `assistant`, not a separate agent (decision 2026-11-06,
 `T-20261106-no-shipped-agent-profile-can-organise-files-or`): under the agent-stack-v2
@@ -245,7 +245,7 @@ before. Code: `internal/metabolism/compose`, `app/composed_workers.go`,
 ## Tool ids (reconciled)
 
 The profiles and skills use the server ids and tool names of the curated set in
-`configs/mcp.json.example` (fetch, web-search, filesystem, code-sandbox, shell, git,
+`configs/mcp.json.example` (fetch, web-search, filesystem, shell, git,
 sqlite, time, calculator, pdf-reader, markitdown, sequential-thinking, terminal). Reconciled against it
 in part B: every id below is a configured server, every glob matches a tool its server
 lists, and every tool a skill names is listed. `TestShippedProfiles_ToolIDsMatchTheCuratedMCPSet`
@@ -260,10 +260,14 @@ lists, and every tool a skill names is listed. `TestShippedProfiles_ToolIDsMatch
 | `web-search` | `*`; skills name `search`, `fetch_content` | researcher; web-research |
 | `pdf-reader` | `*`; skills name `read` | assistant, researcher; summarise, organise-files, web-research |
 | `markitdown` | `*`; skills name `convert_to_markdown` | assistant, researcher; summarise |
-| `code-sandbox` | `*`; skills name `execute_code` | data-analyst; exploratory-analysis, chart-report |
 | `sqlite` | `*`; skills name `list_tables`, `execute_sql` | data-analyst; exploratory-analysis |
 | `time` | `*` | assistant, researcher |
 | `calculator` | `calculate` | assistant (its role says to use it for any non-trivial arithmetic) |
+
+Kernel tools a profile names by their bare name (no `mcp:` prefix): `run_python`, the
+agents' exploratory analysis code on the kernel's sandboxed Python run (ADR-0164 D4/D6;
+data-analyst; exploratory-analysis, chart-report). It replaced the Docker `code-sandbox`
+server (ENG-2366) and is offered only to a profile that names it exactly.
 
 Not used by any starter profile: `shell`, `git`, `sequential-thinking`, `terminal`. A
 deployment's own `configs/mcp.json` may use other ids (`firecrawl`, `fast-filesystem`,

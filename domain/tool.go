@@ -58,7 +58,8 @@ type SystemTool struct {
 	// from such a tool (domain/step_effects.go).
 	EffectsDefaulted bool
 
-	// StagedInputs marks an execution tool (the code sandbox's execute_code) whose
+	// StagedInputs marks an execution tool (an MCP tool by operator policy, or a
+	// kernel tool such as run_python by its Spec) whose
 	// `inputs` argument the kernel resolves under the caller's access and stages
 	// into a per-run read-only folder for that one call (operator policy
 	// staged_inputs; domain/staged_inputs.go). False for every other tool.

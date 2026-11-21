@@ -476,6 +476,9 @@ func (b *kernelBuild) buildToolExecutor() error {
 	if cambrianServer.ToolExecutor != nil {
 		wirePythonPackageTool(cfg.Execution.Agents.Python, b.pyPackages, cambrianServer.ToolExecutor, cambrianServer.LLMGateway, reg)
 	}
+	// ADR-0164 D4/D6 (ENG-2366): run_python, exploratory code on the one sandboxed
+	// Python run; its inputs are staged by the stager wired just below.
+	wireExploratoryTool(b.sandboxedRun, cambrianServer, cambrianServer.LLMGateway, reg)
 	wireStagedInputs(cfg.Execution.Tools.StagedInputs, cfg.Execution.Datasets, cambrianServer)
 	// The chat front desk is told which work systems the planner's agents can reach,
 	// from the planner's own live tool menu (the one wireEffectCheck just set), so a

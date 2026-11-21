@@ -27,7 +27,7 @@ from cambrian_agent_sdk.types import AgentTask  # noqa: E402
 _HERE = Path(__file__).resolve().parent
 _SKILLS = _HERE.parent / "skills"
 
-# Every tool the curated MCP set (configs/mcp.json.example) exposes, plus a native one.
+# Every tool the curated MCP set (configs/mcp.json.example) exposes, plus native and kernel ones.
 _ALL_TOOLS = [
     "mcp:fetch/fetch",
     "mcp:web-search/search", "mcp:web-search/fetch_content",
@@ -37,7 +37,6 @@ _ALL_TOOLS = [
     "mcp:filesystem/search_files", "mcp:filesystem/get_file_info",
     "mcp:filesystem/list_allowed_directories", "mcp:filesystem/write_file",
     "mcp:filesystem/edit_file", "mcp:filesystem/move_file",
-    "mcp:code-sandbox/execute_code", "mcp:code-sandbox/get_supported_languages",
     "mcp:shell/shell_execute",
     "mcp:git/git_status", "mcp:git/git_commit",
     "mcp:sqlite/list_tables", "mcp:sqlite/execute_sql",
@@ -45,7 +44,7 @@ _ALL_TOOLS = [
     "mcp:pdf-reader/read",
     "mcp:markitdown/convert_to_markdown",
     "mcp:sequential-thinking/sequentialthinking",
-    "web_search",
+    "web_search", "run_python",
 ]
 
 _ALL_SKILLS = ["file-report", "summarise", "web-research", "exploratory-analysis",
@@ -135,7 +134,7 @@ def test_starter_profile_advertises_only_allowlisted_tools_and_its_skills(name):
     assert allowed, "a starter profile must reach at least one curated tool"
     want = {_san(n) for n in allowed}
     for sent in kernel.tools_sent:
-        offered = {t for t in sent if t.startswith("mcp_") or t == "web_search"}
+        offered = {t for t in sent if t in {_san(n) for n in _ALL_TOOLS}}
         assert offered == want, (name, offered ^ want)
 
     # The skill menu is the agent's effective set, Tier-1: the kernel's full listing
@@ -156,7 +155,7 @@ def test_starter_profile_advertises_only_allowlisted_tools_and_its_skills(name):
 def test_out_of_profile_tool_call_is_refused_locally():
     agent = wa.build_agent(["worker_agent.py", "--profile", "researcher"])
     agent.substrate = kernel = _Kernel([])
-    resp = agent.substrate.execute_tool("mcp:code-sandbox/execute_code", args_json="{}")
+    resp = agent.substrate.execute_tool("run_python", args_json="{}")
     assert resp["denied"]
     assert kernel.executed == []
     agent.substrate.execute_tool("mcp:fetch/fetch", args_json="{}")

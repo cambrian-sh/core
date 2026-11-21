@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/exploratory"
 	skilldiscovery "github.com/cambrian-sh/core/internal/skill/discovery"
 )
 
@@ -465,6 +466,9 @@ func TestShippedProfiles_ToolIDsMatchTheCuratedMCPSet(t *testing.T) {
 		}
 		p := l.Profile
 		for _, g := range p.Tools {
+			if kernelTools[g] {
+				continue // a kernel tool, named by its bare name
+			}
 			sid, _, _ := strings.Cut(strings.TrimPrefix(g, "mcp:"), "/")
 			tools, ok := listed[sid]
 			if !ok {
@@ -480,6 +484,9 @@ func TestShippedProfiles_ToolIDsMatchTheCuratedMCPSet(t *testing.T) {
 		}
 		for _, s := range p.Skills {
 			for _, tool := range skills[s] {
+				if kernelTools[tool] {
+					continue
+				}
 				sid, _, _ := strings.Cut(strings.TrimPrefix(tool, "mcp:"), "/")
 				if tools := listed[sid]; len(tools) > 0 && !contains(tools, tool) {
 					t.Errorf("skill %s (profile %s) names %s, which server %s does not list", s, p.Name, tool, sid)
@@ -488,6 +495,10 @@ func TestShippedProfiles_ToolIDsMatchTheCuratedMCPSet(t *testing.T) {
 		}
 	}
 }
+
+// kernelTools are the kernel-served tools a starter profile or skill may name
+// by their bare name (not MCP servers).
+var kernelTools = map[string]bool{exploratory.ToolName: true}
 
 func asTools(names []string) []domain.SystemTool {
 	out := make([]domain.SystemTool, len(names))

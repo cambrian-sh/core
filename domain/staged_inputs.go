@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-// Staged inputs: how an execution tool (the code sandbox) sees a person's files
+// Staged inputs: how an execution tool (run_python, ADR-0164 D4; or an MCP tool
+// whose operator policy says staged_inputs) sees a person's files
 // (owner decision 2026-11-10, option C;
 // cambrian-knowledge/decisions/code-sandbox-files-per-run-mount.md).
 //
@@ -17,7 +18,8 @@ import (
 // can read. For each call the kernel resolves every input UNDER THE CALLER'S
 // ACCESS — a ledger id through the enforced ledger reader, a path through the
 // person's file-reading tool via this executor (grant, scope, ledger record) — and
-// writes exactly those files into a fresh per-run folder. The folder reaches the
+// writes exactly those files into a fresh per-run folder. A kernel tool reads
+// it in process (KernelToolCall.Staged); for an MCP tool the folder reaches the
 // tool server out of band (MCP request _meta, never a model-visible argument); the
 // server mounts it read-only for that one execution, with a writable outputs
 // folder beside it. After the call the kernel records every file the tool wrote as
@@ -25,7 +27,7 @@ import (
 // An input the caller cannot read refuses the whole call: nothing is staged.
 
 // StagedInputsMetaKey* are the request _meta keys the kernel hands an execution
-// tool server (tools/code_sandbox/server.py reads them). The model never sets
+// tool server. The model never sets
 // _meta: the MCP handler builds it from ToolCall.Meta, which only the executor
 // fills.
 const (

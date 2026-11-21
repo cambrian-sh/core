@@ -2362,12 +2362,12 @@
       "expected_name": "assistant",
       "skills": {
         "chart-report": [
-          "mcp:code-sandbox/execute_code",
+          "run_python",
           "mcp:filesystem/read_text_file",
           "mcp:filesystem/write_file"
         ],
         "exploratory-analysis": [
-          "mcp:code-sandbox/execute_code",
+          "run_python",
           "mcp:filesystem/list_directory",
           "mcp:filesystem/get_file_info",
           "mcp:filesystem/read_text_file",
@@ -2457,16 +2457,16 @@
     },
     {
       "name": "shipped-data-analyst",
-      "text": "# Agent stack v2 starter profile (agents/profiles/README.md). Run by agents/worker_agent.py.\nname: data-analyst\nversion: 1.0.0\ndescription: Analyses tabular data and databases in a sandbox. Profiles and cleans datasets, computes statistics, draws charts and writes reports with caveats.\nrole: \"You are a rigorous data analyst. Every number you report comes from code you ran in the sandbox, and you state the caveats of your data.\"\ncapabilities:\n  - analysis\n  - data_analysis\n  - code_execution\n  - file_read\nskills:\n  - exploratory-analysis\n  - chart-report\ntools:\n  - mcp:code-sandbox/*\n  - mcp:filesystem/read_*\n  - mcp:filesystem/list_*\n  - mcp:filesystem/get_file_info\n  - mcp:filesystem/write_file\n  - mcp:sqlite/*\nexamples:\n  - Profile this CSV file and report missing values and outliers\n  - Chart monthly revenue from the sales table in this SQLite database\n  - Compute summary statistics for each numeric column and explain the caveats\ntrust_tier: first-party\nmax_tool_rounds: 20\n",
+      "text": "# Agent stack v2 starter profile (agents/profiles/README.md). Run by agents/worker_agent.py.\nname: data-analyst\nversion: 1.0.0\ndescription: Analyses tabular data and databases in a sandbox. Profiles and cleans datasets, computes statistics, draws charts and writes reports with caveats.\nrole: \"You are a rigorous data analyst. Every number you report comes from code you ran in the sandbox, and you state the caveats of your data.\"\ncapabilities:\n  - analysis\n  - data_analysis\n  - code_execution\n  - file_read\nskills:\n  - exploratory-analysis\n  - chart-report\ntools:\n  - run_python\n  - mcp:filesystem/read_*\n  - mcp:filesystem/list_*\n  - mcp:filesystem/get_file_info\n  - mcp:filesystem/write_file\n  - mcp:sqlite/*\nexamples:\n  - Profile this CSV file and report missing values and outliers\n  - Chart monthly revenue from the sales table in this SQLite database\n  - Compute summary statistics for each numeric column and explain the caveats\ntrust_tier: first-party\nmax_tool_rounds: 20\n",
       "expected_name": "data-analyst",
       "skills": {
         "chart-report": [
-          "mcp:code-sandbox/execute_code",
+          "run_python",
           "mcp:filesystem/read_text_file",
           "mcp:filesystem/write_file"
         ],
         "exploratory-analysis": [
-          "mcp:code-sandbox/execute_code",
+          "run_python",
           "mcp:filesystem/list_directory",
           "mcp:filesystem/get_file_info",
           "mcp:filesystem/read_text_file",
@@ -2522,7 +2522,7 @@
           "chart-report"
         ],
         "tools": [
-          "mcp:code-sandbox/*",
+          "run_python",
           "mcp:filesystem/read_*",
           "mcp:filesystem/list_*",
           "mcp:filesystem/get_file_info",
@@ -2551,12 +2551,12 @@
       "expected_name": "researcher",
       "skills": {
         "chart-report": [
-          "mcp:code-sandbox/execute_code",
+          "run_python",
           "mcp:filesystem/read_text_file",
           "mcp:filesystem/write_file"
         ],
         "exploratory-analysis": [
-          "mcp:code-sandbox/execute_code",
+          "run_python",
           "mcp:filesystem/list_directory",
           "mcp:filesystem/get_file_info",
           "mcp:filesystem/read_text_file",

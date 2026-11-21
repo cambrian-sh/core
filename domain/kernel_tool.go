@@ -34,4 +34,10 @@ type KernelToolCall struct {
 	// SessionTokenID is the caller's lease (kernel-resolved, as on every tool
 	// call). run_subtasks (ADR-0150) needs it to find the parent's run and depth.
 	SessionTokenID LeaseID
+	// Staged is the call's staged inputs, live until Call returns, when the
+	// tool's Spec declares StagedInputs and the call named inputs (nil
+	// otherwise). The executor resolved every input under the caller's access
+	// exactly as for a registry tool (domain/staged_inputs.go); the tool reads
+	// the files from the folder its Meta names and must not keep the paths.
+	Staged StagedCall
 }

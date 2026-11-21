@@ -279,6 +279,9 @@ func validate(req domain.SandboxedRunRequest) error {
 	if err := validateArtifacts(req.Artifacts, req.Provenance); err != nil {
 		return err
 	}
+	if req.CollectOutputs && (req.Kind != domain.SandboxedRunExploratory || len(req.Artifacts) > 0) {
+		return errors.New("collect_outputs is only for exploratory code and excludes declared artifacts")
+	}
 	if req.Limits.CPUTime < 0 || req.Limits.WallClock < 0 || req.Limits.MemoryMB < 0 {
 		return errors.New("limits must not be negative")
 	}
@@ -433,7 +436,7 @@ func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res do
 		_ = l.Kill()
 		waitErr = <-done
 	}
-	res.Stderr = stderr.String()
+	res.Stderr, res.Stdout = stderr.String(), stdout.String()
 	res.NetworkAttempts = networkAttempts(res.Stderr)
 	if len(res.NetworkAttempts) > 0 {
 		slog.Warn("sandboxed Python run attempted network connections (refused: the run is offline)",
@@ -452,7 +455,8 @@ func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res do
 	if cause != "" {
 		return failed(res, cause)
 	}
-	arts, cause := r.collectArtifacts(ctx, req, filepath.Join(workdir, outDirName), staged.Sources())
+	sources := append(append([]string(nil), staged.Sources()...), req.DerivedFrom...)
+	arts, cause := r.collectArtifacts(ctx, req, filepath.Join(workdir, outDirName), sources)
 	if cause != "" {
 		return failed(res, cause)
 	}

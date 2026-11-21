@@ -12,7 +12,7 @@ skills:
   - exploratory-analysis
   - chart-report
 tools:
-  - mcp:code-sandbox/*
+  - run_python
   - mcp:filesystem/read_*
   - mcp:filesystem/list_*
   - mcp:filesystem/get_file_info

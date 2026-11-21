@@ -1,11 +1,11 @@
 ---
 name: chart-report
 description: Produce charts from data in the code sandbox and a written report that references each chart and states what it shows. Use when a task asks for charts, plots, graphs, visual summaries or a report with figures built from tabular data.
-version: 1.1.0
+version: 1.2.0
 trust: builtin
 scope: []
 tools:
-  - mcp:code-sandbox/execute_code
+  - run_python
   - mcp:filesystem/read_text_file
   - mcp:filesystem/write_file
 ---
@@ -30,18 +30,20 @@ Three to six charts is usually enough. Do not chart what one sentence can say.
 
 ## 2. Prepare the data
 
-Load and clean the data in the sandbox with `execute_code` (Python, pandas). Name
-each data file in `execute_code`'s `inputs` (its path, or the `led_…` id of an
-earlier result): it is mounted read-only in `/inputs` for that run, Python starts
-there, and `INPUTS` maps each input to its path. Never paste file contents into the
-code. Save any chart or table file you want kept to `/outputs`. Compute the exact numbers each chart plots and print them,
+Load and clean the data in the sandbox with `run_python` (Python, pandas). Name
+each data file in `run_python`'s `inputs` (its path, or the `led_…` id of an
+earlier result): it is put read-only in the inputs folder for that run, Python
+starts there, and `INPUTS` maps each input to its path. Never paste file contents
+into the code. Save any chart or table file you want kept into the `OUTPUTS`
+folder. Compute the exact numbers each chart plots and print them,
 because the report will quote them. If the data needs real profiling first, do
 that before charting.
 
 ## 3. Draw each chart
 
-Use matplotlib in the sandbox, one figure per call, and render it so the sandbox
-returns the image. For every chart:
+Use matplotlib in the sandbox, one figure per call, and save it into `OUTPUTS`
+(`plt.savefig(os.path.join(OUTPUTS, "figure-1.png"))`); the result names its
+ledger id. For every chart:
 
 - a title that states the finding, for example "Sales fell 12% in Q3", not "Sales";
 - labelled axes with units, and a y-axis starting at zero for bars;
@@ -71,6 +73,6 @@ before you finish.
 
 If the task names an output file, write the report with `write_file` (Markdown
 by default); the write may need operator approval. Image files stay where the
-sandbox put them unless the task asks for a location; say where they are, or that
-they exist only as sandbox outputs. If the write is denied or not available,
+sandbox recorded them (their ledger ids) unless the task asks for a location;
+say where they are, or that they exist only as recorded outputs. If the write is denied or not available,
 return the full report as your final answer and say it was not written to disk.
