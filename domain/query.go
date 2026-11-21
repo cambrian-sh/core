@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -153,7 +154,31 @@ type KnowledgeQuery struct {
 	// whose measurement names no instrument are left out. Point and history
 	// only; "" = no filter.
 	Instrument string
+
+	// ValueEntity keeps only the rows whose backing item carries an entity
+	// value under its Predicate equal to one of its Refs: "the dk.cause rows
+	// of these knowledge sets" (ADR-0166 S1, ENG-2613). as_of only; the
+	// filter runs in SQL before the limit, so a page is the first rows that
+	// match. Nil = no filter.
+	ValueEntity *ValueEntityFilter
+	// AfterEntity and AfterActor page an as_of answer: only rows strictly
+	// after (AfterEntity, AfterActor) in the answer's (entity_id, actor)
+	// order. The next page starts after the last row of this one. as_of
+	// only; "" = from the start.
+	AfterEntity string
+	AfterActor  string
 }
+
+// ValueEntityFilter is KnowledgeQuery.ValueEntity: an entity-valued predicate
+// and the refs it must equal one of (at most MaxValueEntityRefs).
+type ValueEntityFilter struct {
+	Predicate string
+	Refs      []string
+}
+
+// MaxValueEntityRefs bounds ValueEntityFilter.Refs: a wider set is asked in
+// several queries, never silently cut.
+const MaxValueEntityRefs = 1000
 
 // ErrRetiredOperatorOnly refuses IncludeRetired for a principal that is not the
 // operator plane's (owner decision 2026-11-15, ENG-1045). It wraps
@@ -403,6 +428,21 @@ func (q KnowledgeQuery) Validate() error {
 	if q.Instrument != "" && q.Kind != QueryPoint && q.Kind != QueryHistory {
 		return cannot("instrument filters observations by their measurement context and is expressible "+
 			"only for point and history — not for kind %q", q.Kind)
+	}
+	if (q.ValueEntity != nil || q.AfterEntity != "" || q.AfterActor != "") && q.Kind != QueryAsOf {
+		return cannot("value_entity and after_entity / after_actor filter and page resolution rows "+
+			"as of a time; expressible only for as_of, not for kind %q", q.Kind)
+	}
+	if f := q.ValueEntity; f != nil {
+		if strings.TrimSpace(f.Predicate) == "" || len(f.Refs) == 0 {
+			return cannot("value_entity needs a predicate and at least one ref")
+		}
+		if len(f.Refs) > MaxValueEntityRefs {
+			return cannot("value_entity names %d refs, above the %d cap — ask in several queries", len(f.Refs), MaxValueEntityRefs)
+		}
+	}
+	if q.AfterActor != "" && q.AfterEntity == "" {
+		return cannot("after_actor pages within after_entity, which is empty")
 	}
 	if q.IncludeRetired && !q.SupportsIncludeRetired() {
 		return cannot("include_retired is expressible only for point, history and events, "+

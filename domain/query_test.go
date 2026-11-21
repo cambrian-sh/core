@@ -123,3 +123,30 @@ func TestValidate_IncludeRetiredOnlyOnRetirableShapes(t *testing.T) {
 		}
 	}
 }
+
+// ENG-2613: the value filter and the keyset page are as_of selectors only,
+// bounded and complete.
+func TestValidate_ValueEntityAndPagesOnlyOnAsOf(t *testing.T) {
+	at := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
+	ok := KnowledgeQuery{Kind: QueryAsOf, ItemKind: "k", AsOf: at, ValueEntity: &ValueEntityFilter{Predicate: "set", Refs: []string{"s"}},
+		AfterEntity: "e", AfterActor: "a"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	refs := make([]string, MaxValueEntityRefs+1)
+	for i := range refs {
+		refs[i] = "s"
+	}
+	for name, q := range map[string]KnowledgeQuery{
+		"current":          {Kind: QueryCurrent, ItemKind: "k", ValueEntity: ok.ValueEntity},
+		"after on current": {Kind: QueryCurrent, ItemKind: "k", AfterEntity: "e"},
+		"no predicate":     {Kind: QueryAsOf, ItemKind: "k", AsOf: at, ValueEntity: &ValueEntityFilter{Refs: []string{"s"}}},
+		"no refs":          {Kind: QueryAsOf, ItemKind: "k", AsOf: at, ValueEntity: &ValueEntityFilter{Predicate: "set"}},
+		"too many refs":    {Kind: QueryAsOf, ItemKind: "k", AsOf: at, ValueEntity: &ValueEntityFilter{Predicate: "set", Refs: refs}},
+		"actor alone":      {Kind: QueryAsOf, ItemKind: "k", AsOf: at, AfterActor: "a"},
+	} {
+		if err := q.Validate(); !errors.Is(err, ErrCannotExpress) {
+			t.Fatalf("%s: %v; want ErrCannotExpress", name, err)
+		}
+	}
+}

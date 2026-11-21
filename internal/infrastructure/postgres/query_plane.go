@@ -532,6 +532,16 @@ func (p *PgQueryPlane) asOf(ctx context.Context, q domain.KnowledgeQuery, scope 
 	if q.Actor != "" {
 		where += ` AND r.actor = ` + a.add(q.Actor)
 	}
+	// ENG-2613: the value filter and the keyset page run before the limit, so
+	// a page is the first matching rows the caller may read (served by
+	// idx statement_values (value_type, value_entity_id)).
+	if f := q.ValueEntity; f != nil {
+		where += ` AND r.item_id IN (SELECT sv.item_id FROM statement_values sv WHERE sv.value_type = 'entity' AND sv.predicate = ` +
+			a.add(f.Predicate) + ` AND sv.value_entity_id = ANY(` + a.add(f.Refs) + `::text[]))`
+	}
+	if q.AfterEntity != "" {
+		where += ` AND (r.entity_id, r.actor) > (` + a.add(q.AfterEntity) + `, ` + a.add(q.AfterActor) + `)`
+	}
 	where += a.item(scope, "ki")
 	sqlRows, err := p.pool.Query(ctx, `
 		SELECT r.entity_id, r.actor, r.policy, r.item_id, r.reason_code, r.system_from
