@@ -1,14 +1,18 @@
 package pyrun
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -353,4 +357,145 @@ with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", enc
 		}
 	}
 	assertNoRunFolders(t, env)
+}
+
+// TestE2E_RealCPythonExcelInput reads an .xlsx input with pandas through the
+// real sandbox as exploratory code — what run_python runs (ENG-2600: openpyxl
+// joined the base lock so agents can read Excel files). The packages come
+// from the repository's agents/base.lock at their pinned versions and hashes.
+//
+//	CAMBRIAN_PYRUN_PYTHON_HOME=<a CPython 3.12 installation> go test -run RealCPythonExcelInput ./internal/pyrun/
+func TestE2E_RealCPythonExcelInput(t *testing.T) {
+	home := os.Getenv("CAMBRIAN_PYRUN_PYTHON_HOME")
+	if home == "" {
+		t.Skip("set CAMBRIAN_PYRUN_PYTHON_HOME to a CPython 3.12 installation")
+	}
+	uv, err := exec.LookPath("uv")
+	if err != nil {
+		t.Skip("uv not on PATH")
+	}
+	lock, err := os.ReadFile(filepath.Join("..", "..", "agents", "base.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs := lockEntries(t, string(lock), "openpyxl", "et-xmlfile", "pandas", "numpy", "python-dateutil", "pytz", "tzdata", "six")
+	reqFile := filepath.Join(t.TempDir(), "excel.txt")
+	if err := os.WriteFile(reqFile, []byte(reqs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	interp := realInterpreter(t, home)
+	site := filepath.Join(interp.Home, "Lib", "site-packages")
+	if runtime.GOOS != "windows" {
+		site = filepath.Join(t.TempDir(), "site")
+	}
+	cmd := exec.Command(uv, "pip", "install", "--no-config", "--require-hashes", "--no-deps", "--only-binary", ":all:", "--link-mode", "copy",
+		"--python", interp.Path, "--target", site, "-r", reqFile)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install the base-lock pins: %v\n%s", err, out)
+	}
+	env := newE2E(t, interp, nil)
+	src := `import json, os
+import openpyxl
+import pandas as pd
+df = pd.read_excel(os.path.join(os.environ["CAMBRIAN_INPUTS"], "orders.xlsx"))
+out = {"openpyxl": openpyxl.__version__, "rows": int(len(df)), "total": float(df["qty"].sum()),
+       "columns": list(df.columns)}
+with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", encoding="utf-8") as f:
+    json.dump(out, f)
+`
+	res, err := env.runner.Run(context.Background(), domain.SandboxedRunRequest{Kind: domain.SandboxedRunExploratory,
+		Label: "test:excel-input", Script: src,
+		Files: []domain.SandboxedRunFile{{Name: "orders.xlsx", Data: minimalXLSX(t, [][]string{{"order", "qty"}, {"A-1", "3"}, {"A-2", "4.5"}})}},
+		Outputs: []domain.SandboxedOutputField{{Name: "openpyxl", Type: "string"}, {Name: "rows", Type: "integer"},
+			{Name: "total", Type: "number"}, {Name: "columns", Type: "array"}}})
+	if !enforceable(t, res, err) {
+		return
+	}
+	mustSucceed(t, res, err)
+	assertKernelOnlyMechanism(t, res.Containment)
+	if string(res.Outputs["openpyxl"]) != `"3.1.5"` || string(res.Outputs["rows"]) != "2" || string(res.Outputs["total"]) != "7.5" ||
+		string(res.Outputs["columns"]) != `["order", "qty"]` {
+		t.Fatalf("outputs %v", res.Outputs)
+	}
+	assertNoRunFolders(t, env)
+}
+
+// lockEntries returns the named projects' entries (pin line and hash lines)
+// from a hashed lock, failing if one is missing.
+func lockEntries(t *testing.T, lock string, names ...string) string {
+	t.Helper()
+	norm := func(s string) string { return strings.ToLower(strings.NewReplacer("_", "-", ".", "-").Replace(s)) }
+	want := map[string]bool{}
+	for _, n := range names {
+		want[norm(n)] = true
+	}
+	var b strings.Builder
+	found := map[string]bool{}
+	keep := false
+	for _, line := range strings.Split(strings.ReplaceAll(lock, "\r\n", "\n"), "\n") {
+		switch {
+		case strings.HasPrefix(line, "    "):
+			if keep {
+				b.WriteString(line + "\n")
+			}
+		case strings.Contains(line, "=="):
+			name := norm(strings.TrimSpace(strings.SplitN(line, "==", 2)[0]))
+			keep = want[name]
+			if keep {
+				found[name] = true
+				b.WriteString(line + "\n")
+			}
+		default:
+			keep = false
+		}
+	}
+	for n := range want {
+		if !found[n] {
+			t.Fatalf("agents/base.lock pins no %s", n)
+		}
+	}
+	return b.String()
+}
+
+// minimalXLSX builds a one-sheet workbook (inline strings, numbers where a cell
+// parses as one) without any spreadsheet library.
+func minimalXLSX(t *testing.T, rows [][]string) []byte {
+	t.Helper()
+	var sheet strings.Builder
+	sheet.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`)
+	for r, row := range rows {
+		fmt.Fprintf(&sheet, `<row r="%d">`, r+1)
+		for c, v := range row {
+			ref := fmt.Sprintf("%c%d", 'A'+c, r+1)
+			if _, err := strconv.ParseFloat(v, 64); err == nil {
+				fmt.Fprintf(&sheet, `<c r="%s"><v>%s</v></c>`, ref, v)
+			} else {
+				fmt.Fprintf(&sheet, `<c r="%s" t="inlineStr"><is><t>%s</t></is></c>`, ref, v)
+			}
+		}
+		sheet.WriteString(`</row>`)
+	}
+	sheet.WriteString(`</sheetData></worksheet>`)
+	parts := map[string]string{
+		"[Content_Types].xml":        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+		"_rels/.rels":                `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+		"xl/workbook.xml":            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Orders" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+		"xl/worksheets/sheet1.xml":   sheet.String(),
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range []string{"[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/worksheets/sheet1.xml"} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(parts[name])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
