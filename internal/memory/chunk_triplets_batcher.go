@@ -88,6 +88,11 @@ type ChunkTripletsBatcher struct {
 	// probeCancel cancels the start-up readiness probe, so Stop during a cold
 	// extractor boot does not wait out the probe's retries. Set by Start.
 	probeCancel context.CancelFunc
+	// probeGate, when set, is awaited before the readiness probe: the kernel's
+	// boot-time spawn gate (kernel serving, then the sandbox Python env ready
+	// or settled). Without it a first boot probed while the env was still
+	// building, logged NOT READY and never probed again (ENG-2658).
+	probeGate func(context.Context) error
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -177,6 +182,18 @@ func (b *ChunkTripletsBatcher) UseExtractor(e domain.TripletExtractor) {
 		return
 	}
 	b.extractor = e
+}
+
+// UseProbeGate makes the start-up readiness probe wait for gate first. The
+// composition root passes the kernel's boot-time spawn gate, so the probe
+// boots the extractor agent once the agent can start (ENG-2658). gate answers
+// nil when a spawn may go (at once when it already may, whatever ctx says) or
+// ctx's error. Call it before Start, like UseExtractor.
+func (b *ChunkTripletsBatcher) UseProbeGate(gate func(context.Context) error) {
+	if b == nil || gate == nil {
+		return
+	}
+	b.probeGate = gate
 }
 
 // Enqueue pushes doc onto the batch queue. Non-blocking. If the queue is
@@ -403,10 +420,29 @@ func (b *ChunkTripletsBatcher) StaleVersionDrops() uint64 {
 // wait for the agent — bounded by the probe's own retries and the batch timeout
 // — and then fail visibly if it never comes up. It never blocks kernel boot (it
 // runs on the drain goroutine), and Stop cancels it.
+//
+// With a probe gate (UseProbeGate) the probe first waits for it, outside the
+// probe's timeout: on a first boot the sandbox Python env builds for minutes
+// and the agent cannot start before it is ready. Items enqueued meanwhile wait
+// in the queue as they do during the probe; a batch run then would only fail
+// and re-queue. The gate is bounded: it opens when the env is ready or
+// settled without becoming ready (then the probe's WARN names the cause).
 func (b *ChunkTripletsBatcher) probeReady(ctx context.Context) {
 	p, ok := b.extractor.(domain.ReadinessProber)
 	if !ok {
 		return
+	}
+	if b.probeGate != nil {
+		closed, cancel := context.WithCancel(ctx)
+		cancel()
+		if b.probeGate(closed) != nil {
+			w := time.Now()
+			slog.Info("KG extractor probe waits for the kernel to serve and the sandbox Python env")
+			if err := b.probeGate(ctx); err != nil {
+				return // Stop during the wait
+			}
+			slog.Info("KG extractor probe gate open", "waited_ms", time.Since(w).Milliseconds())
+		}
 	}
 	t := time.Now()
 	pctx, cancel := context.WithTimeout(ctx, b.llmTimeout)

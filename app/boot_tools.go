@@ -604,6 +604,10 @@ func (b *kernelBuild) buildCatalogs() {
 	if cfg.Execution.Ingestion.KgExtractorEnabled && mem.ChunkTripletsBatcher != nil {
 		ing := cfg.Execution.Ingestion
 		mem.ChunkTripletsBatcher.UseExtractor(kgExtractorDispatcherFrom(ing, meta.AgentTransport))
+		// The start-up probe boots the kg_extractor agent, a boot-time spawn: it
+		// waits on the one spawn gate, so a first boot probes after the sandbox
+		// Python env is built instead of once while it builds (ENG-2658).
+		mem.ChunkTripletsBatcher.UseProbeGate(kgProbeGate(b.serving.C(), b.pyEnv))
 		slog.Info("ADR-0053 D2: kg_extractor ENABLED (deterministic metadata + spacy_patterns organ, no LLM)",
 			"call_attempts", ing.KgExtractorCallAttempts, "retry_backoff_ms", ing.KgExtractorRetryBackoffMs,
 			"max_requeues", ing.KgTripletsMaxRequeues)
@@ -762,6 +766,12 @@ func reconcileIndex(ctx context.Context, lister docTypeLister, remover docRemove
 		slog.Info("reconcileIndex: pruned orphaned index doc no longer in registry",
 			"doc_type", docType, "id", id)
 	}
+}
+
+// kgProbeGate is the gate the kg_extractor start-up probe waits on: the one
+// boot-time spawn gate (spawnGate), since the probe spawns the agent.
+func kgProbeGate(serving <-chan struct{}, env pythonEnvGate) func(context.Context) error {
+	return spawnGate{Serving: serving, PythonEnv: pythonSpawnReadinessOf(env)}.await
 }
 
 // kgExtractorDispatcherFrom builds the kg_extractor triplet extractor from the

@@ -297,3 +297,90 @@ func TestChunkTripletsBatcher_StopCancelsReadinessProbe(t *testing.T) {
 		t.Fatal("Stop hung on the readiness probe")
 	}
 }
+
+// gatedProbeExtractor answers Ready with errUnavailable until open is closed:
+// an agent that cannot start while the sandbox Python env builds.
+type gatedProbeExtractor struct {
+	scriptedExtractor
+	open   chan struct{}
+	probes atomic.Int64
+}
+
+func (p *gatedProbeExtractor) Ready(context.Context) error {
+	p.probes.Add(1)
+	select {
+	case <-p.open:
+		return nil
+	default:
+		return errUnavailable
+	}
+}
+
+// ENG-2658: with a probe gate the start-up probe waits for it, then probes
+// once and logs READY. Before, a first boot probed while the env was building,
+// logged NOT READY and never probed again.
+func TestChunkTripletsBatcher_ReadinessProbeWaitsForTheGate(t *testing.T) {
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(lockedWriter{&buf, &mu}, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	defer slog.SetDefault(prev)
+	logged := func() string { mu.Lock(); defer mu.Unlock(); return buf.String() }
+
+	open := make(chan struct{})
+	ext := &gatedProbeExtractor{open: open}
+	b := newFailureBatcher(ext, newLockedTripletStore(), 0)
+	b.UseProbeGate(func(ctx context.Context) error {
+		select {
+		case <-open:
+			return nil
+		default:
+		}
+		select {
+		case <-open:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	b.Start(context.Background())
+	defer b.Stop()
+
+	time.Sleep(50 * time.Millisecond)
+	if n := ext.probes.Load(); n != 0 {
+		t.Fatalf("probed %d times before the gate opened", n)
+	}
+	if !strings.Contains(logged(), "KG extractor probe waits") {
+		t.Fatalf("no wait line: %q", logged())
+	}
+	close(open)
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(logged(), "KG extractor READY") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no READY after the gate opened: %q", logged())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if strings.Contains(logged(), "NOT READY") || ext.probes.Load() != 1 {
+		t.Fatalf("probes = %d, log %q", ext.probes.Load(), logged())
+	}
+}
+
+// Stop while the probe waits on a gate that never opens does not hang.
+func TestChunkTripletsBatcher_StopCancelsTheProbeGateWait(t *testing.T) {
+	ext := &probeExtractor{}
+	b := newFailureBatcher(ext, newLockedTripletStore(), 0)
+	b.UseProbeGate(func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	b.Start(context.Background())
+	time.Sleep(20 * time.Millisecond)
+	done := make(chan struct{})
+	go func() { b.Stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop hung on the probe gate")
+	}
+	if ext.probes.Load() != 0 {
+		t.Fatalf("probed %d times though the gate never opened", ext.probes.Load())
+	}
+}
