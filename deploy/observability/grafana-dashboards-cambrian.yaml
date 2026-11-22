@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: "Cambrian"
+    folder: "Cambrian"
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /otel-lgtm/cambrian-dashboards
+      foldersFromFilesStructure: false

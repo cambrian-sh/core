@@ -36,6 +36,9 @@ says `telemetry enabled` with the endpoint.
 
 Any OTLP/HTTP receiver works:
 
+- **On a developer machine:** the local viewer in `deploy/observability/` (a Docker image with an
+  OTLP receiver and provisioned Grafana dashboards). Run it, then set
+  `CAMBRIAN_TELEMETRY__OTLP_ENDPOINT=http://localhost:4318`. See its README.
 - **Grafana / Prometheus:** run an OpenTelemetry Collector (or Grafana Alloy) with an `otlp` receiver
   (HTTP, port 4318) and a `prometheus` or `prometheusremotewrite` exporter.
 - **Datadog:** the Datadog Agent with OTLP ingest enabled (HTTP, port 4318).

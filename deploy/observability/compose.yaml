@@ -1,0 +1,28 @@
+# Cambrian local metrics viewer (ENG-2699). See README.md.
+#   docker compose -f deploy/observability/compose.yaml up -d --build
+name: cambrian-observability
+
+services:
+  viewer:
+    build:
+      context: .
+    image: cambrian-observability:local
+    container_name: cambrian-observability
+    restart: "no"
+    # Localhost only, fixed ports. 4318 = OTLP/HTTP (what the kernel sends),
+    # 4317 = OTLP/gRPC, 3300 = Grafana (not 3000: Langfuse uses it),
+    # 9090 = Prometheus (query API).
+    ports:
+      - "127.0.0.1:3300:3000"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:9090:9090"
+    # The dev machine is tight on RAM: a hard cap. The whole stack idles at
+    # about 660 MB (measured 2026-11-22); raise this if a part is OOM-killed.
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    volumes:
+      - cambrian-observability-data:/data
+
+volumes:
+  cambrian-observability-data:
