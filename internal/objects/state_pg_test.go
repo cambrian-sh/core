@@ -599,7 +599,7 @@ func TestPg_RebuildEqualsIncrementalAndTableEqualsHistory(t *testing.T) {
 	}
 	entities := []string{"p3order/A", "p3order/B", "p3order/C"}
 	round := 0
-	rapid.Check(t, func(rt *rapid.T) {
+	checkRounds(t, func(rt *rapid.T) {
 		round++
 		// A clean slate per round, then a random history through the real stores.
 		for _, q := range []string{`DELETE FROM typed_row_retirements WHERE namespace_id = $1`, `DELETE FROM observations WHERE namespace_id = $1`,

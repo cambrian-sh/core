@@ -27,7 +27,7 @@ func TestPg_A1_R4_ClearedHistoriesEqualAReplay(t *testing.T) {
 	}
 	base := early.Add(-24 * time.Hour)
 	run := 0
-	rapid.Check(t, func(rt *rapid.T) {
+	checkRounds(t, func(rt *rapid.T) {
 		run++
 		entity := fmt.Sprintf("%s/r4-%d", aoOrder, run)
 		type row struct {

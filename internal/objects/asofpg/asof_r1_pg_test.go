@@ -100,10 +100,9 @@ func (m *r1Model) linksAt(j int, entity string) []string {
 
 var r1Entities = []string{aoOrder + "/O-1", aoOrder + "/O-2", aoOrder + "/O-3"}
 
-// runR1 writes one random history into ns and checks both views at sampled
-// boundaries.
+// runR1 writes one random history into ns, a namespace of its own
+// (roundNS), and checks both views at sampled boundaries.
 func runR1(rt *rapid.T, e *aoEnv, ns string, round int) {
-	e.clean(ns)
 	m := &r1Model{rets: map[string][]r1Ret{}, bounds: []time.Time{e.boundary()}}
 	cust := aoCust + "/C-1"
 	nOps := rapid.IntRange(3, 20).Draw(rt, "ops")

@@ -22,11 +22,10 @@ import (
 // as-of answer equals the replay of the surviving rows, and every erased row
 // the view admitted at T is reported as erased (kind, property, source):
 // nothing more, nothing less. An object whose every input was erased is
-// answered with the report, not "not found".
+// answered with the report, not "not found". ns is the round's own
+// namespace (roundNS): nothing of an earlier round is in it.
 func runR1Erasure(rt *rapid.T, e *aoEnv, ns string, round int) {
-	e.clean(ns)
 	bg := context.Background()
-	_, _ = e.pool.Exec(bg, `DELETE FROM typed_row_erasures WHERE namespace_id = $1`, ns) // best-effort reset of the test namespace
 	m := &r1Model{rets: map[string][]r1Ret{}, bounds: []time.Time{e.boundary()}}
 	evOf := map[int]string{} // row -> its evidence id (= its source_key)
 	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)

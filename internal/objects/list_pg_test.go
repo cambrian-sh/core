@@ -821,7 +821,7 @@ func listAll(t *rapid.T, r *objects.Reader, ctx context.Context, p *domain.TagPr
 func TestPg_ListObjectsEqualsBruteForceFromHistory(t *testing.T) {
 	e := newLPEnv(t, "lptest-diff")
 	round := 0
-	rapid.Check(t, func(rt *rapid.T) {
+	checkRounds(t, func(rt *rapid.T) {
 		round++
 		for _, q := range []string{
 			`DELETE FROM links WHERE namespace_id = $1`, `DELETE FROM entities WHERE namespace_id = $1`,

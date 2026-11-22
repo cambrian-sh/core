@@ -83,8 +83,8 @@ func newA1FEnv(t *testing.T, feature string) *a1fEnv {
 	}
 	clean := func() {
 		for _, ns := range []string{nsW, nsV} {
-			_, _ = e.pool.Exec(e.ctx, `DELETE FROM conformance_evaluations WHERE namespace_id = $1`, ns) // best-effort cleanup of the test namespace
-			_, _ = e.pool.Exec(e.ctx, `DELETE FROM characteristics WHERE namespace_id = $1`, ns)         // best-effort, as above
+			_, _ = e.pool.Exec(e.ctx, `DELETE FROM conformance_evaluations WHERE `+inRounds, ns) // best-effort cleanup of the test namespace and its rounds
+			_, _ = e.pool.Exec(e.ctx, `DELETE FROM characteristics WHERE `+inRounds, ns)         // best-effort, as above
 		}
 		_, _ = e.pool.Exec(e.ctx, `DELETE FROM source_history_coverage WHERE source_id LIKE $1`, e.src+"-%") // best-effort, as above
 		e.planeClean()
@@ -188,15 +188,12 @@ func normF(v domain.ObjectView) string {
 
 // runA1F writes one random history into W and its visible part into W', and
 // compares the feature's reads of the two. It returns nothing; the counts
-// collect what the reader saw.
+// collect what the reader saw. W and W' are the round's own namespaces
+// (roundNS) and the plane copies carry the round in their entity ids and
+// evidence names, so nothing of an earlier round is read and nothing is
+// wiped between rounds; newA1FEnv cleans all rounds once, before and after.
 func runA1F(rt *rapid.T, e *a1fEnv, round int, counts *a1fCounts) {
-	nsW, nsV := e.nsW, e.nsV
-	e.clean(nsW)
-	e.clean(nsV)
-	for _, ns := range []string{nsW, nsV} {
-		_, _ = e.pool.Exec(e.ctx, `DELETE FROM conformance_evaluations WHERE namespace_id = $1`, ns) // best-effort reset between rounds
-	}
-	e.planeClean()
+	nsW, nsV := roundNS(e.nsW, round), roundNS(e.nsV, round)
 	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	bounds := []time.Time{e.boundary()}
 	chr := map[string]domain.Characteristic{}
@@ -718,7 +715,7 @@ func runA1Feature(t *testing.T, feature string) {
 	}
 	var counts a1fCounts
 	round := 0
-	rapid.Check(t, func(rt *rapid.T) {
+	checkRounds(t, func(rt *rapid.T) {
 		round++
 		runA1F(rt, e, round, &counts)
 	})

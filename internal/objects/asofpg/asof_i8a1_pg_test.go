@@ -310,11 +310,10 @@ type a1Row struct {
 }
 
 // runA1 writes one random history into W and, row by row, its visible part
-// into V, and compares every as-of read of W with the same read of V.
+// into V, and compares every as-of read of W with the same read of V. W and V
+// are the round's own namespaces (roundNS), so no earlier round is in them.
 func runA1(rt *rapid.T, e *aoEnv, round int) int {
-	nsW, nsV := "ao-a1-w", "ao-a1-v"
-	e.clean(nsW)
-	e.clean(nsV)
+	nsW, nsV := roundNS("ao-a1-w", round), roundNS("ao-a1-v", round)
 	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	bounds := []time.Time{e.boundary()}
 	var rows []a1Row

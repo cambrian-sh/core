@@ -73,28 +73,29 @@ func newAOEnvConns(t *testing.T, conns int32, nss ...string) *aoEnv {
 }
 
 // newAOEnvDoc is newAOEnvConns over another ontology: tables are its typed
-// object tables, cleaned per namespace with the shared history tables.
+// object tables, cleaned per namespace with the shared history tables. A
+// namespace's clean also removes its rounds' namespaces (roundNS).
 func newAOEnvDoc(t *testing.T, conns int32, doc domain.OntologyDoc, tables []string, nss ...string) *aoEnv {
 	t.Helper()
 	pool, ctx := pgPoolIn(t, "asof_"+strings.ReplaceAll(nss[0], "-", "_")+"_test", conns)
 	clean := func(ns string) {
 		bg := context.Background()
 		for _, q := range []string{
-			`DELETE FROM event_roles WHERE event_id IN (SELECT id FROM events WHERE namespace_id = $1)`,
-			`DELETE FROM events WHERE namespace_id = $1`,
-			`DELETE FROM links WHERE namespace_id = $1`,
-			`DELETE FROM entities WHERE namespace_id = $1`,
-			`DELETE FROM typed_row_retirement_log WHERE namespace_id = $1`,
-			`DELETE FROM typed_row_retirements WHERE namespace_id = $1`,
-			`DELETE FROM observations WHERE namespace_id = $1`,
-			`DELETE FROM resolutions WHERE namespace_id = $1`,
-			`DELETE FROM knowledge_items WHERE namespace_id = $1`,
-			`DELETE FROM evidence WHERE namespace_id = $1`,
+			`DELETE FROM event_roles WHERE event_id IN (SELECT id FROM events WHERE ` + inRounds + `)`,
+			`DELETE FROM events WHERE ` + inRounds,
+			`DELETE FROM links WHERE ` + inRounds,
+			`DELETE FROM entities WHERE ` + inRounds,
+			`DELETE FROM typed_row_retirement_log WHERE ` + inRounds,
+			`DELETE FROM typed_row_retirements WHERE ` + inRounds,
+			`DELETE FROM observations WHERE ` + inRounds,
+			`DELETE FROM resolutions WHERE ` + inRounds,
+			`DELETE FROM knowledge_items WHERE ` + inRounds,
+			`DELETE FROM evidence WHERE ` + inRounds,
 		} {
 			_, _ = pool.Exec(bg, q, ns) // best-effort cleanup of a test namespace (the table may not exist yet)
 		}
 		for _, tbl := range tables {
-			_, _ = pool.Exec(bg, `DELETE FROM `+tbl+` WHERE namespace_id = $1`, ns) // best-effort, as above
+			_, _ = pool.Exec(bg, `DELETE FROM `+tbl+` WHERE `+inRounds, ns) // best-effort, as above
 		}
 	}
 	for _, ns := range nss {
@@ -112,6 +113,17 @@ func newAOEnvDoc(t *testing.T, conns int32, doc domain.OntologyDoc, tables []str
 	return &aoEnv{t: t, ctx: ctx, pool: pool, onto: o, events: postgres.NewPgEventStore(pool, o),
 		links: postgres.NewPgLinkStore(pool, o), reader: objects.NewReader(pool, o, o), clean: clean}
 }
+
+// inRounds matches namespace $1 and every round namespace roundNS made from it.
+const inRounds = `(namespace_id = $1 OR starts_with(namespace_id, $1 || '-r'))`
+
+// roundNS is the namespace one rapid round of a randomized test writes into.
+// Each round gets fresh namespaces, so rounds stay independent without
+// wiping ~a dozen history tables before every round; the test's namespaces
+// are cleaned once, before and after the test, together with all their
+// rounds (aoEnv.clean, inRounds). ENG-2650: the per-round wipes were a
+// large share of the as-of tests' run time.
+func roundNS(base string, round int) string { return fmt.Sprintf("%s-r%d", base, round) }
 
 // boundary is the database clock after everything before it committed.
 func (e *aoEnv) boundary() time.Time {

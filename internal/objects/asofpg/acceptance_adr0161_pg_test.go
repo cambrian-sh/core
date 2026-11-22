@@ -41,9 +41,9 @@ func TestPg_A1_R1_AsOfEqualsReplayForRandomHistories(t *testing.T) {
 		ns := "ao-r1"
 		e := newAOEnv(t, ns)
 		round := 0
-		rapid.Check(t, func(rt *rapid.T) {
+		checkRounds(t, func(rt *rapid.T) {
 			round++
-			runR1(rt, e, ns, round)
+			runR1(rt, e, roundNS(ns, round), round)
 		})
 	})
 	t.Run("erasure", func(t *testing.T) {
@@ -51,12 +51,12 @@ func TestPg_A1_R1_AsOfEqualsReplayForRandomHistories(t *testing.T) {
 		ns := "ao-r1e"
 		e := newAOEnv(t, ns)
 		t.Cleanup(func() {
-			_, _ = e.pool.Exec(context.Background(), `DELETE FROM typed_row_erasures WHERE namespace_id = $1`, ns) // best-effort cleanup of the test namespace
+			_, _ = e.pool.Exec(context.Background(), `DELETE FROM typed_row_erasures WHERE `+inRounds, ns) // best-effort cleanup of the test namespace and its rounds
 		})
 		round := 0
-		rapid.Check(t, func(rt *rapid.T) {
+		checkRounds(t, func(rt *rapid.T) {
 			round++
-			runR1Erasure(rt, e, ns, round)
+			runR1Erasure(rt, e, roundNS(ns, round), round)
 		})
 	})
 }
@@ -101,7 +101,7 @@ func TestPg_A1_A1_NewReadsHideRowsAsIfAbsent(t *testing.T) {
 	t.Run("as-of reads (M1-T9) and freshness (M1-T10)", func(t *testing.T) {
 		e := newAOEnv(t, "ao-a1-w", "ao-a1-v")
 		round, seen := 0, 0
-		rapid.Check(t, func(rt *rapid.T) {
+		checkRounds(t, func(rt *rapid.T) {
 			round++
 			seen += runA1(rt, e, round)
 		})
