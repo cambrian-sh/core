@@ -22,6 +22,19 @@ func (e *lpEnv) clearRows(entity, pred string) int {
 	return n
 }
 
+// dbNow is the database clock. Typed rows are stamped with it (created_at),
+// so an as-of time taken from the test's own clock can fall before a row
+// written just earlier when the container's clock runs ahead (ENG-2618: the
+// commit gate saw it fail that way).
+func (e *lpEnv) dbNow() time.Time {
+	e.t.Helper()
+	var at time.Time
+	if err := e.pool.QueryRow(e.ctx, `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		e.t.Fatal(err)
+	}
+	return at.UTC()
+}
+
 func findProp(v domain.ObjectView, name string) *domain.ObjectProperty {
 	for i := range v.Properties {
 		if v.Properties[i].Property == name {
@@ -54,7 +67,7 @@ func TestPg_A1_U15U16_ClearedValueThroughTheStore(t *testing.T) {
 	e.mustObserve(o, "status", txt("open"), time.Hour, south, "c1-status-r1")
 	e.mustObserve(o, "total", num(5), time.Hour, north, "c1-total-n1") // another source
 	e.mustObserve(o, "total", num(7), time.Hour, south, "c1-total-s1") // south's total
-	beforeClear := time.Now().UTC()
+	beforeClear := e.dbNow()
 	e.mustObserve(o, "status", clearedV(), 2*time.Hour, south, "c1-status-r2")
 	e.mustObserve(o, "total", clearedV(), 2*time.Hour, south, "c1-total-s2")
 	if n := e.clearRows(o, "status"); n != 1 {
@@ -121,7 +134,7 @@ func TestPg_A1_U15U16_ClearedValueThroughTheStore(t *testing.T) {
 		t.Fatalf("as of before the clear: %+v cleared %+v", p, av.Cleared)
 	}
 	for _, view := range []string{domain.ObjectViewObserved, domain.ObjectViewReconstructed} {
-		av, err = e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, e.ns, o, domain.ObjectAsOf{At: time.Now().UTC(), View: view})
+		av, err = e.reader.GetAsOf(e.ctx, domain.ScopeMaintenance, e.ns, o, domain.ObjectAsOf{At: e.dbNow(), View: view})
 		if err != nil {
 			t.Fatal(err)
 		}

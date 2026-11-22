@@ -116,8 +116,9 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 		out.NextPageToken = base64.RawURLEncoding.EncodeToString(raw)
 	}
 
-	// Each pair is answered under the declarations in force at its own T
-	// (ADR-0161 D6; the item states that DeclVersion). Group the page's pairs
+	// Each pair is answered under its view's declarations: in the observed
+	// view those in force at its own T, in the others today's (ADR-0161 D6
+	// revision 8; the item states that DeclVersion). Group the page's pairs
 	// by declarations and kind (each kind has its own series predicates); a
 	// pair whose entity is not a table object at its T is answered not found.
 	type ref struct {
@@ -136,7 +137,7 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 	byKind := map[groupKey]*group{}
 	var keys []groupKey
 	for i, p := range page {
-		reg, rels := r.declarationsAt(ns, p.At.UTC())
+		reg, rels := r.declarationsAt(ns, p.At.UTC(), view)
 		out.Items[i] = domain.ObjectsBatchItem{EntityID: p.EntityID, At: p.At.UTC(), DeclVersion: reg.Version()}
 		spec, ok := reg.ObjectKind(p.EntityID)
 		if !ok || !spec.Table {

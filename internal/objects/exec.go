@@ -55,9 +55,9 @@ func WithClock(now func() time.Time) ReaderOption {
 
 // NewReader builds the reader over the live declarations (the same sources the
 // maintainer and the generator read). When kinds also keeps its history (the
-// live ontology does: domain.DeclarationHistory), as-of reads are computed
-// under the declarations in force at T; a fixed registry never changes, so it
-// is its own history.
+// live ontology does: domain.DeclarationHistory), observed as-of reads are
+// computed under the declarations in force at T (declarationsAt); a fixed
+// registry never changes, so it is its own history.
 func NewReader(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.RelationSource, opts ...ReaderOption) *Reader {
 	r := &Reader{pool: pool, kinds: kinds, relations: relations, clock: time.Now}
 	if h, ok := kinds.(domain.DeclarationHistory); ok {
@@ -69,12 +69,19 @@ func NewReader(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.Rel
 	return r
 }
 
-// declarationsAt returns the kind and relation registries in force for ns at
-// t (ADR-0161 D6: an as-of answer is computed under the declaration version
-// in force at T, and states it). Without a history the current ones — a fixed
-// registry is the same at every time.
-func (r *Reader) declarationsAt(ns string, t time.Time) (*domain.KindRegistry, *domain.RelationRegistry) {
-	if r.history != nil {
+// declarationsAt returns the kind and relation registries an as-of read in
+// view answers under for ns at t, and states (ADR-0161 D6 revision 8, owner
+// decision 2026-11-22 on ENG-2618): the observed view — what Cambrian held at
+// T — uses the declarations in force at T; the reconstructed and known views —
+// what Cambrian would hold at T under today's mappings — use today's, so a
+// history fill older than the kind it fills can be read. Rejected: the
+// earliest declaration for any T before it, which still applies an old
+// version to a view that means "today's mappings". Without a history the
+// current ones — a fixed registry is the same at every time. view is the
+// public or the internal view name; an unknown one is refused by checkAsOf
+// before any row is read, so it falls to today's declarations here.
+func (r *Reader) declarationsAt(ns string, t time.Time, view string) (*domain.KindRegistry, *domain.RelationRegistry) {
+	if r.history != nil && view == domain.ObjectViewObserved {
 		s := r.history.DeclarationsAt(ns, t)
 		return s.Kinds, s.Relations
 	}
@@ -82,8 +89,8 @@ func (r *Reader) declarationsAt(ns string, t time.Time) (*domain.KindRegistry, *
 }
 
 // sourcesAt is declarationsAt as the fixed sources validate takes.
-func (r *Reader) sourcesAt(ns string, t time.Time) (domain.KindSource, domain.RelationSource) {
-	k, rel := r.declarationsAt(ns, t)
+func (r *Reader) sourcesAt(ns string, t time.Time, view string) (domain.KindSource, domain.RelationSource) {
+	k, rel := r.declarationsAt(ns, t, view)
 	return k, rel
 }
 
@@ -99,10 +106,11 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 	}
 	kinds, relations := r.kinds, r.relations
 	if q.AsOf != nil && !q.AsOf.At.IsZero() {
-		// An as-of list is validated and answered under the declarations in
-		// force at T (ADR-0161 D6): a property declared after T is not a
-		// property of the kind as of T.
-		kinds, relations = r.sourcesAt(orDefault(q.Namespace), q.AsOf.At.UTC())
+		// An as-of list is validated and answered under the declarations of
+		// its view (ADR-0161 D6 revision 8): in the observed view a property
+		// declared after T is not a property of the kind as of T; the other
+		// views read under today's declarations.
+		kinds, relations = r.sourcesAt(orDefault(q.Namespace), q.AsOf.At.UTC(), q.AsOf.View)
 	}
 	c, err := validate(q, kinds, relations)
 	if err != nil {

@@ -210,7 +210,7 @@ func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req dom
 	ns := orDefault(req.Namespace)
 	reg, rels := r.kinds.KindsFor(ns), r.relations.RelationsFor(ns)
 	if req.AsOf != nil && !req.AsOf.At.IsZero() {
-		reg, rels = r.declarationsAt(ns, req.AsOf.At.UTC()) // ADR-0161 D6
+		reg, rels = r.declarationsAt(ns, req.AsOf.At.UTC(), req.AsOf.View) // ADR-0161 D6 revision 8
 	}
 	spec, ok := reg.ObjectKind(req.EntityID)
 	if !ok || !spec.Table {
