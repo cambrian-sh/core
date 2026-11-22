@@ -40,7 +40,11 @@ const (
 	// its learned_at, so a history row learned after T is absent.
 	ObjectUnrecordedExclude = "exclude"
 	// ObjectUnrecordedEstimate: such a row counts from its event time (never
-	// later than its learned_at), its value labelled estimated.
+	// later than its learned_at), its value labelled estimated. A batched read
+	// may declare an availability delay per source and property
+	// (ObjectsBatchRequest.AvailabilityDelays): an observation row then counts
+	// from its event time plus that delay, still never later than its
+	// learned_at.
 	ObjectUnrecordedEstimate = "estimate"
 	// ObjectUnrecordedAdmit: such a row counts whatever T, labelled unrecorded.
 	ObjectUnrecordedAdmit = "admit"
@@ -50,7 +54,7 @@ const (
 const (
 	KnownBasisRecorded   = "recorded"   // known_at = source_recorded_at
 	KnownBasisLearned    = "learned"    // known_at = learned_at (no recording time)
-	KnownBasisEstimated  = "estimated"  // known_at = the event time (unrecorded=estimate)
+	KnownBasisEstimated  = "estimated"  // known_at = the event time (+ its declared availability delay; unrecorded=estimate)
 	KnownBasisUnrecorded = "unrecorded" // admitted whatever T (unrecorded=admit); known_at = learned_at
 )
 
@@ -227,7 +231,18 @@ type ObjectsBatchRequest struct {
 	View      string
 	// Unrecorded: as ObjectAsOf.Unrecorded (the `known` view only).
 	Unrecorded string
-	Pairs      []ObjectAsOfPair
+	// AvailabilityDelays (optional; the `known` view's estimate option only)
+	// say how long after its event time a value of a source (and property)
+	// becomes available (ADR-0165 D1, owner decision 2026-11-22 on ENG-2677).
+	// An observation row without a recording time then counts from its event
+	// time plus the delay of its (source, property), else of its source
+	// (Property ""), else none — never later than its learned_at. The read
+	// still picks one winner per property, so the newest value that was
+	// available at T wins instead of a newer one that was not. Events are
+	// not delayed. The measurement of the delays is the caller's; core only
+	// applies them.
+	AvailabilityDelays []ObjectAvailabilityDelay
+	Pairs              []ObjectAsOfPair
 	// EventWindow (optional) returns the events each entity took part in with
 	// event time in (T − EventWindow, T], grouped by role.
 	EventWindow time.Duration
@@ -236,6 +251,19 @@ type ObjectsBatchRequest struct {
 	PageSize int
 	// PageToken continues a batch; bound to the pair set, view and windows.
 	PageToken string
+}
+
+// ObjectsBatchMaxDelays bounds ObjectsBatchRequest.AvailabilityDelays.
+const ObjectsBatchMaxDelays = 1000
+
+// ObjectAvailabilityDelay is one declared availability delay: the values of
+// Source (its logical source id, the evidence's source_id) for Property (""
+// = every property of the source) become available Delay after their event
+// time.
+type ObjectAvailabilityDelay struct {
+	Source   string
+	Property string
+	Delay    time.Duration
 }
 
 // ObjectBatchEvent is one event an entity took part in, in one role.

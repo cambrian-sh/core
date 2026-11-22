@@ -45,7 +45,7 @@ func batchHash(req domain.ObjectsBatchRequest) string {
 
 // checkBatch validates a batch request; it returns the page's offset and size.
 func checkBatch(req domain.ObjectsBatchRequest) (int, int, error) {
-	if _, err := historyView(req.View, req.Unrecorded); err != nil {
+	if _, err := historyViewWithDelays(req.View, req.Unrecorded, req.AvailabilityDelays); err != nil {
 		return 0, 0, err
 	}
 	if len(req.Pairs) == 0 {
@@ -98,7 +98,7 @@ func checkBatch(req domain.ObjectsBatchRequest) (int, int, error) {
 
 // Batch answers one page of a batched point-in-time read.
 func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req domain.ObjectsBatchRequest) (_ domain.ObjectsBatchResult, err error) {
-	ctx, obs := r.startRead(ctx, shapeBatch, asOfView(req.View, req.Unrecorded))
+	ctx, obs := r.startRead(ctx, shapeBatch, batchView(req))
 	defer func() { obs.done(ctx, err) }()
 	if scope == nil {
 		return domain.ObjectsBatchResult{}, domain.ErrQueryScopeMissing
@@ -107,7 +107,7 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 	if err != nil {
 		return domain.ObjectsBatchResult{}, err
 	}
-	view, _ := historyView(req.View, req.Unrecorded) // checked by checkBatch
+	view, _ := historyViewWithDelays(req.View, req.Unrecorded, req.AvailabilityDelays) // checked by checkBatch
 	pubView, unrecorded := publicView(view)
 	ns := orDefault(req.Namespace)
 	end := min(off+size, len(req.Pairs))

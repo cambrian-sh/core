@@ -183,6 +183,17 @@ func asOfView(view, unrecorded string) string {
 	return v
 }
 
+// batchView is the view label of a batched read. It validates the request's
+// availability delays too, so a request the read refuses is "unknown", and it
+// drops the folded delay table: the label stays the base view (ENG-2677).
+func batchView(req domain.ObjectsBatchRequest) string {
+	v, err := historyViewWithDelays(req.View, req.Unrecorded, req.AvailabilityDelays)
+	if err != nil {
+		return labelUnknown
+	}
+	return viewBase(v)
+}
+
 // listView is the view label of a ListObjects request.
 func listView(q domain.ObjectsQuery) string {
 	if q.AsOf != nil && !q.AsOf.At.IsZero() {

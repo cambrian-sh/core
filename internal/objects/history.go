@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +55,7 @@ func learnedExpr(a string) string { return "COALESCE(" + a + ".learned_at, " + a
 // viewPredicate renders the history view on the typed row aliased a at the T
 // expression t, as " AND …".
 func viewPredicate(a, t, view string) string {
-	switch view {
+	switch viewBase(view) {
 	case domain.ObjectViewObserved:
 		return eventBound(a, t) + " AND " + a + ".created_at <= " + t + " AND " + learnedExpr(a) + " <= " + t +
 			" AND (" + neverRetired(a) + " OR TRUE" + NotRetiredAt(a, t) + ")"
@@ -128,7 +129,7 @@ func historyView(view, unrecorded string) (string, error) {
 // publicView splits an internal history view into the answer's view and
 // unrecorded option ("" outside the known view).
 func publicView(view string) (string, string) {
-	switch view {
+	switch viewBase(view) {
 	case viewKnownExclude:
 		return domain.ObjectViewKnown, domain.ObjectUnrecordedExclude
 	case viewKnownEstimate:
@@ -140,18 +141,152 @@ func publicView(view string) (string, string) {
 }
 
 func isKnownView(view string) bool {
-	return view == viewKnownExclude || view == viewKnownEstimate || view == viewKnownAdmit
+	v := viewBase(view)
+	return v == viewKnownExclude || v == viewKnownEstimate || v == viewKnownAdmit
 }
+
+// The estimate option's availability delays (ADR-0165 D1; owner decision
+// 2026-11-22 on ENG-2677, option a) are folded into the internal history
+// view like the unrecorded option itself: viewKnownEstimate, then
+// estimateDelaySep, then the canonical delay table. Every history read that
+// takes a view so takes the delays with it, and the batch page token (bound
+// to the request) binds them too. viewBase strips the table where only the
+// view matters; viewDelays reads it back.
+const estimateDelaySep = "|delays="
+
+// delayEntry is one canonical delay: source, property ("" = every property
+// of the source) and the delay in whole microseconds (Postgres' precision, so
+// the SQL and knownOf apply the same value).
+type delayEntry struct {
+	S  string `json:"s"`
+	P  string `json:"p"`
+	US int64  `json:"us"`
+}
+
+// historyViewWithDelays is historyView with the estimate option's declared
+// availability delays: validated, sorted and folded into the view.
+func historyViewWithDelays(view, unrecorded string, delays []domain.ObjectAvailabilityDelay) (string, error) {
+	v, err := historyView(view, unrecorded)
+	if err != nil || len(delays) == 0 {
+		return v, err
+	}
+	if v != viewKnownEstimate {
+		return "", invalid("availability_delays apply to the %q view's %q option only", domain.ObjectViewKnown, domain.ObjectUnrecordedEstimate)
+	}
+	if len(delays) > domain.ObjectsBatchMaxDelays {
+		return "", invalid("availability_delays: %d entries, at most %d", len(delays), domain.ObjectsBatchMaxDelays)
+	}
+	es := make([]delayEntry, 0, len(delays))
+	seen := map[[2]string]bool{}
+	for i, d := range delays {
+		if d.Delay < 0 {
+			return "", invalid("availability_delays[%d]: the delay must not be negative", i)
+		}
+		if strings.ContainsRune(d.Source, 0) || strings.ContainsRune(d.Property, 0) {
+			return "", invalid("availability_delays[%d]: source and property must not contain NUL", i)
+		}
+		k := [2]string{d.Source, d.Property}
+		if seen[k] {
+			return "", invalid("availability_delays[%d]: (%q, %q) is declared twice", i, d.Source, d.Property)
+		}
+		seen[k] = true
+		es = append(es, delayEntry{S: d.Source, P: d.Property, US: d.Delay.Microseconds()})
+	}
+	slices.SortFunc(es, func(a, b delayEntry) int {
+		if c := strings.Compare(a.S, b.S); c != 0 {
+			return c
+		}
+		return strings.Compare(a.P, b.P)
+	})
+	raw, _ := json.Marshal(es) // plain data; always marshals
+	return viewKnownEstimate + estimateDelaySep + string(raw), nil
+}
+
+// viewBase is the history view without its delay table.
+func viewBase(view string) string {
+	if i := strings.Index(view, estimateDelaySep); i >= 0 {
+		return view[:i]
+	}
+	return view
+}
+
+// viewDelays reads the delay table folded into view (nil = none). The table
+// is written only by historyViewWithDelays, so it always parses.
+func viewDelays(view string) []delayEntry {
+	i := strings.Index(view, estimateDelaySep)
+	if i < 0 {
+		return nil
+	}
+	var es []delayEntry
+	if err := json.Unmarshal([]byte(view[i+len(estimateDelaySep):]), &es); err != nil {
+		return nil
+	}
+	return es
+}
+
+// delayOf is the delay of (source, property) in es: the property's own
+// entry, else the source's (property ""), else none.
+func delayOf(es []delayEntry, source, property string) time.Duration {
+	var src time.Duration
+	for _, e := range es {
+		if e.S != source {
+			continue
+		}
+		if e.P == property {
+			return time.Duration(e.US) * time.Microsecond
+		}
+		if e.P == "" {
+			src = time.Duration(e.US) * time.Microsecond
+		}
+	}
+	return src
+}
+
+// eventAlias is the alias the history reads give the events table: an event
+// carries no property, and declared availability delays are for property
+// values (ADR-0165 D1), so events are never delayed.
+const eventAlias = "ev"
+
+// delayedEventTime renders the event time of the observation row aliased a
+// plus its declared availability delay, by delayOf's rule: a (source,
+// property) entry first, then the source's entry, else none. The source is
+// the row's logical_source (the evidence's source_id, migration 0092); a row
+// without one matches the "" source.
+func delayedEventTime(a string, es []delayEntry) string {
+	if len(es) == 0 || a == eventAlias {
+		return a + ".occurred_at"
+	}
+	src := "COALESCE(" + a + ".logical_source, '')"
+	var b strings.Builder
+	b.WriteString("(" + a + ".occurred_at + CASE")
+	for _, e := range es { // property entries first: they win over the source's
+		if e.P != "" {
+			b.WriteString(" WHEN " + src + " = " + sqlText(e.S) + " AND " + a + ".predicate = " + sqlText(e.P) +
+				" THEN interval '" + strconv.FormatInt(e.US, 10) + " microseconds'")
+		}
+	}
+	for _, e := range es {
+		if e.P == "" {
+			b.WriteString(" WHEN " + src + " = " + sqlText(e.S) + " THEN interval '" + strconv.FormatInt(e.US, 10) + " microseconds'")
+		}
+	}
+	b.WriteString(" ELSE interval '0' END)")
+	return b.String()
+}
+
+// sqlText renders s as a SQL string literal (standard_conforming_strings:
+// only the quote is special; NUL is refused by historyViewWithDelays).
+func sqlText(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 // knownCountsFrom renders the time the typed row aliased a counts from in a
 // known view: its recording time when it has one, else — by the option —
-// its learned time (exclude), its event time but never later than its
-// learned time (estimate), or always (admit).
+// its learned time (exclude), its event time (plus its declared availability
+// delay) but never later than its learned time (estimate), or always (admit).
 func knownCountsFrom(a, view string) string {
 	rec := a + ".source_recorded_at"
-	switch view {
+	switch viewBase(view) {
 	case viewKnownEstimate:
-		return "COALESCE(" + rec + ", LEAST(" + a + ".occurred_at, " + learnedExpr(a) + "))"
+		return "COALESCE(" + rec + ", LEAST(" + delayedEventTime(a, viewDelays(view)) + ", " + learnedExpr(a) + "))"
 	case viewKnownAdmit:
 		return "COALESCE(" + rec + ", '-infinity'::timestamptz)"
 	}
@@ -165,8 +300,8 @@ func knownCountsFrom(a, view string) string {
 func knownAtExpr(a, t, view string) string {
 	learned := learnedExpr(a)
 	fallback := learned
-	if view == viewKnownEstimate {
-		fallback = "CASE WHEN " + learned + " <= " + t + " THEN " + learned + " ELSE LEAST(" + a + ".occurred_at, " + learned + ") END"
+	if viewBase(view) == viewKnownEstimate {
+		fallback = "CASE WHEN " + learned + " <= " + t + " THEN " + learned + " ELSE LEAST(" + delayedEventTime(a, viewDelays(view)) + ", " + learned + ") END"
 	}
 	return "COALESCE(" + a + ".source_recorded_at, " + fallback + ")"
 }
@@ -186,8 +321,8 @@ func knownOf(c Candidate, at time.Time, view string) (*time.Time, string) {
 	if !learned.After(at) {
 		return &learned, domain.KnownBasisLearned
 	}
-	if view == viewKnownEstimate {
-		t := c.At.UTC()
+	if viewBase(view) == viewKnownEstimate {
+		t := c.At.UTC().Add(delayOf(viewDelays(view), c.Source, c.Predicate))
 		if learned.Before(t) {
 			t = learned
 		}
