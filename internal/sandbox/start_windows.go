@@ -72,6 +72,14 @@ func nativeCapability(p *Policy, spec Spec, tp TierPolicy, cmd Command) capabili
 		// Windows does not have yet; the tier's on_unavailable decides.
 		c.missing[ControlNetwork] = "no native network control on Windows for agents: the kernel-only agent network needs the AppContainer runner (ADR-0157 S5)"
 	}
+	// ENG-2667: the declared root becomes writable below; one that exposes
+	// kernel state refuses the launch whatever on_unavailable says.
+	if why := declaredRootBlocker(p, spec); why != "" && (tp.ConfineFS || tp.LowPrivilege) {
+		c.missing[ControlFSConfine] = why
+		delete(c.enforced, ControlFSConfine)
+		c.unbootable = why
+		return c
+	}
 	// ENG-688/ENG-2215: declared egress hosts are enforced by running the
 	// server in an AppContainer without network capabilities behind the
 	// kernel's proxy, when its runtime can be granted to the container.
@@ -87,7 +95,7 @@ func nativeCapability(p *Policy, spec Spec, tp TierPolicy, cmd Command) capabili
 		c.enforced[ControlFSConfine] = MechanismAppContainer
 		c.enforced[ControlLowPrivilege] = MechanismAppContainer
 		c.notes = append(c.notes, "network: an AppContainer with no network capability; the kernel's executable, re-run inside as the forwarder, relays the server's proxy port to the kernel's proxy over a unix socket in the workdir",
-			"fs: AppContainer: the server reads system directories, its command's installation and the forwarder only; writes only to the workdir")
+			"fs: AppContainer: the server reads system directories, its command's installation and the forwarder only; writes only to the workdir"+rootNote(spec))
 		return c
 	}
 	if wantsAppContainer(spec, tp) {
@@ -98,12 +106,32 @@ func nativeCapability(p *Policy, spec Spec, tp TierPolicy, cmd Command) capabili
 		}
 	}
 	if tp.ConfineFS {
-		c.notes = append(c.notes, "fs: writes confined to the workdir by integrity level; reads are not confined")
 		if spec.Server.Root != "" {
-			c.notes = append(c.notes, "fs: declared root "+spec.Server.Root+" stays read-only (only the workdir is labelled low-integrity)")
+			c.notes = append(c.notes, "fs: writes confined to the workdir and the declared root "+spec.Server.Root+" by integrity level; reads are not confined")
+		} else {
+			c.notes = append(c.notes, "fs: writes confined to the workdir by integrity level; reads are not confined")
 		}
 	}
 	return c
+}
+
+// declaredRootBlocker says why a server's declared writable root cannot be
+// granted ("" when it can): a root that is, contains or lies inside a hidden
+// kernel path (config, data, backups) would let a confined server write kernel
+// state once it is labelled low-integrity or granted to its container
+// (ENG-2667). Such a launch is refused, never degraded.
+func declaredRootBlocker(p *Policy, spec Spec) string {
+	root := spec.Server.Root
+	if root == "" || spec.Agent != nil {
+		return ""
+	}
+	for _, h := range p.HidePaths {
+		if h != "" && (within(h, root) || within(root, h)) {
+			return "declared root " + root + " overlaps the hidden kernel path " + h +
+				"; choose a folder outside the kernel's config, data and backup directories"
+		}
+	}
+	return ""
 }
 
 // applyAppContainer folds what the AppContainer can deliver into c. It returns
@@ -168,6 +196,17 @@ func startNative(p *Policy, spec Spec, tp TierPolicy, c Command, workdir string,
 	}
 	defer mcpAC.close()
 	if lowIL {
+		// ENG-2667: the declared root is labelled low so the server may write
+		// it. Not part of lowWritable's revoke loop: the ENG-2272 revoke is for
+		// the kernel's own workdir, not the person's folder.
+		if root := spec.Server.Root; root != "" && spec.Agent == nil {
+			if _, serr := os.Stat(root); serr != nil {
+				return fmt.Errorf("sandbox: declared root %s: %w", root, serr)
+			}
+			if err := labelLowIntegrity(root); err != nil {
+				return fmt.Errorf("sandbox: label the declared root %s low-integrity: %w", root, err)
+			}
+		}
 		for _, dir := range lowWritable(workdir, spec) {
 			// ENG-2272: a launch on the plain low-integrity token (no
 			// container this time) must not inherit an earlier launch's
@@ -198,6 +237,14 @@ func startNative(p *Policy, spec Spec, tp TierPolicy, c Command, workdir string,
 	if mcpAC != nil {
 		if err := mcpAC.grantInstanceDir(workdir); err != nil {
 			return fmt.Errorf("sandbox: grant the server container %s: %w", workdir, err)
+		}
+		// ENG-2667: the declared root is the server's second writable place.
+		// The ACE stays on the person's folder (it names only this server's
+		// package SID); it is never revoked, as other grants there are not ours.
+		if root := spec.Server.Root; root != "" {
+			if err := grantOne(root, mcpAC.pkg, accessModify, true); err != nil {
+				return fmt.Errorf("sandbox: grant the server container its declared root %s: %w", root, err)
+			}
 		}
 		if egress, err = openEgressLink(p, spec, workdir); err != nil {
 			return err
@@ -342,6 +389,14 @@ type egressJobHandle struct {
 func (h *egressJobHandle) release() {
 	h.jobHandle.release()
 	h.egress.close()
+}
+
+// rootNote names the declared writable root in a report note ("" when none).
+func rootNote(spec Spec) string {
+	if spec.Server.Root == "" {
+		return ""
+	}
+	return " and the declared root " + spec.Server.Root
 }
 
 // instanceDirs are an agent instance's own directories: its workdir (scratch)

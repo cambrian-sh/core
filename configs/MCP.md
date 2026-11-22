@@ -264,6 +264,11 @@ pins, e.g. `code-sandbox`, owner decision 2026-11-06) → `first-party` for a pl
 A server declares its needs in `sandbox`: `network` (`none` default | `egress`), `hosts`
 (recorded, **not filtered** — no egress proxy yet), `root`, `runner` (`native` | `docker`),
 `image`, `memory_mb`, `max_processes`. Declared egress is a grant, not a missing control.
+`root` (absolute) is the one folder besides its workdir a confined server may write: a
+filesystem server declares the folder it serves, or every write fails with EPERM. On Windows
+it is labelled low-integrity (and granted to the server's AppContainer when it runs in one);
+bubblewrap binds it read-write; the docker runner does not mount it. A root that is, holds or
+lies inside a `hide_paths` entry (the kernel's config, data, backups) is refused (ENG-2667).
 Every stdio catalog entry declares egress, because `npx`/`uvx` fetch the pinned package at
 launch; a third-party server with no network needs a pre-baked image on the docker runner.
 
@@ -276,7 +281,7 @@ launch; a third-party server with no network needs a pre-baked image on the dock
 | memory | Job Object, killed at the limit (completion-port watcher) | `ulimit -d` per process; tree total with `cgroup_parent` | `ulimit -d` per process | `--memory` |
 | processes | Job Object active-process limit | `cgroup_parent` pids.max, or `ulimit -u` inside bwrap's user namespace; else **missing** | **missing** | `--pids-limit` |
 | CPU time | Job Object per-job user time | `ulimit -t` per process | `ulimit -t` | `--ulimit cpu` |
-| fs confinement | low-integrity token + low-labelled workdir: **writes** confined, reads not | bubblewrap: ro root, rw workdir (seen at `/tmp/work`), private /tmp, `hide_paths` masked; else **missing** | **missing** | host fs invisible, `--read-only` |
+| fs confinement | low-integrity token + low-labelled workdir and declared `root`: **writes** confined, reads not | bubblewrap: ro root, rw workdir (seen at `/tmp/work`), private /tmp, `hide_paths` masked; else **missing** | **missing** | host fs invisible, `--read-only` |
 | network deny | **missing** (AppContainer/WFP not built) | bubblewrap `--unshare-net`; else **missing** | **missing** | `--network none` |
 | low privilege | low integrity level (same user SID) | uid 65534 only for a root kernel with a traversable `work_root`; else **missing** | uid 65534 for a root kernel | `--user 65534:65534 --cap-drop ALL no-new-privileges` |
 
