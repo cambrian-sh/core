@@ -13,6 +13,7 @@ skills/
   web-research/           search, read, cross-check, cite
   exploratory-analysis/   load, profile, clean, stats, findings (code sandbox)
   chart-report/           charts in the sandbox plus a report that references them
+  operations-proposals/   propose a rule, monitor or action through its tool; never in prose
 ```
 
 The agent profiles in `agents/profiles/` name which skills each specialist loads; every

@@ -23,6 +23,7 @@ covers its procedure, a skill. Do not write an agent.
 | [`assistant`](assistant.yaml) | General help: read files and documents, summarise, write checked reports, organise files (create folders, move and rename) | `file-report`, `summarise`, `organise-files` | filesystem reads + `write_file`, `create_directory`, `move_file`, pdf-reader, markitdown, time, calculator |
 | [`researcher`](researcher.yaml) | Web research with citations | `web-research`, `summarise` | web-search, fetch, pdf-reader, markitdown, filesystem reads, time |
 | [`data-analyst`](data-analyst.yaml) | Data analysis and charts in a sandbox | `exploratory-analysis`, `chart-report` | `run_python` (kernel tool), filesystem reads + `write_file`, sqlite |
+| [`operations`](operations.yaml) | Operational objects now or as of a past date; propose rules, monitors and actions for a person to approve | `operations-proposals` | `list_objects`, `get_object`, `evaluate_rule`, `propose_rule`, `propose_monitor`, `propose_action`, `get_action`, `cancel_action` (premium plugin tools offered to internal agents, ADR-0126 D14; on a deployment without them the entries grant nothing) |
 
 File organising is part of `assistant`, not a separate agent (decision 2026-11-06,
 `T-20261106-no-shipped-agent-profile-can-organise-files-or`): under the agent-stack-v2
