@@ -96,6 +96,7 @@ func (s *Server) executeSingleAgent(ctx context.Context, in *pb.Handoff, rawInpu
 		return nil, status.Error(codes.FailedPrecondition,
 			"single-agent lane: execution.lane.single_agent.agent_id is empty and there is no composed runtime to compose the request on (execution.workers.composed is off); pin an agent or turn composed workers on")
 	}
+	defer s.beginLaneScratch(ctx)()
 	// The run id: the lease's run (RunActivity liveness, the worker-delegation
 	// refusal in Execute) and the turn registry's name for this work.
 	runID := domain.RunID(newPlanID())
@@ -217,6 +218,52 @@ func (s *Server) executeSingleAgent(ctx context.Context, in *pb.Handoff, rawInpu
 	}
 	s.stampSpend(out.Metadata, sessionID, spendBase)
 	return out, nil
+}
+
+// beginLaneScratch gives one single-agent request the content-store scratch
+// lifetime a plan gets from the DAG executor, and returns the func that ends it
+// (ENG-2688). With the run ledger off, the ToolExecutor offloads each large
+// tool result into the content store as plan-scoped scratch ("tool_result");
+// only the planner lane's DAG executor ever collected it, so in this lane —
+// the default since ADR-0150 — it piled up for ever. With the ledger on, tool
+// results go to the ledger and the store holds none, so this is a no-op.
+//
+// Same mechanism as dag_executor.go: a store that tracks live plans
+// (domain.PlanScratchTracker, the production BBoltContentStore) collects at
+// EndPlan only scratch no other live plan or request may need; a store without
+// it falls back to GC with nothing kept, since this lane keeps no step results.
+// Only plan-scoped node types are ever evicted (domain.IsPlanScopedNodeType).
+//
+// Rejected: refusing ledger-off for this lane at config validation. The ledger
+// config documents ledger-off as the supported legacy content-store path, and
+// app/subtasks.go already runs this lane without the ledger (with a warning).
+func (s *Server) beginLaneScratch(ctx context.Context) (end func()) {
+	if s.ContentStore == nil || s.ledgerOn() {
+		return func() {}
+	}
+	tracker, tracked := s.ContentStore.(domain.PlanScratchTracker)
+	var lease domain.PlanLease
+	if tracked {
+		var err error
+		if lease, err = tracker.BeginPlan(ctx); err != nil {
+			slog.Warn("single-agent lane: ContentStore BeginPlan failed; falling back to GC", "err", err)
+			tracked = false
+		}
+	}
+	return func() {
+		// WithoutCancel: collect even when the request was cancelled, keeping
+		// the caller's values (AGENTS.md §2.7).
+		gcCtx := context.WithoutCancel(ctx)
+		var err error
+		if tracked {
+			err = tracker.EndPlan(gcCtx, lease)
+		} else {
+			err = s.ContentStore.GC(gcCtx, nil)
+		}
+		if err != nil {
+			slog.Warn("single-agent lane: ContentStore GC failed", "err", err)
+		}
+	}
 }
 
 // authoredRun persists an authored plan's single-agent run and returns the
