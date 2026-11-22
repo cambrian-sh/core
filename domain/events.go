@@ -108,6 +108,13 @@ type TypedRowClocks struct {
 	// input, so no producer path can omit it (ADR-0161 X1). Zero only on a
 	// pre-ADR-0161 row whose evidence row is gone (unknown).
 	LearnedAt time.Time
+	// LogicalSource is the connected source the row came from: its evidence
+	// row's source_id ("ingress:odoo-sale-order", the ontology outbox's
+	// logical_source). SET BY THE STORE inside the insert and ignored on input
+	// (ENG-2651, migration 0092), so a writer cannot claim another source. ""
+	// when the row cites no evidence or its evidence was gone when 0092 ran
+	// (unknown).
+	LogicalSource string
 	// AppliedAt is when the row was written: its insert time (created_at).
 	// Set by the store; ignored on input.
 	AppliedAt time.Time

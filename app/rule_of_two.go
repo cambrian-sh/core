@@ -29,3 +29,12 @@ func ruleOfTwoGate(cfg config.RuleOfTwoConfig) (*domain.RuleOfTwoGate, error) {
 		KernelWriteEffects: cfg.VerbEffects(),
 	}, domain.NewProvenanceTracker(ttl, nil))
 }
+
+// sessionContentReader is KernelServices.SessionContent (ENG-2651): the gate's
+// tracker, or the untracked reader when the gate is off (never a typed nil).
+func sessionContentReader(g *domain.RuleOfTwoGate) domain.SessionContentReader {
+	if g == nil {
+		return domain.UntrackedSessionContent{}
+	}
+	return g
+}

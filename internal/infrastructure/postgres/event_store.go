@@ -107,8 +107,8 @@ func (s *PgEventStore) recordEventTx(ctx context.Context, tx pgx.Tx, ev domain.E
 	var gotID string
 	err = tx.QueryRow(ctx, `
 		INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, base_ref, source_revision_key, time_basis, decl_version, classification,
-			mapping_revision, source_revision, source_recorded_at, learned_at)
-		VALUES ($1,$2,$3,$4,$5::text::uuid,$6,$7,$8,$9,$10,$11,$12,$13,`+learnedAtExpr("$5::text::uuid")+`)
+			mapping_revision, source_revision, source_recorded_at, learned_at, logical_source)
+		VALUES ($1,$2,$3,$4,$5::text::uuid,$6,$7,$8,$9,$10,$11,$12,$13,`+learnedAtExpr("$5::text::uuid")+`,`+logicalSourceExpr("$5::text::uuid")+`)
 		ON CONFLICT `+objects.IdentityConflictTarget(false)+` DO NOTHING
 		RETURNING id`,
 		string(id), ns, ev.Type, ev.OccurredAt.UTC(), evidenceID, ident.base, ident.key, ev.TimeBasis,
@@ -187,10 +187,11 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 		INSERT INTO observations (namespace_id, entity_id, predicate, value_type,
 			value_date, value_number, value_text, value_entity_id,
 			location, occurred_at, confidence, evidence_id, base_ref, time_basis, decl_version, classification,
-			mapping_revision, source_revision, unit, source_recorded_at, learned_at, measurement, value_decimal, source_revision_key)
+			mapping_revision, source_revision, unit, source_recorded_at, learned_at, measurement, value_decimal, source_revision_key, logical_source)
 		SELECT $1::text, $2::text, $3::text, $4::text, $5::timestamptz, $6::double precision, $7::text, $8::text,
 			$9::text, $10::timestamptz, $11::double precision, $12::text::uuid, $13::text, $14::text, $15::bigint, $16::text[],
-			$18::integer, $19::text, $20::text, $21::timestamptz, `+learnedAtExpr("$12::text::uuid")+`, $22::jsonb, $23::numeric, $24::bytea
+			$18::integer, $19::text, $20::text, $21::timestamptz, `+learnedAtExpr("$12::text::uuid")+`, $22::jsonb, $23::numeric, $24::bytea,
+			`+logicalSourceExpr("$12::text::uuid")+`
 		FROM l
 		WHERE $4::text <> '`+domain.ValueTypeCleared+`' OR `+objects.ClearAdmissible("$1::text", "$2::text", "$3::text", "$12::text::uuid")+`
 		ON CONFLICT `+objects.IdentityConflictTarget(true)+` DO NOTHING`,
@@ -240,7 +241,7 @@ func (s *PgEventStore) recordObservationTx(ctx context.Context, tx pgx.Tx, ob do
 const observationColumns = `namespace_id, entity_id, predicate, value_type,
 	value_date, value_number, value_text, value_entity_id, value_decimal::text,
 	location, occurred_at, confidence, evidence_id::text AS evidence_id, base_ref, source_revision_key, time_basis, classification,
-	mapping_revision, source_revision, unit, source_recorded_at, learned_at, created_at, measurement`
+	mapping_revision, source_revision, unit, source_recorded_at, learned_at, created_at, measurement, logical_source`
 
 // learnedAtExpr is the learned_at a typed-row insert writes (ADR-0161 D5): the
 // cited evidence row's receipt time (evidence.ingested_at, "when WE received
@@ -252,6 +253,14 @@ const observationColumns = `namespace_id, entity_id, predicate, value_type,
 // statement's evidence-id parameter.
 func learnedAtExpr(evidenceParam string) string {
 	return `COALESCE((SELECT lev.ingested_at FROM evidence lev WHERE lev.id = ` + evidenceParam + `), now())`
+}
+
+// logicalSourceExpr is a typed row's logical_source at insert (ENG-2651,
+// migration 0092): the evidence's source_id, read in the same statement, so the
+// row records the connected source it came from whatever the writer says.
+// NULL without evidence (an unknown source to every reader).
+func logicalSourceExpr(evidenceParam string) string {
+	return `(SELECT lsev.source_id FROM evidence lsev WHERE lsev.id = ` + evidenceParam + `)`
 }
 
 // measurementArg validates an observation's measurement context (ADR-0161
@@ -362,10 +371,11 @@ func scanObservation(row pgx.Row) (*domain.Observation, error) {
 	var recorded, learned *time.Time
 	var applied time.Time
 	var measurement []byte
+	var logicalSource *string
 	if err := row.Scan(&ob.NamespaceID, &ob.EntityID, &ob.Predicate, &ob.Value.Type,
 		&date, &num, &text, &ent, &dec,
 		&ob.Location, &ob.OccurredAt, &ob.Confidence, &evidenceID, &base, &key, &ob.TimeBasis,
-		&ob.Classification, &rev, &srcRev, &unit, &recorded, &learned, &applied, &measurement); err != nil {
+		&ob.Classification, &rev, &srcRev, &unit, &recorded, &learned, &applied, &measurement, &logicalSource); err != nil {
 		return nil, err
 	}
 	id := domain.TypedRowIdentityOf(base, rev, key, srcRev)
@@ -376,6 +386,9 @@ func scanObservation(row pgx.Row) (*domain.Observation, error) {
 	}
 	ob.Measurement = m
 	scanClocks(&ob.TypedRowClocks, id, recorded, learned, applied)
+	if logicalSource != nil {
+		ob.LogicalSource = *logicalSource
+	}
 	if unit != nil {
 		ob.Unit = *unit
 	}
@@ -535,7 +548,7 @@ func eventColumnsOn(alias string) string {
 	return alias + ".id, " + alias + ".namespace_id, " + alias + ".event_type, " + alias + ".occurred_at, " +
 		alias + ".evidence_id::text, " + alias + ".base_ref, " + alias + ".source_revision_key, " + alias + ".time_basis, " + alias + ".classification, " +
 		alias + ".mapping_revision, " + alias + ".source_revision, " + alias + ".source_recorded_at, " +
-		alias + ".learned_at, " + alias + ".created_at"
+		alias + ".learned_at, " + alias + ".created_at, " + alias + ".logical_source"
 }
 
 // scanTypedEvent scans eventColumnsOn, after any leading columns the caller selected
@@ -549,14 +562,18 @@ func scanTypedEvent(rows pgx.Rows, lead ...any) (domain.Event, error) {
 	var key []byte
 	var recorded, learned *time.Time
 	var applied time.Time
+	var logicalSource *string
 	dest := append(lead, &id, &ev.NamespaceID, &ev.Type, &ev.OccurredAt, &evidenceID, &base, &key, &ev.TimeBasis,
-		&ev.Classification, &rev, &srcRev, &recorded, &learned, &applied)
+		&ev.Classification, &rev, &srcRev, &recorded, &learned, &applied, &logicalSource)
 	if err := rows.Scan(dest...); err != nil {
 		return domain.Event{}, err
 	}
 	ident := domain.TypedRowIdentityOf(base, rev, key, srcRev)
 	ev.SourceRef = ident.SourceRef()
 	scanClocks(&ev.TypedRowClocks, ident, recorded, learned, applied)
+	if logicalSource != nil {
+		ev.LogicalSource = *logicalSource
+	}
 	ev.Classification = rowClassificationRead(ev.Classification)
 	ev.ID = domain.EventID(id)
 	if evidenceID != nil {

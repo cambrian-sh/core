@@ -97,3 +97,6 @@ History of golden updates:
 - ENG-2498: `+ StepToolScope: *domain.StepToolLeases` (KernelServices, both goldens) — the step
   tool scope an ADR-0167 agent_form step binds its lease into; the tool executor's per-lease
   ceiling holds the step to its block's tools (owner decision 2026-11-22).
+- ENG-2651: `+ SessionContent: *domain.RuleOfTwoGate` (KernelServices, both goldens) — the reader of
+  what an agent session consumed, by connected source; the Rule-of-Two gate is now built before
+  plugin Build so plugins and the tool executor share its tracker.

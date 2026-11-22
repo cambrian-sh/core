@@ -17,6 +17,7 @@ import (
 	"github.com/cambrian-sh/core/internal/memory"
 	"github.com/cambrian-sh/core/internal/metabolism/backfill"
 	"github.com/cambrian-sh/core/internal/ratelimit"
+	subnetwork "github.com/cambrian-sh/core/internal/substrate/network"
 	"github.com/cambrian-sh/core/internal/substrate/operator"
 
 	"golang.org/x/sync/errgroup"
@@ -247,11 +248,15 @@ func serveGRPC(g *errgroup.Group, ctx context.Context, k *Kernel, operatorIDP do
 				grpc.ChainUnaryInterceptor(
 					authz.UnarySurfaceInterceptor(agentPlaneServices),
 					authz.UnaryAgentAuthInterceptor(agentAuth, agentPlaneServices),
+					// ENG-2651: an agent-plane premium call carries its caller's
+					// session and taint scope, so its reads are tracked.
+					subnetwork.UnaryAgentPlaneSessionInterceptor(k.Server, agentPlaneServices),
 					operator.UnaryAuthInterceptor(operatorIDP, agentPlaneServices, operator.MethodRoles(k.OperatorMethodRoles)),
 					ratelimit.UnaryInterceptor(planeLimiter)),
 				grpc.ChainStreamInterceptor(
 					authz.StreamSurfaceInterceptor(agentPlaneServices),
 					authz.StreamAgentAuthInterceptor(agentAuth, agentPlaneServices),
+					subnetwork.StreamAgentPlaneSessionInterceptor(k.Server, agentPlaneServices),
 					operator.StreamAuthInterceptor(operatorIDP, agentPlaneServices, operator.MethodRoles(k.OperatorMethodRoles)),
 					ratelimit.StreamInterceptor(planeLimiter)),
 				// The operator binary-ingest lane (IngestMemory) carries raw file bytes;

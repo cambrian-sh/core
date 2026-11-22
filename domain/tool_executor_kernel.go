@@ -72,7 +72,11 @@ func (e *ToolExecutor) runKernelTool(ctx context.Context, req ToolCallRequest, k
 			defer sc.Cleanup()
 		}
 	}
-	result, err := kt.Call(WithScope(ctx, eff), KernelToolCall{AgentID: req.AgentID, ArgsJSON: req.ArgsJSON,
+	// ENG-2651: the tool reports the connected sources of what it hands back
+	// through the call's report; a tool that reports nothing leaves its
+	// content unnamed (fail closed).
+	callCtx, sources := WithContentSourceReport(WithScope(ctx, eff))
+	result, err := kt.Call(callCtx, KernelToolCall{AgentID: req.AgentID, ArgsJSON: req.ArgsJSON,
 		SessionTokenID: req.SessionTokenID, Staged: staged})
 	// ENG-531: what a kernel tool hands back is content the session consumed,
 	// under the tool's own provenance (KernelToolSource; SourceTool otherwise).
@@ -81,7 +85,7 @@ func (e *ToolExecutor) runKernelTool(ctx context.Context, req ToolCallRequest, k
 		class = ks.ResultSource()
 	}
 	if !req.System {
-		e.observe(ctx, class, kt.Spec().AuthzTags())
+		e.ObserveConsumption(ctx, sources.Consumption(class, kt.Spec().AuthzTags()))
 	}
 	if err != nil {
 		return ToolCallResponse{Error: err.Error(), ArgHash: argHash, ResultHash: hashString(err.Error()), SourceClass: class}

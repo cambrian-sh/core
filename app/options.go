@@ -524,6 +524,16 @@ type KernelServices struct {
 	// nil in tests and kernels built without it.
 	Approvals *domain.AddressedHub
 
+	// SessionContent reads what the calling session has consumed: the source
+	// classes and the connected-source names of every item the kernel handed
+	// it — memory recalls, company records, objects, tool results (ENG-2651).
+	// The session is the kernel-resolved taint scope on the call's ctx (an
+	// ExecuteTool-dispatched published tool, an agent-plane gRPC call), never a
+	// request field, so an agent cannot declare its own inputs. Never nil from
+	// the kernel; an untracked answer (Tracked false) means the provenance is
+	// unknown. nil in a KernelServices{} built by a test.
+	SessionContent domain.SessionContentReader
+
 	// ActionRecords is the ONE durable action record (ADR-0154 D1; states of
 	// ADR-0169 D5): the record premium's action executor drives through
 	// proposed, approved, dispatched and on (ADR-0169 D13). The same Postgres

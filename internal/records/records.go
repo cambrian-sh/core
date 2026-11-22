@@ -200,6 +200,9 @@ func (t *tool) Call(ctx context.Context, call domain.KernelToolCall) ([]byte, er
 		// without one is a wiring fault, and the safe answer is nothing.
 		return nil, fmt.Errorf("%s: no read scope on this call; refusing rather than reading unscoped", ToolName)
 	}
+	// ENG-2651: a refusal hands back no record; every action below reports
+	// the sources of the rows it returns.
+	domain.ReportContentSources(ctx, false)
 	var a args
 	raw := call.ArgsJSON
 	if len(raw) == 0 {
@@ -267,6 +270,9 @@ func (t *tool) types(ctx context.Context, scope *domain.TagPredicate, a args) (m
 	if err != nil {
 		return nil, err
 	}
+	// Names over every readable record, from whatever source: the kernel
+	// names none of them (ENG-2651, fail closed).
+	domain.ReportContentSources(ctx, true)
 	return map[string]any{
 		"attributes":  nonNil(preds),
 		"event_types": nonNil(evTypes),
@@ -304,7 +310,9 @@ func (t *tool) find(ctx context.Context, scope *domain.TagPredicate, a args) (ma
 		ents = ents[:n]
 	}
 	rows := make([]map[string]any, 0, len(ents))
+	domain.ReportContentSources(ctx, false) // an empty listing carries nothing
 	for _, e := range ents {
+		domain.ReportContentSources(ctx, e.UnnamedSource, e.Sources...)
 		r := map[string]any{"id": e.ID, "attributes": nonNil(e.Predicates)}
 		if !e.LastSeen.IsZero() {
 			r["last_seen"] = e.LastSeen.UTC().Format(time.RFC3339)
@@ -335,6 +343,13 @@ func (t *tool) findObjects(ctx context.Context, scope *domain.TagPredicate, a ar
 	}
 	res, err := t.d.Objects.List(ctx, scope, q)
 	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(res.Rows))
+	for _, r := range res.Rows {
+		ids = append(ids, r.EntityID)
+	}
+	if err := t.reportEntitySources(ctx, scope, ids); err != nil {
 		return nil, err
 	}
 	rows := make([]map[string]any, 0, len(res.Rows))
@@ -405,6 +420,11 @@ func (t *tool) get(ctx context.Context, scope *domain.TagPredicate, a args) (map
 	if err != nil {
 		return nil, err
 	}
+	// ENG-2651: what get hands back (attributes, events, the object view,
+	// near ids) is reported by source; the object view's values come from
+	// the entity's observations and resolutions, reported through the
+	// catalog (a resolution names no source: unknown).
+	domain.ReportContentSources(ctx, false)
 	rec := map[string]any{"id": a.ID}
 	found := false
 	guarantee := ""
@@ -420,6 +440,7 @@ func (t *tool) get(ctx context.Context, scope *domain.TagPredicate, a args) (map
 			}
 			guarantee = res.Guarantee
 			for _, row := range res.Rows {
+				reportRowSource(ctx, row)
 				attrs = append(attrs, attribute(row))
 			}
 		}
@@ -443,6 +464,9 @@ func (t *tool) get(ctx context.Context, scope *domain.TagPredicate, a args) (map
 		v, err := t.d.Objects.Get(ctx, scope, "", a.ID)
 		switch {
 		case err == nil:
+			if err := t.reportEntitySources(ctx, scope, []string{a.ID}); err != nil {
+				return nil, err
+			}
 			rec["object"] = objectView(v)
 			found = true
 		case errors.Is(err, domain.ErrObjectNotFound), errors.Is(err, domain.ErrObjectsInvalid):
@@ -461,6 +485,7 @@ func (t *tool) get(ctx context.Context, scope *domain.TagPredicate, a args) (map
 		}
 		ids := make([]string, 0, len(near))
 		for _, e := range near {
+			domain.ReportContentSources(ctx, e.UnnamedSource, e.Sources...)
 			ids = append(ids, e.ID)
 		}
 		out["note"] = "no record with this id that you may see"
@@ -537,6 +562,17 @@ func (t *tool) getAsOf(ctx context.Context, scope *domain.TagPredicate, a args) 
 				"recorded yet, or it is not a kind of record with a dated history. Do not substitute today's value"}, nil
 	case err != nil:
 		return nil, err
+	}
+	// ENG-2651: the as-of view's values are reported by the source each
+	// names, plus the sources of the entity's rows through the catalog (an
+	// over-approximation: safe for the trust rule).
+	if err := t.reportEntitySources(ctx, scope, []string{a.ID}); err != nil {
+		return nil, err
+	}
+	for _, p := range v.Properties {
+		if p.Value.Type != "" {
+			domain.ReportContentSources(ctx, p.Source == "", p.Source)
+		}
 	}
 	rec := map[string]any{"id": a.ID, "kind": v.Kind}
 	props := map[string]any{}
@@ -630,18 +666,58 @@ func (t *tool) eventRows(ctx context.Context, scope *domain.TagPredicate, id, ev
 	if err != nil {
 		return nil, false, err
 	}
-	rows := make([]map[string]any, 0, len(res.Rows))
+	var kept []domain.QueryRow
 	for _, r := range res.Rows {
 		if evType != "" && !strings.EqualFold(fmt.Sprint(r["event_type"]), evType) {
 			continue
 		}
+		kept = append(kept, r)
+	}
+	truncated := len(kept) > n || len(res.Rows) == domain.MaxQueryLimit
+	if len(kept) > n {
+		kept = kept[len(kept)-n:]
+	}
+	domain.ReportContentSources(ctx, false)
+	rows := make([]map[string]any, 0, len(kept))
+	for _, r := range kept {
+		reportRowSource(ctx, r)
 		rows = append(rows, event(r))
 	}
-	truncated := len(rows) > n || len(res.Rows) == domain.MaxQueryLimit
-	if len(rows) > n {
-		rows = rows[len(rows)-n:]
-	}
 	return rows, truncated, nil
+}
+
+// ─── sources (ENG-2651) ──────────────────────────────────────────────────────
+
+// reportRowSource reports the connected source of one query-plane row: its
+// logical_source, or unknown when the row has none.
+func reportRowSource(ctx context.Context, row domain.QueryRow) {
+	src, _ := row["logical_source"].(string)
+	domain.ReportContentSources(ctx, src == "", src)
+}
+
+// reportEntitySources reports the sources of the rows behind ids (their
+// readable observations, events and resolutions, through the fenced catalog).
+// An id the catalog does not list is reported as unknown.
+func (t *tool) reportEntitySources(ctx context.Context, scope *domain.TagPredicate, ids []string) error {
+	domain.ReportContentSources(ctx, false)
+	if len(ids) == 0 {
+		return nil
+	}
+	ents, err := t.d.Plane.Catalog(scope).Entities(ctx, domain.EntityFilter{IDs: ids, Limit: len(ids), IncludeResolutions: true})
+	if err != nil {
+		return err
+	}
+	listed := make(map[string]bool, len(ents))
+	for _, e := range ents {
+		listed[e.ID] = true
+		domain.ReportContentSources(ctx, e.UnnamedSource, e.Sources...)
+	}
+	for _, id := range ids {
+		if !listed[id] {
+			domain.ReportContentSources(ctx, true)
+		}
+	}
+	return nil
 }
 
 // ─── rendering ───────────────────────────────────────────────────────────────
@@ -741,5 +817,7 @@ func nonNil(s []string) []string {
 }
 
 // ResultSource implements domain.KernelToolSource (ENG-531): company records are
-// what an ingress mapped from outside systems — ingested content.
+// what an ingress mapped from outside systems — ingested content. Each call
+// also reports the connected source of every row it hands back
+// (domain.ReportContentSources, ENG-2651).
 func (t *tool) ResultSource() domain.SourceClass { return domain.SourceIngested }

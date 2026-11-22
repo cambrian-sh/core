@@ -33,6 +33,21 @@ func (s *Server) withTaintScope(ctx context.Context, lease domain.LeaseID) conte
 	return domain.WithTaintScope(ctx, domain.NewTaintScope(scopeLease, b, sid, conv))
 }
 
+// AgentPlaneCallContext is what a premium agent-plane gRPC call (ADR-0118 D3)
+// gets from the kernel before its handler runs (ENG-2651): the caller's
+// session, beneficiary and conversation resolved from its lease header
+// (withCallerSession, the binding — never a request field) and the
+// Rule-of-Two taint scope, so the session's reads are tracked and a plugin
+// reading SessionContentReader sees the same session ExecuteTool and
+// QueryMemory marked.
+func (s *Server) AgentPlaneCallContext(ctx context.Context) context.Context {
+	if s == nil {
+		return ctx
+	}
+	ctx = s.withCallerSession(ctx)
+	return s.withTaintScope(ctx, callerLeaseID(ctx, nil))
+}
+
 // observeRecall reports a recall's results to the Rule-of-Two gate as content the
 // session consumed, each under its record's source class and tags, and returns
 // the class of each result (index-aligned) for the result metadata label. A no-op
@@ -44,7 +59,16 @@ func (s *Server) observeRecall(ctx context.Context, results []domain.SearchResul
 		tags := domain.RecordTagsOf(r.Document.Metadata)
 		classes[i] = domain.RecordSourceClass(r.Document.Metadata, tags)
 		if s.ToolExecutor != nil {
-			s.ToolExecutor.ObserveContent(ctx, classes[i], tags)
+			// ENG-2651: named by the connected source the enforcing writer
+			// stamped (provenance:source=source:<connector>:<id>); a record
+			// written by no source principal is unnamed.
+			c := domain.Consumption{Class: classes[i], SensitiveTags: tags}
+			if name := domain.RecordSourceName(tags); name != "" {
+				c.Sources = []string{name}
+			} else {
+				c.Unnamed = true
+			}
+			s.ToolExecutor.ObserveConsumption(ctx, c)
 		}
 	}
 	return classes

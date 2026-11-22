@@ -121,6 +121,7 @@ type kernelBuild struct {
 	deadLetterRetrier  *deadLetterRetrierHolder
 	principalDirectory *principalDirectoryHolder
 	runLedger          *runLedgerHolder
+	ruleOfTwo          *domain.RuleOfTwoGate // ENG-531/ENG-2651: built in buildPluginSeams
 	methodsLedger      *ledgerReaderHolder
 	sandboxedRun       sandboxedRun
 	ownedTurns         *ownedTurnRunner

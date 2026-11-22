@@ -309,6 +309,10 @@ func obsRow(ob *domain.Observation) domain.QueryRow {
 	if ob.Location != "" {
 		row["location"] = ob.Location
 	}
+	// The connected source the row came from (ENG-2651); absent = unknown.
+	if ob.LogicalSource != "" {
+		row["logical_source"] = ob.LogicalSource
+	}
 	// Which clock occurred_at is (ADR-0147 D8). Only when the writer said: an
 	// absent key means "not recorded", which is every row written before 0037.
 	if ob.TimeBasis != "" {
@@ -972,11 +976,15 @@ func (p *PgQueryPlane) eventsFor(ctx context.Context, q domain.KnowledgeQuery, s
 		for _, r := range ev.Roles {
 			roles[r.Role] = r.EntityID
 		}
-		out = append(out, domain.QueryRow{
+		row := domain.QueryRow{
 			"event_id": string(ev.ID), "event_type": ev.Type,
 			"occurred_at": ev.OccurredAt, "roles": roles,
 			"evidence_id": string(ev.EvidenceID),
-		})
+		}
+		if ev.LogicalSource != "" { // ENG-2651; absent = unknown
+			row["logical_source"] = ev.LogicalSource
+		}
+		out = append(out, row)
 		refs = append(refs, ev.SourceRef)
 	}
 	return out, p.markRetired(ctx, q, refs, out)

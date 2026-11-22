@@ -30,6 +30,15 @@ func (b *kernelBuild) buildPluginSeams() error {
 	watcher, toolApproval, pyPackages, knowledgeStore, onto := b.watcher, b.toolApproval, b.pyPackages, b.knowledgeStore, b.onto
 	// 9. ArtifactVault — built above, before the erasure worker (ADR-0157 D5.6).
 
+	// ENG-531 / ENG-2651: the Rule-of-Two gate and its provenance tracker are
+	// built here, before plugin Build, so KernelServices.SessionContent reads
+	// the same tracker the tool executor (built after Build) marks.
+	ruleOfTwo, err := ruleOfTwoGate(cfg.Execution.Tools.RuleOfTwo)
+	if err != nil {
+		return fmt.Errorf("tool executor: %w", err)
+	}
+	b.ruleOfTwo = ruleOfTwo
+
 	// 10. Server assembly — the consumer, not a producer
 	// ADR-0032: ReactiveEngineArgs wires the premium ReactiveEngine with real deps.
 	// ADR-0057: reactive signal receiver via injection (no build tags). OSS default
@@ -209,6 +218,8 @@ func (b *kernelBuild) buildKernelServices() {
 		DeliverProgress: progressOut.deliver,
 		WorkerConsent:   workerConsent,
 		Approvals:       toolApproval, // ADR-0142 D11
+		// ENG-2651: what the calling session consumed, by connected source.
+		SessionContent: sessionContentReader(b.ruleOfTwo),
 		// ADR-0154 / ADR-0169 D13: the one action record, for premium's executor.
 		ActionRecords: NewActionRecordStore(b.ctx, vec.Pool()),
 		// ADR-0169 D1 (ENG-2609): the declared action types the executor reads.

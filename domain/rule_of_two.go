@@ -103,11 +103,19 @@ func TaintScopeFromContext(ctx context.Context) TaintScope {
 type TaintState struct {
 	Sources       []SourceClass
 	SensitiveTags []string
+	// Named are the connected sources the content came from, by class
+	// (ENG-2651): sorted by class, then name.
+	Named []ConsumedSource
+	// Unnamed are the classes some of whose content the kernel could not
+	// name a source for (fail closed: such content is from an unknown source).
+	Unnamed []SourceClass
 }
 
 type taintEntry struct {
 	sources   map[SourceClass]bool
 	sensitive map[string]bool
+	named     map[ConsumedSource]bool
+	unnamed   map[SourceClass]bool
 	seen      time.Time
 }
 
@@ -138,10 +146,29 @@ func NewProvenanceTracker(ttl time.Duration, now func() time.Time) *ProvenanceTr
 const sweepEvery = 256
 
 // Mark records that the scope consumed content of class (and, when non-empty,
-// read records carrying sensitiveTags). A zero scope or an empty class with no
-// tags records nothing.
+// read records carrying sensitiveTags) whose source it cannot name: the class
+// is recorded as unnamed (ENG-2651, fail closed). A zero scope or an empty
+// class with no tags records nothing.
 func (t *ProvenanceTracker) Mark(scope TaintScope, class SourceClass, sensitiveTags []string) {
-	if t == nil || scope.IsZero() || (class == "" && len(sensitiveTags) == 0) {
+	t.Record(scope, Consumption{Class: class, SensitiveTags: sensitiveTags, Unnamed: class != ""})
+}
+
+// Consumption is one piece of content a session consumed: its class, the
+// sensitive tags of what it read, and the connected sources it came from
+// (ENG-2651). Unnamed says some of it came from a source the kernel could not
+// name; content with no Sources and Unnamed false carried nothing from a
+// source (an empty answer).
+type Consumption struct {
+	Class         SourceClass
+	SensitiveTags []string
+	Sources       []string
+	Unnamed       bool
+}
+
+// Record records c under every key of the scope. A zero scope, or an empty
+// class with no tags, records nothing.
+func (t *ProvenanceTracker) Record(scope TaintScope, c Consumption) {
+	if t == nil || scope.IsZero() || (c.Class == "" && len(c.SensitiveTags) == 0) {
 		return
 	}
 	t.mu.Lock()
@@ -150,13 +177,24 @@ func (t *ProvenanceTracker) Mark(scope TaintScope, class SourceClass, sensitiveT
 	for _, k := range scope.keys {
 		e := t.entries[k]
 		if e == nil || now.Sub(e.seen) > t.ttl {
-			e = &taintEntry{sources: map[SourceClass]bool{}, sensitive: map[string]bool{}}
+			e = &taintEntry{sources: map[SourceClass]bool{}, sensitive: map[string]bool{},
+				named: map[ConsumedSource]bool{}, unnamed: map[SourceClass]bool{}}
 			t.entries[k] = e
 		}
-		if class != "" {
-			e.sources[class] = true
+		if c.Class != "" {
+			e.sources[c.Class] = true
+			for _, n := range c.Sources {
+				if n = strings.TrimSpace(n); n != "" {
+					e.named[ConsumedSource{Class: c.Class, Name: n}] = true
+				} else {
+					e.unnamed[c.Class] = true // an empty name is no name
+				}
+			}
+			if c.Unnamed {
+				e.unnamed[c.Class] = true
+			}
 		}
-		for _, tag := range sensitiveTags {
+		for _, tag := range c.SensitiveTags {
 			e.sensitive[tag] = true
 		}
 		e.seen = now
@@ -181,6 +219,8 @@ func (t *ProvenanceTracker) State(scope TaintScope) TaintState {
 	now := t.now()
 	sources := map[SourceClass]bool{}
 	sensitive := map[string]bool{}
+	named := map[ConsumedSource]bool{}
+	unnamed := map[SourceClass]bool{}
 	for _, k := range scope.keys {
 		e := t.entries[k]
 		if e == nil || now.Sub(e.seen) > t.ttl {
@@ -192,13 +232,26 @@ func (t *ProvenanceTracker) State(scope TaintScope) TaintState {
 		for tag := range e.sensitive {
 			sensitive[tag] = true
 		}
+		for n := range e.named {
+			named[n] = true
+		}
+		for c := range e.unnamed {
+			unnamed[c] = true
+		}
 	}
 	var st TaintState
 	for _, c := range AllSourceClasses {
 		if sources[c] {
 			st.Sources = append(st.Sources, c)
 		}
+		if unnamed[c] {
+			st.Unnamed = append(st.Unnamed, c)
+		}
 	}
+	for n := range named {
+		st.Named = append(st.Named, n)
+	}
+	sortConsumedSources(st.Named)
 	for tag := range sensitive {
 		st.SensitiveTags = append(st.SensitiveTags, tag)
 	}
@@ -312,6 +365,25 @@ func (g *RuleOfTwoGate) Observe(scope TaintScope, class SourceClass, tags []stri
 		return
 	}
 	g.tracker.Mark(scope, class, g.sensitiveOf(tags))
+}
+
+// ObserveConsumption records c (its tags narrowed to the sensitive ones) with
+// the connected sources it names (ENG-2651).
+func (g *RuleOfTwoGate) ObserveConsumption(scope TaintScope, c Consumption) {
+	if g == nil {
+		return
+	}
+	c.SensitiveTags = g.sensitiveOf(c.SensitiveTags)
+	g.tracker.Record(scope, c)
+}
+
+// SessionContent implements SessionContentReader over the gate's tracker: what
+// the session on ctx (its taint scope) has consumed.
+func (g *RuleOfTwoGate) SessionContent(ctx context.Context) SessionContent {
+	if g == nil {
+		return SessionContent{}
+	}
+	return sessionContentOf(g.tracker, TaintScopeFromContext(ctx))
 }
 
 // State is what the scope has consumed (diagnostics and tests).

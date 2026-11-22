@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -148,6 +149,26 @@ type CatalogEntity struct {
 	ObservationCount int64
 	Predicates       []string
 	LastSeen         time.Time
+	// Sources are the connected sources of the readable rows behind the
+	// entry (ENG-2651), sorted; UnnamedSource says some row named none (a
+	// row without a logical source, a resolution) — an unknown source.
+	Sources       []string
+	UnnamedSource bool
+}
+
+// AddSources merges row source names into the entry: "" marks a row with no
+// nameable source. Exported for the catalog adapter (internal/infrastructure).
+func (e *CatalogEntity) AddSources(names []string) {
+	for _, n := range names {
+		if n == "" {
+			e.UnnamedSource = true
+			continue
+		}
+		if !slices.Contains(e.Sources, n) {
+			e.Sources = append(e.Sources, n)
+		}
+	}
+	slices.Sort(e.Sources)
 }
 
 // SubstrateOverview is the explore surface's summary, every figure over rows the

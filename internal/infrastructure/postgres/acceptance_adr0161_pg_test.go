@@ -380,7 +380,9 @@ func TestPg_A1_I6_MigrationBackfillsClocksWithoutGuessing(t *testing.T) {
 	// scratch schema predates ADR-0147 D17's identity parts (0078-0080), so the
 	// identity columns are read from source_ref as a whole base; only the
 	// clocks are checked here.
+	// It predates 0092's logical_source too (ENG-2651), read as NULL.
 	preD17Columns := strings.Replace(observationColumns, "base_ref, source_revision_key", "source_ref, NULL::bytea", 1)
+	preD17Columns = strings.Replace(preD17Columns, ", logical_source", ", NULL::text", 1)
 	for _, s := range seeds {
 		ob, err := scanObservation(pool.QueryRow(ctx, `SELECT `+preD17Columns+` FROM observations WHERE entity_id = $1`, s.entity))
 		if err != nil {

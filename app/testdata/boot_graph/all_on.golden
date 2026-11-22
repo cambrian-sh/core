@@ -312,6 +312,7 @@ SetProgressSink: func(domain.ProgressSink)
 DeliverProgress: func(context.Context, string, string, bool) error
 WorkerConsent: domain.consentView
 Approvals: *domain.AddressedHub
+SessionContent: *domain.RuleOfTwoGate
 ActionRecords: *postgres.PgActionRecordStore
 ActionTypes: *postgres.PgActionTypeStore
 SQL: *pgxpool.Pool

@@ -356,7 +356,8 @@ func (c pgCatalog) Entities(ctx context.Context, f domain.EntityFilter) ([]domai
 	}
 	var parts []string
 	if f.EventType != "" {
-		parts = append(parts, `SELECT er.entity_id, max(ev.occurred_at) AS last_seen
+		parts = append(parts, `SELECT er.entity_id, max(ev.occurred_at) AS last_seen,
+				array_agg(DISTINCT COALESCE(ev.logical_source, '')) AS srcs
 			FROM events ev JOIN event_roles er ON er.event_id = ev.id
 			WHERE ev.event_type = `+a.add(f.EventType)+idFilter("er.entity_id")+
 			a.inNamespace("ev.namespace_id")+
@@ -367,13 +368,15 @@ func (c pgCatalog) Entities(ctx context.Context, f domain.EntityFilter) ([]domai
 		if f.Predicate != "" {
 			pred = " AND o.predicate = " + a.add(f.Predicate)
 		}
-		parts = append(parts, `SELECT o.entity_id, max(o.occurred_at) AS last_seen
+		parts = append(parts, `SELECT o.entity_id, max(o.occurred_at) AS last_seen,
+				array_agg(DISTINCT COALESCE(o.logical_source, '')) AS srcs
 			FROM observations o WHERE TRUE`+pred+idFilter("o.entity_id")+
 			a.inNamespace("o.namespace_id")+
 			a.viaTypedRow(scope, "o.evidence_id", "o.classification")+notRetired("o")+`
 			GROUP BY o.entity_id`)
 		if f.IncludeResolutions && f.Predicate == "" {
-			parts = append(parts, `SELECT r.entity_id, max(r.system_from) AS last_seen
+			// A resolution's value names no connected source: unknown ('').
+			parts = append(parts, `SELECT r.entity_id, max(r.system_from) AS last_seen, ARRAY['']::text[] AS srcs
 				FROM resolutions r LEFT JOIN knowledge_items ki ON ki.id = r.item_id
 				WHERE r.system_to IS NULL`+idFilter("r.entity_id")+a.item(scope, "ki")+`
 				GROUP BY r.entity_id`)
@@ -381,7 +384,8 @@ func (c pgCatalog) Entities(ctx context.Context, f domain.EntityFilter) ([]domai
 	}
 	limit := boundLimit(f.Limit)
 	rows, err := c.plane.pool.Query(ctx, `
-		SELECT entity_id, max(last_seen) FROM (`+strings.Join(parts, " UNION ALL ")+`) u
+		SELECT entity_id, max(last_seen), array_agg(DISTINCT s) FROM (`+strings.Join(parts, " UNION ALL ")+`) u
+		CROSS JOIN LATERAL unnest(u.srcs) AS s
 		GROUP BY entity_id ORDER BY 2 DESC, 1 LIMIT `+a.add(limit), a.args...)
 	if err != nil {
 		return nil, fmt.Errorf("substrate catalog: entities: %w", err)
@@ -389,10 +393,12 @@ func (c pgCatalog) Entities(ctx context.Context, f domain.EntityFilter) ([]domai
 	var out []domain.CatalogEntity
 	for rows.Next() {
 		var e domain.CatalogEntity
-		if err := rows.Scan(&e.ID, &e.LastSeen); err != nil {
+		var srcs []string
+		if err := rows.Scan(&e.ID, &e.LastSeen, &srcs); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		e.AddSources(srcs)
 		out = append(out, e)
 	}
 	rows.Close()
@@ -410,7 +416,7 @@ func (c pgCatalog) Entities(ctx context.Context, f domain.EntityFilter) ([]domai
 	}
 	a = &sqlArgs{}
 	prow, err := c.plane.pool.Query(ctx, `
-		SELECT o.entity_id, count(*), array_agg(DISTINCT o.predicate)
+		SELECT o.entity_id, count(*), array_agg(DISTINCT o.predicate), array_agg(DISTINCT COALESCE(o.logical_source, ''))
 		FROM observations o WHERE o.entity_id = ANY(`+a.add(ids)+`)`+
 		a.inNamespace("o.namespace_id")+
 		a.viaTypedRow(scope, "o.evidence_id", "o.classification")+notRetired("o")+`
@@ -426,14 +432,15 @@ func (c pgCatalog) Entities(ctx context.Context, f domain.EntityFilter) ([]domai
 	for prow.Next() {
 		var id string
 		var n int64
-		var preds []string
-		if err := prow.Scan(&id, &n, &preds); err != nil {
+		var preds, srcs []string
+		if err := prow.Scan(&id, &n, &preds, &srcs); err != nil {
 			return nil, err
 		}
 		i, ok := byID[id]
 		if !ok {
 			continue
 		}
+		out[i].AddSources(srcs)
 		sort.Strings(preds)
 		if f.PredicateLimit > 0 && len(preds) > f.PredicateLimit {
 			preds = preds[:f.PredicateLimit]

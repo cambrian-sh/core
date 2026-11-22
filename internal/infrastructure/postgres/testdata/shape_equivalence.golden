@@ -1,17 +1,17 @@
 ## maintenance / point m1 temp
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
 ## maintenance / history m1 temp
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret occurred_at=T-6h0m0s predicate=temp value_number=1 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret occurred_at=T-5h0m0s predicate=temp value_number=2 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-4h0m0s predicate=temp value_number=3 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:alice occurred_at=T-3h0m0s predicate=temp value_number=4 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-6h0m0s predicate=temp value_number=1 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-5h0m0s predicate=temp value_number=2 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-4h0m0s predicate=temp value_number=3 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:alice logical_source=shapeq-src occurred_at=T-3h0m0s predicate=temp value_number=4 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
 ## maintenance / history m1 temp limit=2
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret occurred_at=T-6h0m0s predicate=temp value_number=1 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret occurred_at=T-5h0m0s predicate=temp value_number=2 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-6h0m0s predicate=temp value_number=1 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-5h0m0s predicate=temp value_number=2 value_type=number
 ## maintenance / aggregate m1 count
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
 aggregate=count entity_id=shapeq/m1 predicate=temp value=5
@@ -20,15 +20,15 @@ closure_size=0 guarantee="exact over stored data; identity and coverage epistemi
 aggregate=avg entity_id=shapeq/m1 predicate=temp value=3
 ## maintenance / events c1
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-event_id=E:e1 event_type=shapeq_e1 evidence_id=EV:secret occurred_at=T-6h0m0s roles={customer=shapeq/c1,order=shapeq/o1,}
-event_id=E:e2 event_type=shapeq_e2 evidence_id=EV:secret occurred_at=T-5h0m0s roles={customer=shapeq/c1,order=shapeq/o2,}
-event_id=E:e3 event_type=shapeq_e3 evidence_id=EV:pub occurred_at=T-4h0m0s roles={agent=shapeq/a1,customer=shapeq/c1,order=shapeq/o3,}
-event_id=E:e4 event_type=shapeq_e4 evidence_id=EV:alice occurred_at=T-3h0m0s roles={customer=shapeq/c1,order=shapeq/o4,}
-event_id=E:e5 event_type=shapeq_e5 evidence_id=EV:pub occurred_at=T-2h0m0s roles={customer=shapeq/c1,shipment=shapeq/s1,}
+event_id=E:e1 event_type=shapeq_e1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-6h0m0s roles={customer=shapeq/c1,order=shapeq/o1,}
+event_id=E:e2 event_type=shapeq_e2 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-5h0m0s roles={customer=shapeq/c1,order=shapeq/o2,}
+event_id=E:e3 event_type=shapeq_e3 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-4h0m0s roles={agent=shapeq/a1,customer=shapeq/c1,order=shapeq/o3,}
+event_id=E:e4 event_type=shapeq_e4 evidence_id=EV:alice logical_source=shapeq-src occurred_at=T-3h0m0s roles={customer=shapeq/c1,order=shapeq/o4,}
+event_id=E:e5 event_type=shapeq_e5 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s roles={customer=shapeq/c1,shipment=shapeq/s1,}
 ## maintenance / events c1 limit=2
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-event_id=E:e1 event_type=shapeq_e1 evidence_id=EV:secret occurred_at=T-6h0m0s roles={customer=shapeq/c1,order=shapeq/o1,}
-event_id=E:e2 event_type=shapeq_e2 evidence_id=EV:secret occurred_at=T-5h0m0s roles={customer=shapeq/c1,order=shapeq/o2,}
+event_id=E:e1 event_type=shapeq_e1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-6h0m0s roles={customer=shapeq/c1,order=shapeq/o1,}
+event_id=E:e2 event_type=shapeq_e2 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-5h0m0s roles={customer=shapeq/c1,order=shapeq/o2,}
 ## maintenance / traverse c1 hops=3
 closure_size=0 guarantee="exact over stored edges; entity links epistemically uncertain"
 event_type=shapeq_e1 from=shapeq/c1 hop=1 role=order to=shapeq/o1 via_event=E:e1
@@ -90,13 +90,13 @@ asserted_at=T4m0s asserted_by=test confidence=1 evidence_id=EV:secret family=lin
 asserted_at=T3m0s asserted_by=test confidence=1 evidence_id=EV:secret family=lineage from_ref=entity:shapeq/c1 link_id=shapeq-out-sec1 mechanism=reference producer=shapeq@1 relation=shapeq_cites row=link source_ref=shapeq-out-sec1 state=confirmed to_ref=event:E:e1
 ## system / point m1 temp
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
 ## system / history m1 temp
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret occurred_at=T-6h0m0s predicate=temp value_number=1 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret occurred_at=T-5h0m0s predicate=temp value_number=2 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-4h0m0s predicate=temp value_number=3 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-6h0m0s predicate=temp value_number=1 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-5h0m0s predicate=temp value_number=2 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-4h0m0s predicate=temp value_number=3 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
 ## system / aggregate m1 count
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
 aggregate=count entity_id=shapeq/m1 predicate=temp value=4
@@ -105,10 +105,10 @@ closure_size=0 guarantee="exact over stored data; identity and coverage epistemi
 aggregate=avg entity_id=shapeq/m1 predicate=temp value=2.75
 ## system / events c1
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-event_id=E:e1 event_type=shapeq_e1 evidence_id=EV:secret occurred_at=T-6h0m0s roles={customer=shapeq/c1,order=shapeq/o1,}
-event_id=E:e2 event_type=shapeq_e2 evidence_id=EV:secret occurred_at=T-5h0m0s roles={customer=shapeq/c1,order=shapeq/o2,}
-event_id=E:e3 event_type=shapeq_e3 evidence_id=EV:pub occurred_at=T-4h0m0s roles={agent=shapeq/a1,customer=shapeq/c1,order=shapeq/o3,}
-event_id=E:e5 event_type=shapeq_e5 evidence_id=EV:pub occurred_at=T-2h0m0s roles={customer=shapeq/c1,shipment=shapeq/s1,}
+event_id=E:e1 event_type=shapeq_e1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-6h0m0s roles={customer=shapeq/c1,order=shapeq/o1,}
+event_id=E:e2 event_type=shapeq_e2 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-5h0m0s roles={customer=shapeq/c1,order=shapeq/o2,}
+event_id=E:e3 event_type=shapeq_e3 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-4h0m0s roles={agent=shapeq/a1,customer=shapeq/c1,order=shapeq/o3,}
+event_id=E:e5 event_type=shapeq_e5 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s roles={customer=shapeq/c1,shipment=shapeq/s1,}
 ## system / traverse c1 hops=3
 closure_size=0 guarantee="exact over stored edges; entity links epistemically uncertain"
 event_type=shapeq_e1 from=shapeq/c1 hop=1 role=order to=shapeq/o1 via_event=E:e1
@@ -156,14 +156,14 @@ asserted_at=T7m0s asserted_by=test confidence=1 direction=incoming evidence_id=E
 asserted_at=T5m0s asserted_by=test confidence=1 direction=incoming evidence_id=EV:pub family=lineage from_ref=event:E:e3 link_id=shapeq-in-pub1 mechanism=reference producer=shapeq@1 relation=shapeq_cites row=link source_ref=shapeq-in-pub1 state=confirmed to_ref=entity:shapeq/c1
 ## alice / point m1 temp
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
 ## alice / history m1 temp
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret occurred_at=T-6h0m0s predicate=temp value_number=1 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret occurred_at=T-5h0m0s predicate=temp value_number=2 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-4h0m0s predicate=temp value_number=3 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:alice occurred_at=T-3h0m0s predicate=temp value_number=4 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-6h0m0s predicate=temp value_number=1 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-5h0m0s predicate=temp value_number=2 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-4h0m0s predicate=temp value_number=3 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:alice logical_source=shapeq-src occurred_at=T-3h0m0s predicate=temp value_number=4 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
 ## alice / aggregate m1 count
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
 aggregate=count entity_id=shapeq/m1 predicate=temp value=5
@@ -172,11 +172,11 @@ closure_size=0 guarantee="exact over stored data; identity and coverage epistemi
 aggregate=avg entity_id=shapeq/m1 predicate=temp value=3
 ## alice / events c1
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-event_id=E:e1 event_type=shapeq_e1 evidence_id=EV:secret occurred_at=T-6h0m0s roles={customer=shapeq/c1,order=shapeq/o1,}
-event_id=E:e2 event_type=shapeq_e2 evidence_id=EV:secret occurred_at=T-5h0m0s roles={customer=shapeq/c1,order=shapeq/o2,}
-event_id=E:e3 event_type=shapeq_e3 evidence_id=EV:pub occurred_at=T-4h0m0s roles={agent=shapeq/a1,customer=shapeq/c1,order=shapeq/o3,}
-event_id=E:e4 event_type=shapeq_e4 evidence_id=EV:alice occurred_at=T-3h0m0s roles={customer=shapeq/c1,order=shapeq/o4,}
-event_id=E:e5 event_type=shapeq_e5 evidence_id=EV:pub occurred_at=T-2h0m0s roles={customer=shapeq/c1,shipment=shapeq/s1,}
+event_id=E:e1 event_type=shapeq_e1 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-6h0m0s roles={customer=shapeq/c1,order=shapeq/o1,}
+event_id=E:e2 event_type=shapeq_e2 evidence_id=EV:secret logical_source=shapeq-src occurred_at=T-5h0m0s roles={customer=shapeq/c1,order=shapeq/o2,}
+event_id=E:e3 event_type=shapeq_e3 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-4h0m0s roles={agent=shapeq/a1,customer=shapeq/c1,order=shapeq/o3,}
+event_id=E:e4 event_type=shapeq_e4 evidence_id=EV:alice logical_source=shapeq-src occurred_at=T-3h0m0s roles={customer=shapeq/c1,order=shapeq/o4,}
+event_id=E:e5 event_type=shapeq_e5 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s roles={customer=shapeq/c1,shipment=shapeq/s1,}
 ## alice / traverse c1 hops=3
 closure_size=0 guarantee="exact over stored edges; entity links epistemically uncertain"
 event_type=shapeq_e1 from=shapeq/c1 hop=1 role=order to=shapeq/o1 via_event=E:e1
@@ -229,11 +229,11 @@ asserted_at=T6m0s asserted_by=test confidence=1 direction=incoming evidence_id=E
 asserted_at=T5m0s asserted_by=test confidence=1 direction=incoming evidence_id=EV:pub family=lineage from_ref=event:E:e3 link_id=shapeq-in-pub1 mechanism=reference producer=shapeq@1 relation=shapeq_cites row=link source_ref=shapeq-in-pub1 state=confirmed to_ref=entity:shapeq/c1
 ## mail-not-secret / point m1 temp
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
 ## mail-not-secret / history m1 temp
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-4h0m0s predicate=temp value_number=3 value_type=number
-confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-4h0m0s predicate=temp value_number=3 value_type=number
+confidence=1 entity_id=shapeq/m1 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s predicate=temp value_number=5 value_type=number
 ## mail-not-secret / aggregate m1 count
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
 aggregate=count entity_id=shapeq/m1 predicate=temp value=2
@@ -242,8 +242,8 @@ closure_size=0 guarantee="exact over stored data; identity and coverage epistemi
 aggregate=avg entity_id=shapeq/m1 predicate=temp value=4
 ## mail-not-secret / events c1
 closure_size=0 guarantee="exact over stored data; identity and coverage epistemically uncertain"
-event_id=E:e3 event_type=shapeq_e3 evidence_id=EV:pub occurred_at=T-4h0m0s roles={agent=shapeq/a1,customer=shapeq/c1,order=shapeq/o3,}
-event_id=E:e5 event_type=shapeq_e5 evidence_id=EV:pub occurred_at=T-2h0m0s roles={customer=shapeq/c1,shipment=shapeq/s1,}
+event_id=E:e3 event_type=shapeq_e3 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-4h0m0s roles={agent=shapeq/a1,customer=shapeq/c1,order=shapeq/o3,}
+event_id=E:e5 event_type=shapeq_e5 evidence_id=EV:pub logical_source=shapeq-src occurred_at=T-2h0m0s roles={customer=shapeq/c1,shipment=shapeq/s1,}
 ## mail-not-secret / traverse c1 hops=3
 closure_size=0 guarantee="exact over stored edges; entity links epistemically uncertain"
 event_type=shapeq_e3 from=shapeq/c1 hop=1 role=agent to=shapeq/a1 via_event=E:e3

@@ -259,9 +259,9 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 		var newIDs []string
 		evRowsOut, err := tx.Query(ctx, `
 			INSERT INTO events (id, namespace_id, event_type, occurred_at, evidence_id, base_ref, source_revision_key, time_basis, decl_version, classification,
-				mapping_revision, source_revision, source_recorded_at, learned_at)
+				mapping_revision, source_revision, source_recorded_at, learned_at, logical_source)
 			SELECT b.id, b.namespace_id, b.event_type, b.occurred_at, b.evidence_id::uuid, b.base_ref, b.source_revision_key, b.time_basis, b.decl_version, b.classification,
-				b.mapping_revision, b.source_revision, b.source_recorded_at, `+learnedAtExpr("b.evidence_id::uuid")+`
+				b.mapping_revision, b.source_revision, b.source_recorded_at, `+learnedAtExpr("b.evidence_id::uuid")+`, `+logicalSourceExpr("b.evidence_id::uuid")+`
 			FROM cambrian_bulk_events b ORDER BY b.ord
 			ON CONFLICT `+objects.IdentityConflictTarget(false)+` DO NOTHING
 			RETURNING id`)
@@ -297,12 +297,12 @@ func (s *PgEventStore) mergeTypedRowsTx(ctx context.Context, tx pgx.Tx, rows []d
 			INSERT INTO observations (namespace_id, entity_id, predicate, value_type,
 				value_date, value_number, value_text, value_entity_id,
 				location, occurred_at, confidence, evidence_id, base_ref, source_revision_key, time_basis, decl_version, classification,
-				mapping_revision, source_revision, unit, source_recorded_at, learned_at, measurement, value_decimal)
+				mapping_revision, source_revision, unit, source_recorded_at, learned_at, measurement, value_decimal, logical_source)
 			SELECT b.namespace_id, b.entity_id, b.predicate, b.value_type,
 				b.value_date, b.value_number, b.value_text, b.value_entity_id,
 				b.location, b.occurred_at, b.confidence, b.evidence_id::uuid, b.base_ref, b.source_revision_key, b.time_basis, b.decl_version, b.classification,
 				b.mapping_revision, b.source_revision, b.unit, b.source_recorded_at, `+learnedAtExpr("b.evidence_id::uuid")+`, b.measurement,
-				b.value_decimal::numeric
+				b.value_decimal::numeric, `+logicalSourceExpr("b.evidence_id::uuid")+`
 			FROM cambrian_bulk_observations b ORDER BY b.ord
 			ON CONFLICT `+objects.IdentityConflictTarget(true)+` DO NOTHING
 			RETURNING namespace_id, entity_id, base_ref, mapping_revision, source_revision_key, source_revision, occurred_at`)

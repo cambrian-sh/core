@@ -176,11 +176,29 @@ func (e *ToolExecutor) ObserveContent(ctx context.Context, class SourceClass, ta
 	e.observe(ctx, class, tags)
 }
 
+// ObserveConsumption reports content a session consumed with the connected
+// sources it came from (ENG-2651): a recall names each record's source.
+func (e *ToolExecutor) ObserveConsumption(ctx context.Context, c Consumption) {
+	if e == nil || e.ruleOfTwo == nil {
+		return
+	}
+	e.ruleOfTwo.ObserveConsumption(TaintScopeFromContext(ctx), c)
+}
+
 func (e *ToolExecutor) observe(ctx context.Context, class SourceClass, tags []string) {
 	if e == nil || e.ruleOfTwo == nil {
 		return
 	}
 	e.ruleOfTwo.Observe(TaintScopeFromContext(ctx), class, tags)
+}
+
+// SessionContent is the reader of what a session consumed (ENG-2651): the
+// Rule-of-Two gate's tracker, or an untracked reader when the gate is off.
+func (e *ToolExecutor) SessionContent() SessionContentReader {
+	if e == nil || e.ruleOfTwo == nil {
+		return UntrackedSessionContent{}
+	}
+	return e.ruleOfTwo
 }
 
 // grantedTags returns the classification tags of every tool agentID holds a

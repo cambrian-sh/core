@@ -358,10 +358,9 @@ func (b *kernelBuild) buildToolExecutor() error {
 	}
 	// ENG-531: the Rule-of-Two gate, read from execution.tools.rule_of_two
 	// (default on) and handed to the constructor like every other control.
-	ruleOfTwo, err := ruleOfTwoGate(cfg.Execution.Tools.RuleOfTwo)
-	if err != nil {
-		return fmt.Errorf("tool executor: %w", err)
-	}
+	// Built before plugin Build (buildPluginSeams), so the plugins' session
+	// content reader and this executor share one tracker (ENG-2651).
+	ruleOfTwo := b.ruleOfTwo
 	toolControls := execLeases.controls(evidenceToolControls(cfg.Execution, actionRecords, domain.ToolExecutorControls{
 		Registry: toolReg,
 		Grants:   toolGrants,

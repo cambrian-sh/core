@@ -579,7 +579,8 @@ func (e *ToolExecutor) dispatchStage(ctx context.Context, c *toolCall) ([]byte, 
 	// and its answer is the provenance fact.
 	c.resultClass = ToolResultSourceClass(tool)
 	if !req.System {
-		e.observe(ctx, c.resultClass, tool.AuthzTags())
+		// ENG-2651: a tool's answer is named by the tool that gave it.
+		e.ObserveConsumption(ctx, Consumption{Class: c.resultClass, SensitiveTags: tool.AuthzTags(), Sources: []string{tool.Name}})
 	}
 	if err != nil {
 		return nil, e.failedCall(ctx, c, err, priced, pricing, holdID), true
