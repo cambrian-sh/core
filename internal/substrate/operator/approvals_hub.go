@@ -163,6 +163,12 @@ func (s *Service) AnswerApproval(ctx context.Context, req *pb.AnswerApprovalOpRe
 		return resp, nil
 	}
 	resp.Ok = true
+	if domain.ApprovalEffectFailed(res) {
+		// The answer is recorded (ok), but what it approved did not apply —
+		// e.g. a knowledge review whose batch commit was refused. The person
+		// who answered is told why in the same response (ENG-2682).
+		resp.Refusal = res.Detail
+	}
 	return resp, nil
 }
 

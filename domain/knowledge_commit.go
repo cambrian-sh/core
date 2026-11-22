@@ -95,6 +95,14 @@ type KnowledgeCommitDecision struct {
 	// recorded rejection (its source ref ends ":rejected"); a reject without Set
 	// commits nothing. What the values mean is the kind's data, not the bridge's.
 	Set []StatementValue `json:"set,omitempty"`
+	// Through are values of a state the item passes through first: the commit
+	// writes them over the candidate's values as one committed item, then the
+	// decision's item just after it, in the same transaction. A kind whose
+	// lifecycle reopens a decided item only through an intermediate state (a
+	// changed row returns to review, ADR-0166 D6 and U2) is decided in one
+	// review this way (ENG-2619). Only a decision that commits an item carries
+	// Through; what the values mean is the kind's data, not the bridge's.
+	Through []StatementValue `json:"through,omitempty"`
 }
 
 // OverlayValues is base with every value of set written over it: a value of

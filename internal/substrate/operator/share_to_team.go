@@ -105,7 +105,7 @@ func (s *Service) ShareToTeam(ctx context.Context, req *pb.ShareToTeamOpRequest)
 	resp.ApprovalId = it.ID
 	cur, _ := s.hitl.Get(ctx, it.ID)
 	switch {
-	case cur.State == domain.ApprovalApproved && strings.HasPrefix(cur.Detail, "approved, but applying it failed"):
+	case domain.ApprovalEffectFailed(cur):
 		return nil, status.Error(codes.Internal, cur.Detail)
 	case cur.State == domain.ApprovalApproved:
 		resp.State, resp.Tags = "shared", planned

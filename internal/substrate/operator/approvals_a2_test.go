@@ -2,6 +2,8 @@ package operator_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -242,5 +244,29 @@ func TestWatchMyApprovals_StreamsResolutions(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatal("no resolution streamed")
 		}
+	}
+}
+
+// ENG-2682: an approved item whose effect fails tells the person who answered
+// (an operator, the default route) in the same response — ok (recorded), state approved, and the
+// refusal naming why the effect did not apply.
+func TestAnswerApproval_FailedEffectReachesTheAnswerer(t *testing.T) {
+	t.Parallel()
+	svc, hub, _ := hubService(t)
+	const kind = "eng2682_effect"
+	hub.HandleKind(kind, func(context.Context, domain.ApprovalItem) error {
+		return errors.New("batch commit refused: lifecycle transition not declared")
+	})
+	it, err := hub.Raise(context.Background(), domain.ApprovalRequest{Kind: kind, ActionClass: kind, ToolName: "knowledge_commit",
+		Beneficiary: domain.UserPrincipal("bob")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := svc.AnswerApproval(opCtx(), &pb.AnswerApprovalOpRequest{CommandId: "c1", Reason: "ok", Id: it.ID, Approve: true})
+	if err != nil || !resp.GetOk() || resp.GetState() != "approved" {
+		t.Fatalf("the answer is recorded: %+v %v", resp, err)
+	}
+	if !strings.HasPrefix(resp.GetRefusal(), domain.ApprovalEffectFailedPrefix) || !strings.Contains(resp.GetRefusal(), "lifecycle transition not declared") {
+		t.Fatalf("the failed effect is not shown to the answerer: %q", resp.GetRefusal())
 	}
 }

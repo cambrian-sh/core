@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cambrian-sh/core/domain"
 	"github.com/cambrian-sh/core/internal/authz"
@@ -34,6 +35,12 @@ import (
 // unless it carries Set values, which make it a recorded rejection. A
 // decision's Set values are written over the committed item's values for any
 // action (the state the kind's lifecycle commits it as, an annotation).
+//
+// A decision's Through values are a state the item passes through first: the
+// handler commits the candidate with them written over its values, then the
+// decision's item asserted one microsecond later, both in the batch's one
+// transaction, so the kind's lifecycle sees each step and the history shows
+// the passage (ENG-2619: a decided item whose row changed returns to review).
 //
 // A candidate an applied review of the same set already decided is refused
 // with a *domain.KnowledgeSetReviewedError naming that review and who answered
@@ -88,9 +95,17 @@ func (s *Service) RequestBatchCommit(ctx context.Context, by, forPerson domain.P
 		if err := s.notReviewed(ctx, ns, r.SetID, d.Candidate); err != nil {
 			return domain.ApprovalItem{}, err
 		}
-		for _, v := range d.Set {
+		for _, v := range append(append([]domain.StatementValue(nil), d.Set...), d.Through...) {
 			if strings.TrimSpace(v.Predicate) == "" {
-				return domain.ApprovalItem{}, fmt.Errorf("%w: a set value of %s names no predicate", ErrNotProposable, d.Candidate)
+				return domain.ApprovalItem{}, fmt.Errorf("%w: a set or through value of %s names no predicate", ErrNotProposable, d.Candidate)
+			}
+		}
+		if len(d.Through) > 0 {
+			if d.Action == domain.KnowledgeCommitReject && len(d.Set) == 0 {
+				return domain.ApprovalItem{}, fmt.Errorf("%w: %s passes through a state but its reject commits nothing", ErrNotProposable, d.Candidate)
+			}
+			if err := s.kinds.KindsFor(cand.NamespaceID).ValidateValues(cand.Kind, domain.OverlayValues(cand.Values, d.Through)); err != nil {
+				return domain.ApprovalItem{}, fmt.Errorf("knowledge batch: the state %s passes through: %w", d.Candidate, err)
 			}
 		}
 		if nsOf(cand.NamespaceID) != ns {
@@ -310,6 +325,21 @@ func (s *Service) applyBatch(ctx context.Context, it domain.ApprovalItem) error 
 			committed.SourceRef += ":rejected"
 		} else {
 			kept++
+		}
+		if len(d.Through) > 0 {
+			// The state the item passes through first, committed just before
+			// the decision in the same transaction (PutItems keeps the order of
+			// items of one key); the decision is asserted one microsecond later
+			// (Postgres timestamp resolution) so it is the latest assertion.
+			through := committed
+			through.Values = domain.OverlayValues(committed.Values, d.Through)
+			through.SourceRef += ":through"
+			if !spec.Designated.Eligible(through) {
+				return fail(fmt.Errorf("approver %s is not a designated actor of kind %q and the kind does not admit approved commits",
+					approver, cand.Kind))
+			}
+			items = append(items, through)
+			committed.AssertedAt = committed.AssertedAt.Add(time.Microsecond)
 		}
 		committed.Values = domain.OverlayValues(committed.Values, d.Set)
 		if !spec.Designated.Eligible(committed) {

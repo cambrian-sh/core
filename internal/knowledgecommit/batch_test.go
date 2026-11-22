@@ -331,3 +331,86 @@ func TestBatch_SetValuesAndAlreadyReviewed(t *testing.T) {
 		t.Fatalf("a refused review committed something: %d", n)
 	}
 }
+
+// ENG-2619 (owner option b): a decision's Through values are committed first,
+// as their own item, and the decision just after it in the same PutItems call,
+// so a lifecycle that reopens a decided item only through an intermediate
+// state is decided in one review. Through on a reject that commits nothing,
+// and a Through value the kind refuses, are refused at request time.
+func TestBatch_ThroughCommitsTheIntermediateStateFirst(t *testing.T) {
+	f := newBatchFixture(t)
+	ctx := context.Background()
+	ids := f.proposeSet(t, 2)
+	openV := []domain.StatementValue{{Predicate: "status", Type: "text", Text: "open"}}
+	closed := []domain.StatementValue{{Predicate: "status", Type: "text", Text: "closed"}}
+	for name, d := range map[string]domain.KnowledgeCommitDecision{
+		"through on a bare reject":  {Candidate: ids[0], Action: reject, Through: openV},
+		"through outside the enum":  {Candidate: ids[0], Action: keep, Set: closed, Through: []domain.StatementValue{{Predicate: "status", Type: "text", Text: "maybe"}}},
+		"through without predicate": {Candidate: ids[0], Action: keep, Through: []domain.StatementValue{{Type: "text", Text: "open"}}},
+	} {
+		if _, err := f.svc.RequestBatchCommit(ctx, scout, alice, BatchReview{SetID: "fmea-t", Decisions: []domain.KnowledgeCommitDecision{d}}, ""); err == nil {
+			t.Fatalf("%s: admitted", name)
+		}
+	}
+	var order []domain.KnowledgeItem
+	f.store.failOn = func(it domain.KnowledgeItem) error { order = append(order, it); return nil }
+	ap, err := f.svc.RequestBatchCommit(ctx, scout, alice, BatchReview{SetID: "fmea-t", Decisions: []domain.KnowledgeCommitDecision{
+		{Candidate: ids[0], Action: reject, Set: closed, Through: openV},
+		{Candidate: ids[1], Action: keep, Set: closed},
+	}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.hub.Answer(ctx, ap.ID, domain.ApprovalAnswer{Approved: true, By: domain.Approver{Principal: alice}})
+	if err != nil || domain.ApprovalEffectFailed(res) {
+		t.Fatalf("answer: %v (%s)", err, res.Detail)
+	}
+	if len(order) != 3 {
+		t.Fatalf("PutItems got %d items, want the through state, the rejection and the kept item", len(order))
+	}
+	through, decided := order[0], order[1]
+	if through.EntityID != "case/1" || through.Values[0].Text != "open" || refSuffix(through, ap.ID) != string(ids[0])+":rejected:through" {
+		t.Fatalf("through item = %+v", through)
+	}
+	if decided.EntityID != "case/1" || decided.Values[0].Text != "closed" || refSuffix(decided, ap.ID) != string(ids[0])+":rejected" {
+		t.Fatalf("decision item = %+v", decided)
+	}
+	if !decided.AssertedAt.Equal(through.AssertedAt.Add(time.Microsecond)) || through.AssertedBy != "user:alice" || decided.AssertedBy != "user:alice" {
+		t.Fatalf("the decision must be asserted one microsecond after the through state by the reviewer: %v / %v", through.AssertedAt, decided.AssertedAt)
+	}
+	if kept := order[2]; kept.EntityID != "case/2" || !kept.AssertedAt.Equal(through.AssertedAt) {
+		t.Fatalf("a decision without Through is committed as before: %+v", kept)
+	}
+}
+
+// ENG-2682: a refused batch commit reaches the person who approved — the
+// answer returns the item marked approved-but-failed with the reason — and
+// the batch ends failed, nothing committed.
+func TestBatch_RefusedCommitIsVisibleInTheAnswer(t *testing.T) {
+	f := newBatchFixture(t)
+	ctx := context.Background()
+	ids := f.proposeSet(t, 1)
+	f.store.failOn = func(domain.KnowledgeItem) error { return errors.New("lifecycle refused the transition") }
+	ap, err := f.svc.RequestBatchCommit(ctx, scout, alice, review("fmea-r", ids, keep), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.hub.Answer(ctx, ap.ID, domain.ApprovalAnswer{Approved: true, By: domain.Approver{Principal: alice}})
+	if err != nil {
+		t.Fatalf("the answer is recorded: %v", err)
+	}
+	if !domain.ApprovalEffectFailed(res) || !strings.Contains(res.Detail, "lifecycle refused the transition") {
+		t.Fatalf("the answer does not show the refused commit: state %s, detail %q", res.State, res.Detail)
+	}
+	stored, err := f.hub.Get(ctx, ap.ID)
+	if err != nil || stored.Detail != res.Detail {
+		t.Fatalf("the stored item does not carry the failure: %v %q", err, stored.Detail)
+	}
+	b, err := f.store.GetBatch(ctx, ap.Object)
+	if err != nil || b.State != domain.KnowledgeBatchFailed || !strings.Contains(b.Detail, "lifecycle refused the transition") {
+		t.Fatalf("batch = %+v, %v", b, err)
+	}
+	if n := len(f.store.commits()); n != 0 {
+		t.Fatalf("a refused batch committed %d items", n)
+	}
+}

@@ -1011,7 +1011,10 @@ func (h *AddressedHub) Answer(ctx context.Context, id string, ans ApprovalAnswer
 		"state", string(it.State), "by", it.ResolvedBy, "class", it.ActionClass)
 	h.finish(ctx, it)
 	if it.Async && it.State == ApprovalApproved {
-		h.runHandler(ctx, it)
+		// The answer returns the item as the effect left it: a failed effect's
+		// Detail reaches the person who approved, not only a later listing
+		// (ENG-2682).
+		it = h.runHandler(ctx, it)
 	}
 	if recovering {
 		return h.recover(ctx, it)
@@ -1029,17 +1032,19 @@ func (h *AddressedHub) markLocal(it ApprovalItem, async bool) {
 	h.mu.Unlock()
 }
 
-func (h *AddressedHub) runHandler(ctx context.Context, it ApprovalItem) {
+// runHandler runs an approved async item's effect and returns the item as it
+// now stands: a failed effect sets Detail (ApprovalEffectFailedPrefix + why).
+func (h *AddressedHub) runHandler(ctx context.Context, it ApprovalItem) ApprovalItem {
 	h.mu.Lock()
 	fn := h.handlers[it.Kind]
 	h.mu.Unlock()
 	if fn == nil {
 		h.logger.Warn("approvals: approved async item has no handler for its kind", "approval", it.ID, "kind", it.Kind)
-		return
+		return it
 	}
 	if err := fn(context.WithoutCancel(ctx), it); err != nil {
 		h.logger.Warn("approvals: approved item's effect failed", "approval", it.ID, "kind", it.Kind, "err", err)
-		it.Detail = "approved, but applying it failed: " + err.Error()
+		it.Detail = ApprovalEffectFailedPrefix + err.Error()
 		// The Detail is the operator's only sign that the approved effect did
 		// not apply; losing it silently would leave the item reading "approved"
 		// (AGENTS.md §3.2), so a failed write is logged with the item id.
@@ -1048,6 +1053,16 @@ func (h *AddressedHub) runHandler(ctx context.Context, it ApprovalItem) {
 				"approval", it.ID, "kind", it.Kind, "err", perr)
 		}
 	}
+	return it
+}
+
+// ApprovalEffectFailedPrefix starts the Detail of an approved async item whose
+// effect failed: the answer was recorded, the effect did not apply.
+const ApprovalEffectFailedPrefix = "approved, but applying it failed: "
+
+// ApprovalEffectFailed reports whether it is approved but its effect failed.
+func ApprovalEffectFailed(it ApprovalItem) bool {
+	return it.State == ApprovalApproved && strings.HasPrefix(it.Detail, ApprovalEffectFailedPrefix)
 }
 
 func (h *AddressedHub) standingFor(ctx context.Context, it ApprovalItem, ans ApprovalAnswer) *StandingApproval {
