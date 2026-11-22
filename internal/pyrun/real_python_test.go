@@ -219,7 +219,8 @@ def score(rows):
 // TestE2E_RealCPythonMethodPackages is the ADR-0164 D4 import smoke for the
 // method packages of the base release lock (ENG-2359): statsmodels and
 // lifelines import and fit inside the sandboxed run, offline, from wheels the
-// lock pins by hash. Run on demand (it installs the packages into the copied
+// lock pins by hash; duckdb (ADR-0165 D2, ENG-2378) writes and reads a Parquet
+// file in the run's own folders. Run on demand (it installs the packages into the copied
 // interpreter, from the network or uv's cache):
 //
 //	CAMBRIAN_PYRUN_PYTHON_HOME=<CPython 3.12 prefix> CAMBRIAN_PYRUN_METHOD_LOCK=<hashed requirements> \
@@ -253,28 +254,38 @@ import numpy as np
 import statsmodels, statsmodels.api as sm
 import lifelines
 from lifelines import KaplanMeierFitter
+import duckdb
 rng = np.random.default_rng(7)
 x = np.arange(50, dtype=float)
 y = 2.0 * x + 1.0 + rng.normal(0, 0.1, 50)
 ols = sm.OLS(y, sm.add_constant(x)).fit()
 km = KaplanMeierFitter().fit([5, 6, 6, 2, 4, 4, 7, 9], event_observed=[1, 0, 0, 1, 1, 1, 0, 1])
-out = {"statsmodels": statsmodels.__version__, "lifelines": lifelines.__version__,
-       "slope": float(ols.params[1]), "median": float(km.median_survival_time_)}
+part = os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "part.parquet").replace("\\", "/")
+con = duckdb.connect()
+con.execute(f"COPY (SELECT range AS x, range * 2 AS y FROM range(100)) TO '{part}' (FORMAT parquet)")
+total = con.execute(f"SELECT sum(y) FROM read_parquet('{part}')").fetchone()[0]
+con.close()
+os.remove(part)
+out = {"statsmodels": statsmodels.__version__, "lifelines": lifelines.__version__, "duckdb": duckdb.__version__,
+       "slope": float(ols.params[1]), "median": float(km.median_survival_time_), "parquet_sum": float(total)}
 with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", encoding="utf-8") as f:
     json.dump(out, f)
 `
 	res, err := env.runner.Run(context.Background(), domain.SandboxedRunRequest{Kind: domain.SandboxedRunExploratory,
 		Label: "test:method-packages", Script: src,
 		Outputs: []domain.SandboxedOutputField{{Name: "statsmodels", Type: "string"}, {Name: "lifelines", Type: "string"},
-			{Name: "slope", Type: "number"}, {Name: "median", Type: "number"}}})
+			{Name: "duckdb", Type: "string"}, {Name: "slope", Type: "number"}, {Name: "median", Type: "number"},
+			{Name: "parquet_sum", Type: "number"}}})
 	if !enforceable(t, res, err) {
 		return
 	}
 	mustSucceed(t, res, err)
 	assertKernelOnlyMechanism(t, res.Containment)
-	var slope float64
+	var slope, parquetSum float64
 	_ = json.Unmarshal(res.Outputs["slope"], &slope)
-	if string(res.Outputs["statsmodels"]) != `"0.15.0"` || string(res.Outputs["lifelines"]) != `"0.30.3"` || slope < 1.99 || slope > 2.01 {
+	_ = json.Unmarshal(res.Outputs["parquet_sum"], &parquetSum)
+	if string(res.Outputs["statsmodels"]) != `"0.15.0"` || string(res.Outputs["lifelines"]) != `"0.30.3"` ||
+		string(res.Outputs["duckdb"]) != `"1.5.6"` || parquetSum != 9900 || slope < 1.99 || slope > 2.01 {
 		t.Fatalf("outputs %v", res.Outputs)
 	}
 	t.Logf("method packages in the sandbox: %v (%s)", res.Outputs, res.Containment)

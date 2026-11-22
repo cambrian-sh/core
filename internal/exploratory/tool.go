@@ -87,7 +87,7 @@ func (t *Tool) Spec() domain.SystemTool {
 	return domain.SystemTool{
 		Name: ToolName,
 		Description: "Run Python analysis code in an offline sandbox (no network, no installs) with pandas, numpy, " +
-			"scipy, statsmodels, lifelines and matplotlib. Print what you need to see: the printout is the " +
+			"scipy, statsmodels, lifelines, duckdb and matplotlib. Print what you need to see: the printout is the " +
 			"answer. inputs are files the code reads: ledger ids (led_...) of earlier results, or paths of the " +
 			"person's files as the file tools show them; the kernel reads each with your access and the code starts " +
 			"in the read-only inputs folder, so open a file by its name ('Finance/bank.csv' is 'bank.csv'), or " +
