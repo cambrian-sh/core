@@ -12,6 +12,7 @@ tools:
   - propose_monitor
   - propose_action
   - get_action
+  - declare_model_use
 ---
 
 # Operations proposals
@@ -58,9 +59,17 @@ Call `propose_action` for a declared business action on one record. It is
 routed to a person for approval and never sent before that. Read its state
 later with `get_action`.
 
-## 5. Report
+## 5. Ask for a model use
 
-Say what you proposed: its id and version, the backtest counts the tool
+When a person asks you to use, serve or show a trained model's predictions on
+objects, call `declare_model_use` with the use's name, the model id, the object
+kind it answers about, the oldest answer still shown as fresh
+(`max_age_hours`) and `expiry_hours`. The model's area owner approves the use;
+you cannot. Until then nothing is shown.
+
+## 6. Report
+
+Say what you proposed or asked for: its id and version, the backtest counts the tool
 returned, and that it waits for the owner's approval. If a proposing tool is not
 on your menu, or it kept refusing, say that no rule, monitor or action was
 created and what is missing. Never describe a proposal as set up when no tool

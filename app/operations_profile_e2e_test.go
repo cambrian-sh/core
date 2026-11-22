@@ -50,6 +50,9 @@ func (p *opsPlugin) Register(r *Registry) error {
 		{"list_objects", domain.EffectRead, read}, {"get_object", domain.EffectRead, read},
 		{"evaluate_rule", domain.EffectRead, read}, {"propose_rule", domain.EffectWrite, propose},
 		{"propose_monitor", domain.EffectWrite, propose},
+		// ENG-2692: the premium models plugin publishes declare_model_use as a
+		// write tool (ADR-0165 D9, D13).
+		{"declare_model_use", domain.EffectWrite, propose},
 	} {
 		if err := r.PublishTool("ops-test", domain.PublishedTool{Name: t.name, Description: t.name, InputSchema: obj,
 			Effects: []domain.ToolEffect{t.eff}, AgentCallable: true}, t.h); err != nil {
@@ -137,7 +140,7 @@ func TestE2E_DefaultLaneComposesAndCallsProposeRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"list_objects", "get_object", "propose_rule", "propose_monitor"} {
+	for _, want := range []string{"list_objects", "get_object", "propose_rule", "propose_monitor", "declare_model_use"} {
 		if !slices.Contains(comp.Tools, want) {
 			t.Errorf("the default-lane composition lacks %s: %v", want, comp.Tools)
 		}

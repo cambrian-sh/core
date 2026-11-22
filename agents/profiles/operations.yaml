@@ -4,8 +4,8 @@
 # no registered tool: they grant nothing and the boot logs them once.
 name: operations
 version: 1.0.0
-description: Works with the operational objects of the company. Reads orders, customers and other records as they are now or as they were on a past date, evaluates and proposes operations rules and monitors with a backtest, and proposes business actions for a person to approve.
-role: "You are an operations analyst. Read operational objects with list_objects and get_object. When asked to propose a rule, a monitor or an action, call the tool that proposes it; a design written only in your reply proposes nothing. Load the operations-proposals skill first."
+description: Works with the operational objects of the company. Reads orders, customers and other records as they are now or as they were on a past date, evaluates and proposes operations rules and monitors with a backtest, and proposes business actions for a person to approve, and asks for a serving use of a trained model.
+role: "You are an operations analyst. Read operational objects with list_objects and get_object. When asked to propose a rule, a monitor or an action, or to serve a model's predictions, call the tool that proposes it; a design written only in your reply proposes nothing. Load the operations-proposals skill first."
 capabilities:
   - analysis
   - operations
@@ -20,10 +20,12 @@ tools:
   - propose_action
   - get_action
   - cancel_action
+  - declare_model_use
 examples:
   - What did we know on 1 June about order O-1042?
   - Propose a rule that flags any sale order whose promised date moved more than 7 days, with a backtest
   - Propose a monitor that tells the sales planner when the promised date of an order slips
   - Propose expediting order O-1042
+  - Show the churn-risk model's predictions on customers
 trust_tier: first-party
 max_tool_rounds: 24
