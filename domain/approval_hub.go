@@ -320,6 +320,27 @@ func (h *AddressedHub) WithdrawForBeneficiary(ctx context.Context, person string
 	return n, nil
 }
 
+// Withdraw resolves one pending item as withdrawn by the party that raised it
+// (an action cancelled before dispatch, ADR-0169 D5): nobody can answer it any
+// more, waiters wake with the withdrawn state and the resolution is published.
+// by labels who withdrew it, reason is kept as the item's detail. withdrawn is
+// false, with the current item, when it was already resolved; an unknown id is
+// the store's error.
+func (h *AddressedHub) Withdraw(ctx context.Context, id, by, reason string) (item ApprovalItem, withdrawn bool, err error) {
+	it, err := h.store.GetApproval(ctx, id)
+	if err != nil {
+		return ApprovalItem{}, false, fmt.Errorf("approvals: withdraw %s: %w", id, err)
+	}
+	if it.State != ApprovalPending {
+		return it, false, nil
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "withdrawn"
+	}
+	res, ok := h.resolve(ctx, it, ApprovalWithdrawn, by, reason)
+	return res, ok, nil
+}
+
 // SetRelationships installs the relationship resolver (stage 2, premium).
 func (h *AddressedHub) SetRelationships(r ApprovalRelationships) {
 	h.mu.Lock()

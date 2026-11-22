@@ -89,6 +89,35 @@ func TestHub_SetPolicyAndNaturalKeyCoversTheRoute(t *testing.T) {
 	}
 }
 
+// Withdraw resolves one pending item by id, once: answering it afterwards is
+// refused, a resolved item is left as it is, an unknown id is an error.
+func TestHub_WithdrawOneItem(t *testing.T) {
+	ctx := context.Background()
+	h := stage2Hub(t)
+	h.SetRelationships(relMap{"supervisor": {"emp": {"boss"}}})
+	it, err := h.Raise(ctx, ApprovalRequest{ToolName: "expense_submit", Beneficiary: UserPrincipal("emp")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := h.Raise(ctx, ApprovalRequest{ToolName: "expense_submit", Beneficiary: UserPrincipal("emp"), ArgsPreview: "other"})
+	res, ok, err := h.Withdraw(ctx, it.ID, "system:actions", "action cancelled: superseded")
+	if err != nil || !ok || res.State != ApprovalWithdrawn || res.Detail != "action cancelled: superseded" || res.ResolvedBy != "system:actions" {
+		t.Fatalf("withdraw: %+v %v %v", res, ok, err)
+	}
+	if _, err := h.Answer(ctx, it.ID, ApprovalAnswer{Approved: true, By: Approver{Principal: UserPrincipal("boss")}}); err == nil {
+		t.Fatal("a withdrawn item was answered")
+	}
+	if again, ok, err := h.Withdraw(ctx, it.ID, "system:actions", "twice"); err != nil || ok || again.Detail != "action cancelled: superseded" {
+		t.Fatalf("a second withdraw: %+v %v %v", again, ok, err)
+	}
+	if got, _ := h.Get(ctx, other.ID); got.State != ApprovalPending {
+		t.Fatalf("another item was withdrawn: %s", got.State)
+	}
+	if _, _, err := h.Withdraw(ctx, "nope", "x", "y"); err == nil {
+		t.Fatal("an unknown id was withdrawn")
+	}
+}
+
 func TestHub_WithdrawForBeneficiary(t *testing.T) {
 	ctx := context.Background()
 	h := stage2Hub(t)
