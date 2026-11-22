@@ -196,8 +196,13 @@ func run() int {
 }
 
 // score is the stand-in for a model's score(rows): rows are objects with a
-// numeric "v"; the "model" is the artifact set's model.txt.
+// numeric "v"; the "model" is the artifact set's model.txt. When a fake
+// trained pipeline (pipeline.json) is staged, score is that trained model
+// instead (predict).
 func score(rows []byte, inputs string) map[string]any {
+	if pipe, err := os.ReadFile(filepath.Join(inputs, "pipeline.json")); err == nil {
+		return predict(rows, pipe, inputs)
+	}
 	var rs []map[string]float64
 	_ = json.Unmarshal(rows, &rs)
 	sum := 0.0
@@ -206,6 +211,56 @@ func score(rows []byte, inputs string) map[string]any {
 	}
 	model, _ := os.ReadFile(filepath.Join(inputs, "model.txt"))
 	return map[string]any{"n": len(rs), "sum": sum, "model": string(model)}
+}
+
+// predict is a fake trained model for the premium scoring tests (ADR-0165 D7,
+// ENG-2383): the fitted pipeline object (pipeline.json: feature order, values
+// imputed for missing inputs, centre and scale learned on training rows) and
+// the model artifact (model.json: weights and bias) are applied to each row's
+// "features" object, and the batch answers {"predictions": [...]} only, one
+// per row in order. A training run and a scoring worker that load the same two
+// files give bit-identical predictions for identical rows.
+func predict(rows, pipe []byte, inputs string) map[string]any {
+	var p struct {
+		Features []string           `json:"features"`
+		Impute   map[string]float64 `json:"impute"`
+		Mean     map[string]float64 `json:"mean"`
+		Scale    map[string]float64 `json:"scale"`
+	}
+	var m struct {
+		Weights map[string]float64 `json:"weights"`
+		Bias    float64            `json:"bias"`
+	}
+	mb, err := os.ReadFile(filepath.Join(inputs, "model.json"))
+	if err != nil || json.Unmarshal(pipe, &p) != nil || json.Unmarshal(mb, &m) != nil {
+		return map[string]any{"predict_error": "pipeline.json or model.json unreadable"}
+	}
+	var rs []struct {
+		Features map[string]*float64 `json:"features"`
+	}
+	if err := json.Unmarshal(rows, &rs); err != nil {
+		return map[string]any{"predict_error": err.Error()}
+	}
+	out := make([]float64, 0, len(rs))
+	for _, r := range rs {
+		y := m.Bias
+		for _, f := range p.Features {
+			x, ok := p.Impute[f]
+			if v := r.Features[f]; v != nil {
+				x, ok = *v, true
+			}
+			if !ok {
+				continue
+			}
+			s := p.Scale[f]
+			if s == 0 {
+				s = 1
+			}
+			y += m.Weights[f] * (x - p.Mean[f]) / s
+		}
+		out = append(out, y)
+	}
+	return map[string]any{"predictions": out}
 }
 
 // worker is the long-running mode: say ready, then answer each batch line.
