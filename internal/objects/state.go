@@ -626,7 +626,9 @@ func readCandidates(ctx context.Context, tx pgx.Tx, reg *domain.KindRegistry, ns
 	if err != nil {
 		return nil, err
 	}
-	return append(out, items...), nil
+	out = append(out, items...)
+	addCandidates(ctx, len(out)) // a read's metrics (metrics.go); a write's ctx carries none
+	return out, nil
 }
 
 // candidateObservationsSQL / candidateItemsSQL are readCandidates' two reads

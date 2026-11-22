@@ -33,15 +33,45 @@ import (
 // gone. Unlike the v3 keys it HAD an effect; every layer is migrated v3→v4 the
 // same way (dropped with one WARN naming D7), so a deployment that still sets it
 // keeps starting — on the managed interpreter.
+//
+// SchemaV5OTLPRestored is v4 plus telemetry.otlp_endpoint again (owner decision
+// 2026-11-22, ENG-2693): the OTLP metrics exporter now exists and the key turns it
+// on. v3 retired the key because nothing read it, so a layer written before v5 may
+// still carry a value that was inert when written. Honouring it on upgrade would
+// start sending metrics to an endpoint nobody chose for this build, so a file
+// layer stamped below 5 (or unstamped) and the ADR-0101 store keep dropping it with
+// a WARN that says how to turn it on (retiredBeforeV5ConfigKeys). A v5 file and the
+// CAMBRIAN_TELEMETRY__OTLP_ENDPOINT variable are read. Rejected: honouring every
+// layer (silent egress on upgrade) and a new key name (the owner asked to bring
+// otlp_endpoint back).
 const (
 	SchemaV1Flat          = 1
 	SchemaV2Nested        = 2
 	SchemaV3Retired       = 3
 	SchemaV4PythonRetired = 4
+	SchemaV5OTLPRestored  = 5
 
 	// CurrentSchemaVersion is what this build writes and expects.
-	CurrentSchemaVersion = SchemaV4PythonRetired
+	CurrentSchemaVersion = SchemaV5OTLPRestored
 )
+
+// retiredBeforeV5ConfigKeys are keys a layer may set only when it is stamped
+// schema_version 5 or later; an older layer's value is dropped with a WARN.
+var retiredBeforeV5ConfigKeys = map[string]string{
+	"telemetry.otlp_endpoint": "it was inert before schema v5 (no exporter existed), so an older value is not trusted to name a collector; to export metrics over OTLP set it in a file stamped \"schema_version\": 5 or in CAMBRIAN_TELEMETRY__OTLP_ENDPOINT",
+}
+
+// layerSchema is a decoded layer's schema_version; absent (or not a number)
+// means 1, as Config.SchemaVersion documents.
+func layerSchema(doc map[string]any) int {
+	switch v := doc["schema_version"].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	}
+	return SchemaV1Flat
+}
 
 // retiredV4ConfigKeys are the keys schema v4 removed, with the reason.
 var retiredV4ConfigKeys = map[string]string{
@@ -92,7 +122,6 @@ var retiredConfigKeys = map[string]string{
 	"execution.verification.verifier_pool_min_size":        "the D15 pool health guard was never built",
 	"execution.verification.verifier_pool_threshold_step":  "the D15 pool health guard was never built",
 	"execution.verification.verifier_pool_threshold_floor": "the D15 pool health guard was never built",
-	"telemetry.otlp_endpoint":                              "no OTLP exporter was ever built; telemetry export is a future feature",
 	"telemetry.prometheus_port":                            "no Prometheus exporter was ever built; telemetry export is a future feature",
 	// Retired 2026-11-14 (owner decision, third round; ENG-1301) with the ADR-0027
 	// procedural plan memory: they tuned a Hippocampus read whose writer had no
@@ -117,6 +146,14 @@ var retiredLogged sync.Map
 
 func logRetiredKey(path, origin string) {
 	if _, seen := retiredLogged.LoadOrStore(path+"|"+origin, true); seen {
+		return
+	}
+	if reason, ok := retiredBeforeV5ConfigKeys[path]; ok {
+		slog.Warn("config: key ignored in a layer older than schema v5; stamp the layer v5 to use it",
+			slog.String("key", path),
+			slog.String("origin", origin),
+			slog.String("reason", reason),
+			slog.String("ticket", "ENG-2693"))
 		return
 	}
 	reason, schema, _ := retiredKeyReason(path)
@@ -151,8 +188,10 @@ func retiredFlatSpelling(path string) string {
 
 // retireConfigKeys deletes every retiredConfigKeys entry (and its v1 flat
 // spelling) from a decoded config document, in place, logging each, and returns the
-// paths it removed, sorted. It runs after the v1→v2 steps, per layer.
-func retireConfigKeys(doc map[string]any, origin string) []string {
+// paths it removed, sorted. It runs after the v1→v2 steps, per layer. schema is
+// the layer's schema_version as written (read before any step stamps it): below
+// v5 the retiredBeforeV5ConfigKeys go too.
+func retireConfigKeys(doc map[string]any, origin string, schema int) []string {
 	var removed []string
 	drop := func(path, reportAs string) {
 		segs := strings.Split(path, ".")
@@ -184,6 +223,11 @@ func retireConfigKeys(doc map[string]any, origin string) []string {
 		drop(path, path)
 		if flat := retiredFlatSpelling(path); flat != "" {
 			drop(flat, path)
+		}
+	}
+	if schema < SchemaV5OTLPRestored {
+		for path := range retiredBeforeV5ConfigKeys {
+			drop(path, path)
 		}
 	}
 	sort.Strings(removed)
@@ -587,11 +631,12 @@ func migrateJSON(b []byte, origin string) []byte {
 		// through unchanged keeps that error message intact.
 		return b
 	}
+	schema := layerSchema(doc) // as written, before migrateConfigMap stamps it
 	moved := migrateConfigMap(doc)
 	renamed := renameDeprecatedExecutionKeys(doc, origin)
 	renamed = append(renamed, laneMigration(doc, origin)...)
 	// v2→v3: retired keys are dropped from this layer (each logged once).
-	if retired := retireConfigKeys(doc, origin); len(retired) > 0 {
+	if retired := retireConfigKeys(doc, origin, schema); len(retired) > 0 {
 		doc["schema_version"] = CurrentSchemaVersion
 		renamed = append(renamed, retired...)
 	}
@@ -660,12 +705,13 @@ func MigrateFileInPlace(path string) ([]string, error) {
 	if err := stdjson.Unmarshal(b, &doc); err != nil {
 		return nil, fmt.Errorf("config migrate: %w", MalformedJSONError(path, b, err))
 	}
+	schema := layerSchema(doc) // as written, before migrateConfigMap stamps it
 	moved := migrateConfigMap(doc)
 	// Deprecated keys are carried to their successors too: an explicit migrate
 	// should leave a file that loads without a deprecation notice.
 	moved = append(moved, renameDeprecatedExecutionKeys(doc, path)...)
 	moved = append(moved, laneMigration(doc, path)...)
-	if retired := retireConfigKeys(doc, path); len(retired) > 0 {
+	if retired := retireConfigKeys(doc, path, schema); len(retired) > 0 {
 		doc["schema_version"] = CurrentSchemaVersion
 		moved = append(moved, retired...)
 	}

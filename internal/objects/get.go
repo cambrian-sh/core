@@ -38,7 +38,9 @@ const (
 // (ADR-0128 D12: it can read neither the evidence that minted it, nor any of its
 // values, nor any link touching it) and an unknown id are all
 // domain.ErrObjectNotFound.
-func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace, entityID string) (domain.ObjectView, error) {
+func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace, entityID string) (_ domain.ObjectView, err error) {
+	ctx, obs := r.startRead(ctx, shapePoint, viewCurrent)
+	defer func() { obs.done(ctx, err) }()
 	if scope == nil {
 		return domain.ObjectView{}, domain.ErrQueryScopeMissing
 	}
@@ -48,9 +50,10 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 	if !ok || !spec.Table {
 		return domain.ObjectView{}, domain.ErrObjectNotFound
 	}
+	obs.resolved(ns, spec.Kind)
 	view := domain.ObjectView{EntityID: entityID, Kind: spec.Kind, Namespace: ns}
 	props := declaredProps(spec)
-	err := r.read(ctx, func(tx pgx.Tx) error {
+	err = r.read(ctx, func(tx pgx.Tx) error {
 		known, conflicted, err := readObjectRow(ctx, tx, scope, spec, props, ns, entityID, r.now(), &view)
 		if err != nil {
 			return err

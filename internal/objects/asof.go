@@ -269,7 +269,9 @@ func objectProperty(name string, w Property) domain.ObjectProperty {
 // GetAsOf answers GetObject as of asOf.At in asOf.View (a point read: always
 // allowed). Not found has GetObject's meaning, judged at T over the fenced
 // candidates.
-func (r *Reader) GetAsOf(ctx context.Context, scope *domain.TagPredicate, namespace, entityID string, asOf domain.ObjectAsOf) (domain.ObjectView, error) {
+func (r *Reader) GetAsOf(ctx context.Context, scope *domain.TagPredicate, namespace, entityID string, asOf domain.ObjectAsOf) (_ domain.ObjectView, err error) {
+	ctx, obs := r.startRead(ctx, shapePoint, asOfView(asOf.View, asOf.Unrecorded))
+	defer func() { obs.done(ctx, err) }()
 	if scope == nil {
 		return domain.ObjectView{}, domain.ErrQueryScopeMissing
 	}
@@ -283,6 +285,7 @@ func (r *Reader) GetAsOf(ctx context.Context, scope *domain.TagPredicate, namesp
 	if !ok || !spec.Table {
 		return domain.ObjectView{}, domain.ErrObjectNotFound
 	}
+	obs.resolved(ns, spec.Kind)
 	var view domain.ObjectView
 	err = r.read(ctx, func(tx pgx.Tx) error {
 		raws, err := readHistory(ctx, tx, scope, reg, ns, []histPair{{Entity: entityID, At: a.At}},

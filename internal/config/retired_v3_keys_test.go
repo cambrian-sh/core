@@ -110,7 +110,8 @@ func TestMigrateFileInPlace_RemovesRetiredV3Keys(t *testing.T) {
 			t.Errorf("%s still in the migrated file:\n%s", gone, b)
 		}
 	}
-	for _, kept := range []string{`"max_replan_attempts": 1`, `"enable_stdout_exporter": true`, `"schema_version": 4`} {
+	// otlp_endpoint goes too: a v2 layer's value predates its v5 return (ENG-2693).
+	for _, kept := range []string{`"max_replan_attempts": 1`, `"enable_stdout_exporter": true`, `"schema_version": 5`} {
 		if !strings.Contains(string(b), kept) {
 			t.Errorf("%s missing from the migrated file:\n%s", kept, b)
 		}

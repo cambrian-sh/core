@@ -35,6 +35,8 @@ type Reader struct {
 	// D6); nil when the kind source is a fixed registry, which never changed.
 	history domain.DeclarationHistory
 	clock   func() time.Time
+	// metrics receives every read's sample (metrics.go, ENG-2693); never nil.
+	metrics domain.ObjectReadRecorder
 }
 
 // ReaderOption configures a Reader.
@@ -59,7 +61,7 @@ func WithClock(now func() time.Time) ReaderOption {
 // computed under the declarations in force at T (declarationsAt); a fixed
 // registry never changes, so it is its own history.
 func NewReader(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.RelationSource, opts ...ReaderOption) *Reader {
-	r := &Reader{pool: pool, kinds: kinds, relations: relations, clock: time.Now}
+	r := &Reader{pool: pool, kinds: kinds, relations: relations, clock: time.Now, metrics: domain.NoopObjectReadRecorder{}}
 	if h, ok := kinds.(domain.DeclarationHistory); ok {
 		r.history = h
 	}
@@ -100,7 +102,9 @@ func (r *Reader) now() time.Time { return r.clock().UTC() }
 func errorsIsNotFound(err error) bool { return errors.Is(err, domain.ErrObjectNotFound) }
 
 // List answers one objects request (ADR-0149 D6) as the holder of scope.
-func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.ObjectsQuery) (domain.ObjectsResult, error) {
+func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.ObjectsQuery) (_ domain.ObjectsResult, err error) {
+	ctx, obs := r.startRead(ctx, shapeList, listView(q))
+	defer func() { obs.done(ctx, err) }()
 	if scope == nil {
 		return domain.ObjectsResult{}, domain.ErrQueryScopeMissing
 	}
@@ -116,6 +120,7 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 	if err != nil {
 		return domain.ObjectsResult{}, err
 	}
+	obs.resolved(c.Namespace, c.Spec.Kind)
 	c.At = r.now() // the evaluation time of freshness (ADR-0161 D9)
 	if c.AsOf != nil {
 		return r.listAsOf(ctx, scope, q, c, kinds.KindsFor(c.Namespace), relations.RelationsFor(c.Namespace))

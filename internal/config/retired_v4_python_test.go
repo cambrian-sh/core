@@ -55,8 +55,8 @@ func TestRetiredV4PythonExecutable_EveryLayerDropsItWithAWarn(t *testing.T) {
 		strings.Contains(logs, "schema v3") {
 		t.Errorf("python_executable had an effect; it must not be logged as a v3 no-op:\n%s", logs)
 	}
-	if CurrentSchemaVersion != SchemaV4PythonRetired {
-		t.Errorf("CurrentSchemaVersion = %d, want %d", CurrentSchemaVersion, SchemaV4PythonRetired)
+	if CurrentSchemaVersion < SchemaV4PythonRetired {
+		t.Errorf("CurrentSchemaVersion = %d, want at least %d", CurrentSchemaVersion, SchemaV4PythonRetired)
 	}
 }
 
@@ -71,7 +71,7 @@ func TestMigrateFileInPlace_RemovesPythonExecutable(t *testing.T) {
 	}
 	b, _ := os.ReadFile(path)
 	if strings.Contains(string(b), "python_executable") || !strings.Contains(string(b), `"agents_dir": "./agents"`) ||
-		!strings.Contains(string(b), `"schema_version": 4`) {
+		!strings.Contains(string(b), `"schema_version": 5`) {
 		t.Errorf("migrated file:\n%s", b)
 	}
 }

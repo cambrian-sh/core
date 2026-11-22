@@ -36,7 +36,7 @@ func (b *kernelBuild) buildInfrastructure() error {
 	}
 
 	// Bootstrap OTel from config (before any stack construction).
-	tp, mp := initTelemetry(cfg)
+	tp, mp := initTelemetry(ctx, cfg)
 	tpShutdown := func(ctx context.Context) error {
 		if tp != nil {
 			return tp.Shutdown(ctx)

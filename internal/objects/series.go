@@ -200,7 +200,13 @@ func readSeriesSection(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicat
 // Series answers ReadSeries: one series property's window of one object as
 // of req.AsOf (nil = now) and its summary. The object must exist for the
 // reader at T exactly as for GetObject.
-func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req domain.ObjectSeriesRequest) (domain.ObjectSeriesResult, error) {
+func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req domain.ObjectSeriesRequest) (_ domain.ObjectSeriesResult, err error) {
+	seriesView := viewCurrent
+	if req.AsOf != nil {
+		seriesView = asOfView(req.AsOf.View, req.AsOf.Unrecorded)
+	}
+	ctx, obs := r.startRead(ctx, shapeSeries, seriesView)
+	defer func() { obs.done(ctx, err) }()
 	if scope == nil {
 		return domain.ObjectSeriesResult{}, domain.ErrQueryScopeMissing
 	}
@@ -216,6 +222,7 @@ func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req dom
 	if !ok || !spec.Table {
 		return domain.ObjectSeriesResult{}, domain.ErrObjectNotFound
 	}
+	obs.resolved(ns, spec.Kind)
 	vs, ok := spec.Predicates[req.Property]
 	if !ok {
 		return domain.ObjectSeriesResult{}, invalid("property %q is not declared on kind %q", req.Property, spec.Kind)
@@ -238,7 +245,7 @@ func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req dom
 		view, at = a.View, a.At
 	}
 	out := domain.ObjectSeriesResult{EntityID: req.EntityID}
-	err := r.read(ctx, func(tx pgx.Tx) error {
+	err = r.read(ctx, func(tx pgx.Tx) error {
 		exists, err := r.existsAt(ctx, tx, scope, reg, rels, ns, spec, req.EntityID, view, at)
 		if err != nil {
 			return err

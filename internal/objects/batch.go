@@ -97,7 +97,9 @@ func checkBatch(req domain.ObjectsBatchRequest) (int, int, error) {
 }
 
 // Batch answers one page of a batched point-in-time read.
-func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req domain.ObjectsBatchRequest) (domain.ObjectsBatchResult, error) {
+func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req domain.ObjectsBatchRequest) (_ domain.ObjectsBatchResult, err error) {
+	ctx, obs := r.startRead(ctx, shapeBatch, asOfView(req.View, req.Unrecorded))
+	defer func() { obs.done(ctx, err) }()
 	if scope == nil {
 		return domain.ObjectsBatchResult{}, domain.ErrQueryScopeMissing
 	}
@@ -143,6 +145,7 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 		if !ok || !spec.Table {
 			continue
 		}
+		obs.resolved(ns, spec.Kind)
 		k := groupKey{reg, spec.Kind}
 		g, seen := byKind[k]
 		if !seen {

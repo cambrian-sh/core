@@ -14,6 +14,7 @@ import (
 	"github.com/cambrian-sh/core/internal/ontology"
 	"github.com/cambrian-sh/core/internal/ontologyevents"
 	"github.com/cambrian-sh/core/internal/substrate/operator"
+	"github.com/cambrian-sh/core/internal/telemetry"
 )
 
 // Substrate is the knowledge substrate's store set over one Postgres pool:
@@ -121,7 +122,9 @@ func NewSubstrate(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.
 		OntologyOutbox: postgres.NewPgOntologyOutbox(pool),
 	}
 	s.Query = postgres.NewPgQueryPlane(pool, s.Events, s.Knowledge, s.Evidence, s.Links, s.Entities, relations)
-	s.Objects = objects.NewReader(pool, kinds, relations)
+	// Read metrics (ENG-2693): OTel instruments on the global provider
+	// initTelemetry installs; disabled (free) when no exporter is configured.
+	s.Objects = objects.NewReader(pool, kinds, relations, objects.WithReadRecorder(telemetry.NewObjectReadMetrics(nil)))
 	return s
 }
 

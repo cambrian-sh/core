@@ -25,11 +25,11 @@ type Bridge struct {
 // NewBridge constructs a Bridge from TelemetryConfig using a default MeterProvider.
 // Returns NoopTelemetryObserver when no exporter is configured.
 func NewBridge(cfg config.TelemetryConfig) domain.TelemetryObserver {
-	// The stdout exporter is the only one this build has (otlp_endpoint and
-	// prometheus_port were retired in schema v3, ENG-203).
-	if !cfg.EnableStdoutExporter {
+	// Two exporters exist: stdout and OTLP (telemetry.otlp_endpoint, schema v5,
+	// ENG-2693); prometheus_port stays retired (ENG-203).
+	if !cfg.MetricsExportEnabled() {
 		slog.Warn("telemetry: no exporter configured, all metrics dropped",
-			"hint", "set telemetry.enable_stdout_exporter")
+			"hint", "set telemetry.otlp_endpoint or telemetry.enable_stdout_exporter")
 		return domain.NoopTelemetryObserver{}
 	}
 	mp := otel.GetMeterProvider()

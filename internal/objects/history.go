@@ -301,28 +301,73 @@ func readHistory(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg
 	out := make([]histRaw, len(pairs))
 	for start := 0; start < len(pairs); start += historyChunk {
 		end := min(start+historyChunk, len(pairs))
-		chunk := pairs[start:end]
-		if err := readObservationCands(ctx, tx, scope, ns, chunk, o, out[start:end]); err != nil {
+		chunk, part := pairs[start:end], out[start:end]
+		// Each family's statement is timed for the read metrics (stmtStart is
+		// a no-op without an observed read); rows counted from what it added.
+		obs, t0 := stmtStart(ctx)
+		n0 := countCands(part)
+		if err := readObservationCands(ctx, tx, scope, ns, chunk, o, part); err != nil {
 			return nil, fmt.Errorf("objects: as-of observations: %w", err)
 		}
-		if err := readItemCands(ctx, tx, scope, reg, ns, chunk, o, out[start:end]); err != nil {
+		n1 := countCands(part)
+		obs.stmtDone(ctx, familyObservations, t0, n1-n0)
+		obs, t0 = stmtStart(ctx)
+		if err := readItemCands(ctx, tx, scope, reg, ns, chunk, o, part); err != nil {
 			return nil, fmt.Errorf("objects: as-of items: %w", err)
 		}
-		if err := readMints(ctx, tx, scope, ns, chunk, out[start:end]); err != nil {
+		obs.stmtDone(ctx, familyItems, t0, countCands(part)-n1)
+		obs, t0 = stmtStart(ctx)
+		if err := readMints(ctx, tx, scope, ns, chunk, part); err != nil {
 			return nil, fmt.Errorf("objects: as-of mints: %w", err)
 		}
+		if obs != nil {
+			obs.stmtDone(ctx, familyMints, t0, countWhere(part, func(h histRaw) int { return b2i(h.HasHandle) }))
+		}
 		if o.Links {
-			if err := readLinksAsOf(ctx, tx, scope, ns, chunk, o.View, out[start:end]); err != nil {
+			obs, t0 = stmtStart(ctx)
+			l0 := countWhere(part, func(h histRaw) int { return len(h.Links) })
+			if err := readLinksAsOf(ctx, tx, scope, ns, chunk, o.View, part); err != nil {
 				return nil, fmt.Errorf("objects: as-of links: %w", err)
+			}
+			if obs != nil {
+				obs.stmtDone(ctx, familyLinks, t0, countWhere(part, func(h histRaw) int { return len(h.Links) })-l0)
 			}
 		}
 		if o.Conf {
-			if err := readConfirmationsAsOf(ctx, tx, scope, ns, chunk, o.View, out[start:end]); err != nil {
+			obs, t0 = stmtStart(ctx)
+			if err := readConfirmationsAsOf(ctx, tx, scope, ns, chunk, o.View, part); err != nil {
 				return nil, fmt.Errorf("objects: as-of confirmations: %w", err)
+			}
+			if obs != nil {
+				obs.stmtDone(ctx, familyConfirmations, t0, countWhere(part, func(h histRaw) int { return len(h.Conf) }))
 			}
 		}
 	}
+	n := 0
+	for _, h := range out {
+		n += len(h.Cands)
+	}
+	addCandidates(ctx, n) // read metrics (metrics.go, ENG-2693)
 	return out, nil
+}
+
+func countCands(part []histRaw) int {
+	return countWhere(part, func(h histRaw) int { return len(h.Cands) })
+}
+
+func countWhere(part []histRaw, f func(histRaw) int) int {
+	n := 0
+	for _, h := range part {
+		n += f(h)
+	}
+	return n
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // historyChunk is how many pairs one history statement binds.

@@ -4,6 +4,7 @@ import (
 	stdjson "encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2958,17 +2959,43 @@ type GraphConfig struct {
 	EnergyFloor float64 `json:"energy_floor"`
 }
 
-// TelemetryConfig controls runtime observability (OTel). The only exporter this build
-// has is stdout; zero values disable it — safe default for OSS deployments.
+// TelemetryConfig controls runtime observability (OTel). Two metric exporters:
+// stdout (the log) and OTLP over HTTP (a collector). Zero values disable both —
+// safe default for OSS deployments.
 //
-// otlp_endpoint and prometheus_port were RETIRED in schema v3 (owner decision
-// 2026-11-14, ENG-203): no OTLP or Prometheus exporter was ever built, so setting them
-// exported nothing. A layer that still sets them loads with a WARN and the value is
-// dropped (retiredConfigKeys). Telemetry export is a future feature with new keys.
+// otlp_endpoint was RETIRED in schema v3 (owner decision 2026-11-14, ENG-203)
+// because no exporter existed, and brought back in schema v5 with the exporter
+// (owner decision 2026-11-22, ENG-2693). A layer written before v5 that still sets
+// it loads with a WARN and the value dropped (retiredBeforeV5ConfigKeys): it was
+// inert when written, so an upgrade never starts sending metrics on its own.
+// prometheus_port stays retired.
 type TelemetryConfig struct {
 	TraceSamplingRate            float64 `json:"trace_sampling_rate"`             // default 1.0 when set
 	MetricsExportIntervalSeconds int     `json:"metrics_export_interval_seconds"` // default 10 when set
 	EnableStdoutExporter         bool    `json:"enable_stdout_exporter"`
+	// OTLPEndpoint is the OTLP/HTTP metrics endpoint URL of a collector
+	// ("http://otel-collector:4318"; the exporter posts to <url>/v1/metrics when the
+	// URL has no path). Empty = off. Read by app.initTelemetry (ENG-2693).
+	OTLPEndpoint string `json:"otlp_endpoint"`
+}
+
+// MetricsExportEnabled reports whether any metric exporter is configured.
+func (t TelemetryConfig) MetricsExportEnabled() bool {
+	return t.EnableStdoutExporter || strings.TrimSpace(t.OTLPEndpoint) != ""
+}
+
+// validationErrors checks otlp_endpoint: an http(s) URL with a host.
+func (t TelemetryConfig) validationErrors() []string {
+	ep := strings.TrimSpace(t.OTLPEndpoint)
+	if ep == "" {
+		return nil
+	}
+	u, err := url.Parse(ep)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		// The value is not echoed: a URL may carry a password in its userinfo.
+		return []string{"telemetry.otlp_endpoint must be an http:// or https:// URL with a host (e.g. http://otel-collector:4318)"}
+	}
+	return nil
 }
 
 // ADR-0057: Langfuse is a PREMIUM feature. Its config lives in the premium module,
@@ -2983,6 +3010,9 @@ type Config struct {
 	//	                layer that still sets one loads with a WARN and the value dropped.
 	//	4             — v3 minus metabolism.python_executable (retiredV4ConfigKeys,
 	//	                ADR-0157 D7.14): Python agents run on the kernel-managed env.
+	//	5             — v4 plus telemetry.otlp_endpoint again (ENG-2693): read only
+	//	                from a layer stamped 5 and from the environment
+	//	                (retiredBeforeV5ConfigKeys).
 	//
 	// Absent means 1, because every config written before v2 existed has no such
 	// field and treating "unstamped" as "current" would skip the migration for
@@ -4555,6 +4585,7 @@ func (c *Config) validationErrors() []string {
 	}
 	errs = append(errs, c.Organisation.validationErrors()...)
 	errs = append(errs, c.Runtime.validationErrors()...)
+	errs = append(errs, c.Telemetry.validationErrors()...)
 	return errs
 }
 
