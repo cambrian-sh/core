@@ -794,6 +794,14 @@ type KernelServices struct {
 	// its classified reads rather than return rows unfenced.
 	MayReadClassified func(ctx context.Context, principal domain.PrincipalRef, classification []string) bool
 
+	// IdentifierDetector is the ONE personal-identifier detector
+	// (internal/identifiers), the same one the chat disclosure guard and the
+	// outbound identifier guard run. A plugin that must refuse text carrying
+	// personal identifiers uses it rather than a second set of patterns (first:
+	// the package promotion check, ADR-0172 D7, ENG-2565). Always set by the
+	// composition root.
+	IdentifierDetector domain.IdentifierDetector
+
 	// StageEvidenceContent makes one delivery's ORIGINAL bytes durable in the
 	// content-addressed store before anything else touches them (ADR-0112 §6).
 	// The raw-delivery lane sends the returned CID — never the body — through

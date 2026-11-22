@@ -395,9 +395,11 @@ func (b *kernelBuild) buildKernelServices() {
 		// Plugin-owned classified records (ADR-0163 D9 rule records): the same
 		// principal-in, scope-resolved-here discipline, row test in rowfence.
 		MayReadClassified: authz.MayReadClassifiedFunc(authorizer, slog.Default()),
-		Manager:           meta.Manager,
-		Dispatcher:        meta.Selector, // plugins that select get the selector
-		Planner:           aw.Planner,
+		// The one identifier detector, shared with the outbound guard (ADR-0172 D7).
+		IdentifierDetector: IdentifierDetector(),
+		Manager:            meta.Manager,
+		Dispatcher:         meta.Selector, // plugins that select get the selector
+		Planner:            aw.Planner,
 		// The real DAG executor for plugin-generated plans (PREM-0032 start_plan),
 		// reached through the Orchestrator.Execute path — see kernelPlanExecutor.
 		PlanExecutor: planExec,

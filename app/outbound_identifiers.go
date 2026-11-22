@@ -15,5 +15,10 @@ func outboundIdentifierGuard(cfg config.OutboundIdentifierGuardConfig) (*domain.
 	if !cfg.Enabled {
 		return nil, nil
 	}
-	return domain.NewOutboundIdentifierGuard(identifiers.Detector{}, cfg.IdentifierKinds())
+	return domain.NewOutboundIdentifierGuard(IdentifierDetector(), cfg.IdentifierKinds())
 }
+
+// IdentifierDetector returns the one personal-identifier detector
+// (internal/identifiers). It is exported so a plugin's tests can run the real
+// detector; at run time a plugin takes it from KernelServices.IdentifierDetector.
+func IdentifierDetector() domain.IdentifierDetector { return identifiers.Detector{} }

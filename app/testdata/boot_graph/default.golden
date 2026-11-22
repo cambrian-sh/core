@@ -345,6 +345,7 @@ EvidenceIngestBatch: func(context.Context, func(context.Context, domain.Evidence
 QueryKnowledge: func(context.Context, domain.PrincipalRef, domain.KnowledgeQuery) (domain.QueryResult, error)
 KnowledgeCatalog: func(context.Context, domain.PrincipalRef) (domain.SubstrateCatalog, error)
 MayReadClassified: func(context.Context, domain.PrincipalRef, []string) bool
+IdentifierDetector: identifiers.Detector
 StageEvidenceContent: func(context.Context, []uint8) (domain.CID, error)
 StageEvidenceContentBatch: func(context.Context, [][]uint8) ([]domain.CID, error)
 FetchEvidenceContent: func(context.Context, domain.CID) ([]uint8, error)

@@ -87,3 +87,6 @@ History of golden updates:
 - ENG-2559: `+ OntologyPackages *ontology.Ontology` (KernelServices, both goldens) — the live
   ontology the ADR-0172 package manager installs through, recording pack@version on the
   declarations it writes (ADR-0172 D11).
+- ENG-2565: `+ IdentifierDetector: identifiers.Detector` (KernelServices, both goldens) — the
+  one personal-identifier detector the outbound identifier guard runs, handed to plugins so the
+  ADR-0172 D7 package promotion check reuses it instead of a second set of patterns.

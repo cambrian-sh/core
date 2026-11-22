@@ -12,6 +12,7 @@ import (
 	pb "github.com/cambrian-sh/core/api/proto"
 	"github.com/cambrian-sh/core/domain"
 	"github.com/cambrian-sh/core/internal/config"
+	"github.com/cambrian-sh/core/internal/identifiers"
 	"github.com/cambrian-sh/core/internal/infrastructure/mcp"
 	"github.com/cambrian-sh/core/internal/integrations"
 	subnetwork "github.com/cambrian-sh/core/internal/substrate/network"
@@ -244,5 +245,17 @@ func TestOutboundIdentifierGuard_OffAndKinds(t *testing.T) {
 	}
 	if hits := g.Scan([]byte(`{"to":"a@example.org","body":"10304949101"}`)); len(hits) != 1 || hits[0].Kind != domain.IdentifierNationalID {
 		t.Fatalf("kinds narrowing: %+v", hits)
+	}
+}
+
+// The exported detector is the one the outbound guard runs (ADR-0172 D7: the
+// package promotion check reuses it through KernelServices.IdentifierDetector).
+func TestIdentifierDetector_IsTheOutboundGuardsDetector(t *testing.T) {
+	if _, ok := IdentifierDetector().(identifiers.Detector); !ok {
+		t.Fatalf("IdentifierDetector is %T, not internal/identifiers.Detector", IdentifierDetector())
+	}
+	hits := IdentifierDetector().FindIdentifiers("write to quality@supplier.example or call +90 532 123 45 67")
+	if len(hits) != 2 || hits[0].Kind != domain.IdentifierEmail || hits[1].Kind != domain.IdentifierPhone {
+		t.Fatalf("hits: %+v", hits)
 	}
 }
