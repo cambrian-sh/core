@@ -360,7 +360,11 @@ func (t *tool) findObjects(ctx context.Context, scope *domain.TagPredicate, a ar
 				vals[v.Property] = value(v.Value)
 			}
 		}
-		rows = append(rows, map[string]any{"id": r.EntityID, "properties": vals})
+		row := map[string]any{"id": r.EntityID, "properties": vals}
+		if ma := modelAnswers(r.ModelValues); ma != nil {
+			row["model_answers"] = ma
+		}
+		rows = append(rows, row)
 	}
 	return map[string]any{"kind": res.Kind, "objects": rows, "count": len(rows), "truncated": res.NextPageToken != ""}, nil
 }
@@ -600,6 +604,9 @@ func (t *tool) getAsOf(ctx context.Context, scope *domain.TagPredicate, a args) 
 	if v.Lifecycle != nil && v.Lifecycle.State != "" {
 		rec["state"] = v.Lifecycle.State
 	}
+	if ma := modelAnswers(v.ModelValues); ma != nil {
+		rec["model_answers"] = ma
+	}
 	if len(v.Timeline) > 0 {
 		n := min(len(v.Timeline), t.d.MaxEvents)
 		hist := make([]map[string]any, 0, n)
@@ -772,6 +779,9 @@ func objectView(v domain.ObjectView) map[string]any {
 	if v.Lifecycle != nil && v.Lifecycle.State != "" {
 		o["state"] = v.Lifecycle.State
 	}
+	if ma := modelAnswers(v.ModelValues); ma != nil {
+		o["model_answers"] = ma
+	}
 	if len(v.Links) > 0 {
 		links := make([]map[string]any, 0, len(v.Links))
 		for _, l := range v.Links {
@@ -780,6 +790,40 @@ func objectView(v domain.ObjectView) map[string]any {
 		o["links"] = links
 	}
 	return o
+}
+
+// modelAnswers renders the model uses' recorded answers the objects reader
+// joined after the fence (ADR-0165 D13), keyed by use: a score only when the
+// model answered, the fallback rule's answer as such, "cannot check" never as
+// a number, and a stale answer said so. nil when there are none.
+func modelAnswers(vs []domain.ObjectModelValue) map[string]any {
+	if len(vs) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(vs))
+	for _, v := range vs {
+		a := map[string]any{"answered_by": v.Mode}
+		switch {
+		case v.Mode == domain.ObjectModelModeModel && v.Score != nil:
+			a["score"] = *v.Score
+		case v.Mode == domain.ObjectModelModeFallback && v.FallbackAnswer != nil:
+			a["fallback_rule"], a["fallback_answer"] = v.FallbackRule, *v.FallbackAnswer
+		}
+		if v.Ref != "" {
+			a["model"] = v.Ref
+		}
+		if !v.ScoredAt.IsZero() {
+			a["scored_at"] = v.ScoredAt.UTC().Format(time.RFC3339)
+		}
+		if v.Stale {
+			a["stale"] = true
+		}
+		if len(v.Reasons) > 0 {
+			a["reasons"] = v.Reasons
+		}
+		out[v.Use] = a
+	}
+	return out
 }
 
 func value(v domain.StatementValue) any {

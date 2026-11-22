@@ -91,6 +91,12 @@ type Options struct {
 	// precondition that references a rule blocks.
 	RuleEvaluator domain.RuleEvaluator
 
+	// ObjectModelValues answers the model values object reads carry
+	// (ADR-0165 D13): premium's models plugin registers its source
+	// (Registry.SetObjectModelValueSource). nil means the OSS default,
+	// domain.NoObjectModelValues: no read carries a model value.
+	ObjectModelValues domain.ObjectModelValueSource
+
 	// NewAuthenticator, when non-nil, builds the Authenticator every operator-plane
 	// interceptor and the HTTP admin routes resolve bearers through (ADR-0142 D1).
 	// It receives the principal registry and the OSS default (local accounts plus

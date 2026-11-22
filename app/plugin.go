@@ -228,6 +228,8 @@ type Registry struct {
 	identityOwner    string
 	ruleEvaluator    domain.RuleEvaluator
 	ruleOwner        string
+	modelValues      domain.ObjectModelValueSource
+	modelValuesOwner string
 	authenticator    NewAuthenticatorFunc
 	authnOwner       string
 	ingressOwner     string
@@ -1108,6 +1110,9 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 	}
 	if opts.RuleEvaluator == nil && reg.ruleEvaluator != nil {
 		opts.RuleEvaluator = reg.ruleEvaluator
+	}
+	if opts.ObjectModelValues == nil && reg.modelValues != nil {
+		opts.ObjectModelValues = reg.modelValues
 	}
 	if opts.NewAuthenticator == nil && reg.authenticator != nil {
 		opts.NewAuthenticator = reg.authenticator

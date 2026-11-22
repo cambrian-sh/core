@@ -267,6 +267,9 @@ type ObjectsBatchItem struct {
 	// (ObjectView.ErasedInputs). A pair whose every readable input was erased
 	// is Found with only this report, as the point read answers it.
 	ErasedInputs []ObjectErasedInput
+	// ModelValues: as ObjectView.ModelValues, evaluated at this pair's T
+	// (only answers scored and recorded by T). Set only on a found item.
+	ModelValues []ObjectModelValue
 }
 
 // ObjectsBatchResult answers one page of a batch, items in pair order.

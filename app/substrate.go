@@ -44,6 +44,13 @@ type Substrate struct {
 	// Objects reads the per-kind object tables (ADR-0149 D6 ListObjects, D7
 	// GetObject); plugins reach it only through ObjectsSeam.
 	Objects *objects.Reader
+	// ModelValues answers the model values every object read carries
+	// (ADR-0165 D13, ENG-2637), joined after the access fence by
+	// authz.ModelValuedObjects in ObjectsSeam and objectReads. nil = none
+	// (domain.NoObjectModelValues). The kernel sets it once at boot from
+	// Registry.SetObjectModelValueSource; it is no access control — the fence
+	// is the decorator's, built from each reader's predicate.
+	ModelValues domain.ObjectModelValueSource
 	// ClockBackfill fills the typed-row clocks of rows written before
 	// migration 0068 (ADR-0161 D11). The kernel runs it once in the
 	// background at boot (bootServer); a finished database costs two reads.
@@ -72,7 +79,21 @@ func (s *Substrate) OntologyRelay(receiver domain.SignalReceiver) (*ontologyeven
 // ObjectsSeam is the plugin seam over s.Objects (KernelServices.Objects): it
 // runs as a principal whose predicate authorizer resolves.
 func (s *Substrate) ObjectsSeam(authorizer domain.Authorizer) domain.Objects {
-	return authz.ScopedObjects(authorizer, s.Objects, slog.Default())
+	return authz.ScopedObjects(authorizer, s.objectReads(), slog.Default())
+}
+
+// objectReads is the object reader every read path uses (the plugin seam and
+// company_records): s.Objects with s.ModelValues joined after the fence
+// (ADR-0165 D13). Without a source it is s.Objects itself.
+func (s *Substrate) objectReads() authz.ObjectsStore {
+	store, err := authz.ModelValuedObjects(s.Objects, objectModelValuesOrDefault(s.ModelValues), slog.Default())
+	if err != nil {
+		// Only a nil reader refuses; the seam then reads that nil reader
+		// exactly as before (and its callers see the same failure).
+		slog.Error("ENG-2637: object reads without model values", "err", err)
+		return s.Objects
+	}
+	return store
 }
 
 // NewSubstrate composes the substrate over pool. kinds yields the knowledge kind

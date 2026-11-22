@@ -26,7 +26,9 @@ func wireCompanyRecords(cfg config.CompanyRecordsConfig, server *subnetwork.Serv
 	}
 	deps := records.Deps{Plane: substrate.Query, MaxRows: cfg.MaxRows, MaxEvents: cfg.MaxEvents, MaxAttributes: cfg.MaxAttributes}
 	if substrate.Objects != nil {
-		deps.Objects = substrate.Objects
+		// The same reader the plugin seam uses: model values joined after
+		// the fence (ADR-0165 D13).
+		deps.Objects = substrate.objectReads()
 	}
 	tool, err := records.New(deps)
 	if err != nil {

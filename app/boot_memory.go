@@ -70,6 +70,10 @@ func (b *kernelBuild) buildSubstrate() error {
 	// through app.NewSubstrate — the same function premium's end-to-end tests
 	// build them with, so there is one construction path.
 	substrate := NewSubstrate(vec.Pool(), onto, onto, opts.InputsRepairedParticipants...)
+	// ADR-0165 D13 (ENG-2637): the model-value source a plugin registered
+	// (Registry.SetObjectModelValueSource), else none; every object read of
+	// this substrate carries its values.
+	substrate.ModelValues = objectModelValuesOrDefault(opts.ObjectModelValues)
 	knowledgeStore := substrate.Knowledge
 	factReader := postgres.NewPgFactItemReader(knowledgeStore, "default", cfg.Embedder.Model, cfg.Embedder.Dimensions)
 	// ADR-0138 document lifecycle over the knowledge store's pool. It also owns the

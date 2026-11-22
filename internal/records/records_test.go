@@ -388,3 +388,29 @@ func TestCall_DenialIsWordedWithoutDetail(t *testing.T) {
 		t.Fatalf("unknown action: %v", err)
 	}
 }
+
+// ADR-0165 D13 (ENG-2637): the model answers the objects reader joined show on
+// the record: the score when the model answered, cannot check never as a
+// number, a stale answer said so.
+func TestGet_ShowsModelAnswersWithoutTurningCannotCheckIntoANumber(t *testing.T) {
+	score := 0.82
+	objs := &fakeObjects{view: &domain.ObjectView{EntityID: "ORD-1042", Kind: "order",
+		Properties: []domain.ObjectProperty{{Property: "carrier", Value: domain.StatementValue{Type: "text", Text: "DHL"}}},
+		ModelValues: []domain.ObjectModelValue{
+			{Use: "late-risk", Ref: "late@2", Mode: domain.ObjectModelModeModel, Score: &score, ScoredAt: time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)},
+			{Use: "upsell", Mode: domain.ObjectModelModeCannotCheck, Reasons: []string{"no prediction recorded"}},
+			{Use: "old", Ref: "old@1", Mode: domain.ObjectModelModeModel, Score: &score, Stale: true, Reasons: []string{"answer is 5h0m0s old"}},
+		}}}
+	kt := mustNew(t, Deps{Plane: orderPlane(), Objects: objs})
+	m, err := call(t, kt, domain.WithScope(context.Background(), rep), `{"action":"get","id":"ORD-1042"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(m)
+	for _, want := range []string{`"late-risk":{"answered_by":"model","model":"late@2","score":0.82,"scored_at":"2026-11-22T09:00:00Z"}`,
+		`"upsell":{"answered_by":"cannot_check","reasons":["no prediction recorded"]}`, `"stale":true`} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("record missing %s: %s", want, body)
+		}
+	}
+}

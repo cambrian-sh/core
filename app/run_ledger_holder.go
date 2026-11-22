@@ -35,6 +35,15 @@ func (h *runLedgerHolder) Record(ctx context.Context, rec domain.LedgerRecord) (
 
 var _ domain.LedgerWriter = (*runLedgerHolder)(nil)
 
+// objectModelValuesOrDefault is the registered model-value source, else the
+// OSS default that answers none (ADR-0165 D13).
+func objectModelValuesOrDefault(v domain.ObjectModelValueSource) domain.ObjectModelValueSource {
+	if v == nil {
+		return domain.NoObjectModelValues{}
+	}
+	return v
+}
+
 // ruleEvaluatorOrDefault is KernelServices.RuleEvaluator: the registered
 // evaluator, else the OSS default that fails closed (ADR-0163 D10).
 func ruleEvaluatorOrDefault(ev domain.RuleEvaluator) domain.RuleEvaluator {

@@ -166,6 +166,8 @@ type ObjectRow struct {
 	// fenced like GetObjectAsOf's. The list is exact except there: an erased
 	// input may have changed whether or where the row is listed.
 	ErasedInputs []ObjectErasedInput
+	// ModelValues: as ObjectView.ModelValues, for this listed object.
+	ModelValues []ObjectModelValue
 }
 
 // ObjectGroup is one bucket: its key (one value per GroupBy property, absent =
@@ -350,6 +352,11 @@ type ObjectView struct {
 	// may read the clearing row; name order. A clear never makes an object
 	// exist (ADR-0128 D12 counts values).
 	Cleared []ObjectCleared
+	// ModelValues are the recorded answers of the model uses that serve this
+	// object, as the reader may see them (ADR-0165 D13): added by the
+	// kernel's model-value source after the access fence; nil without one.
+	// Never what makes an object exist.
+	ModelValues []ObjectModelValue
 }
 
 // ObjectErasedInput is one erased input of an as-of answer (ADR-0161 D12):
