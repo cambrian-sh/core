@@ -192,10 +192,12 @@ integration:
 # target on every PR (leak-integration and the multi-agent bench are release-gate
 # and manual), so a signature change in app/ bitrotted both files for months
 # without anything going red (2026-10-31 audit). Vetting them under their tags
-# is cheap and catches the compile error the day it happens.
+# is cheap and catches the compile error the day it happens. The livesmoke tests
+# need a booted kernel and run by hand, so the same holds for them (ENG-2661).
 vet-tagged:
 	go vet -tags chaos ./app/... ./internal/...
 	go vet -tags integration ./app/... ./internal/...
+	go vet -tags livesmoke ./app/... ./internal/...
 
 # ─── Per-PR Chaos Scenarios (in-process, Faulty* adapters) ───────────────────
 

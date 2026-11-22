@@ -172,6 +172,13 @@ type dbClassifier struct {
 	version int64
 }
 
+// Current is the kernel's base as a fresh namespace sees it. Only the inbox's
+// InspectDraft reads it (Version and Doc), and the smoke never calls that
+// in-process, so the registries are left unbuilt.
+func (c dbClassifier) Current(ns string) *domain.OntologySnapshot {
+	return &domain.OntologySnapshot{Namespace: orDefault(ns), Version: c.version, Doc: c.doc}
+}
+
 func (c dbClassifier) Apply(_ context.Context, ns string, change domain.OntologyDoc, _ string, _ bool) (domain.OntologyApplyResult, error) {
 	changes := domain.ClassifyOntologyChange(c.doc, c.doc.Overlay(change))
 	return domain.OntologyApplyResult{Namespace: ns, Version: c.version, Class: domain.MaxChangeClass(changes), Changes: changes}, nil
