@@ -60,6 +60,9 @@ mappings=(
     # (T-20261113-sync-protos-sh-mapping-omits-premium-accounts).
     "$premium/api/proto/accounts/accounts.proto|$root/ui/proto/accounts/accounts.proto"
     "$premium/api/proto/org/org_directory.proto|$root/ui/proto/org/org_directory.proto"
+    # The proposed-actions planes (ADR-0169 D12, ENG-2632): vendored for the console's
+    # Today page (ENG-2638), listed here from the start.
+    "$premium/api/proto/actions/actions.proto|$root/ui/proto/actions/actions.proto"
     # Not a proto, same problem. cambrian-benchmarks re-implements the Go chunkers
     # in Python; this fixture is what its differential test asserts the ports
     # against. Regenerate on the Go side with:
