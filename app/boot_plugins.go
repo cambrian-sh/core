@@ -428,6 +428,11 @@ func (b *kernelBuild) buildKernelServices() {
 			return acquireKernelLLMToken(ctx, llmGateway, agentID, tokenLimit, ttl)
 		},
 	}
+	// ADR-0167 agent_form (ENG-2498): the step tool scope, built here because
+	// plugins bind into it at Build and the tool executor (built later) takes
+	// it as a constructor control (buildExecutorLeases).
+	b.stepTools = domain.NewStepToolLeases()
+	kernelSvc.StepToolScope = b.stepTools
 	if evStore != nil {
 		// The read half, so a lane holding an EvidenceID can reach its content
 		// hash — the step that turns an id into bytes.

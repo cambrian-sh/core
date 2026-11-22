@@ -92,3 +92,6 @@ History of golden updates:
 - ENG-2565: `+ IdentifierDetector: identifiers.Detector` (KernelServices, both goldens) — the
   one personal-identifier detector the outbound identifier guard runs, handed to plugins so the
   ADR-0172 D7 package promotion check reuses it instead of a second set of patterns.
+- ENG-2498: `+ StepToolScope: *domain.StepToolLeases` (KernelServices, both goldens) — the step
+  tool scope an ADR-0167 agent_form step binds its lease into; the tool executor's per-lease
+  ceiling holds the step to its block's tools (owner decision 2026-11-22).

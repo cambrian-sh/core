@@ -302,6 +302,15 @@ type KernelServices struct {
 	// agentID is an error. Nil gateway ⇒ ("", no-op, nil), as for AcquireLLMToken.
 	AcquireAgentLLMToken func(ctx context.Context, agentID string, tokenLimit int, ttl time.Duration) (tokenID string, release func(), err error)
 
+	// StepToolScope bounds one agent step's lease to that step's tools
+	// (ADR-0167 agent_form, test I1; owner decision 2026-11-22, ENG-2498): a
+	// plugin mints the step's lease with AcquireAgentLLMToken, binds the step's
+	// tools here, hands the lease to the agent on a fresh instance
+	// (domain.WithDedicatedInstance) and forgets it when the step ends. It is a
+	// source of the tool executor's per-lease ceiling, so a call outside the
+	// list is refused and logged by the kernel. Never nil in a running kernel.
+	StepToolScope domain.StepToolScope
+
 	// Agents lists registered agents, so a plugin can tell a real principal from
 	// one that only a policy link mentions (contract 0074 ListPrincipals).
 	//

@@ -23,13 +23,23 @@ type executorLeases struct {
 	// subtasks: the ADR-0150 subtask registry (D12 ceiling, effect refusal,
 	// deterministic write keys); nil when run_subtasks is not served.
 	subtasks *domain.Subtasks
+	// steps: the per-step tool scope plugins bind an agent step's lease into
+	// (ADR-0167 agent_form; owner decision 2026-11-22, ENG-2498). Always
+	// present: it bounds only leases a plugin binds, so an unbound lease is
+	// unaffected. KernelServices.StepToolScope is this same registry.
+	steps *domain.StepToolLeases
 }
 
 // buildExecutorLeases reads the same keys wireComposedWorkers and wireSubtasks
 // read, so a source exists exactly when its wiring can bind into it.
-// actions is the ADR-0154 durable action record (nil: memory only).
-func buildExecutorLeases(cfg config.ExecutionConfig, actions domain.ActionRecordStore) executorLeases {
-	var l executorLeases
+// actions is the ADR-0154 durable action record (nil: memory only). steps is
+// the step tool scope already handed to plugins (KernelServices.StepToolScope,
+// built before the executor); nil builds a fresh one.
+func buildExecutorLeases(cfg config.ExecutionConfig, actions domain.ActionRecordStore, steps *domain.StepToolLeases) executorLeases {
+	if steps == nil {
+		steps = domain.NewStepToolLeases()
+	}
+	l := executorLeases{steps: steps}
 	if !cfg.Workers.Composed {
 		return l
 	}
@@ -43,6 +53,9 @@ func buildExecutorLeases(cfg config.ExecutionConfig, actions domain.ActionRecord
 // controls puts the lease sources into the executor's constructor controls.
 func (l executorLeases) controls(c domain.ToolExecutorControls) domain.ToolExecutorControls {
 	var ceilings []domain.LeaseToolCeiling
+	if l.steps != nil {
+		ceilings = append(ceilings, l.steps)
+	}
 	if l.composed != nil {
 		ceilings = append(ceilings, l.composed)
 	}

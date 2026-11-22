@@ -165,9 +165,13 @@ type kernelBuild struct {
 	mcpBudget       *domain.BudgetLedger
 	mcpAuditor      domain.EgressAuditor
 	// tool executor and catalogs
-	toolGrants     *domain.LayeredGrantsStore
-	ledgerSweeper  *ledger.Sweeper
-	execLeases     executorLeases
+	toolGrants    *domain.LayeredGrantsStore
+	ledgerSweeper *ledger.Sweeper
+	execLeases    executorLeases
+	// stepTools is the per-step tool scope (ADR-0167 agent_form, ENG-2498):
+	// built with KernelServices (plugins bind into it) and handed to the tool
+	// executor's lease ceiling, which is built after plugin Build.
+	stepTools      *domain.StepToolLeases
 	profileGrants  *profileGrantSync
 	skillReg       *domain.InMemorySkillRegistry
 	skillIndexer   *domain.SkillIndexer

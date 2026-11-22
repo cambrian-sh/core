@@ -106,7 +106,7 @@ func bootSubtaskKernel(t *testing.T, dsn string, cfg config.ExecutionConfig, age
 	if actions == nil {
 		t.Fatal("action_records missing on a migrated database")
 	}
-	l := buildExecutorLeases(cfg, actions)
+	l := buildExecutorLeases(cfg, actions, nil)
 	reg := domain.NewInMemoryToolRegistry()
 	reg.Register(domain.SystemTool{Name: "crm_search", Effects: []domain.ToolEffect{domain.EffectRead}})
 	te := newTestToolExecutor(t, l.controls(domain.ToolExecutorControls{Registry: reg}),

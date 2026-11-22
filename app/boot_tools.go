@@ -342,7 +342,7 @@ func (b *kernelBuild) buildToolExecutor() error {
 	// The per-lease controls (ADR-0145 D12 compositions, ADR-0150 subtask
 	// registry) are built from config here too and handed to wireComposedWorkers
 	// and wireSubtasks below, which bind leases into them.
-	execLeases := buildExecutorLeases(cfg.Execution, actionRecords)
+	execLeases := buildExecutorLeases(cfg.Execution, actionRecords, b.stepTools)
 	// ENG-917: the outbound identifier guard, read from
 	// execution.tools.outbound_identifier_guard (default on) and handed to the
 	// constructor like every other control.

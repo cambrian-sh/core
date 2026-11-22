@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 )
+
+// LeaseToolDenyReason is the denial of a call outside the tools bound to its
+// lease (a step's tool scope, a subtask's or a composition's tools).
+const LeaseToolDenyReason = "tool outside the tools bound to this lease"
 
 // The ToolExecutor side of ADR-0139 D11: the authorization pass a hook-rewritten
 // call must clear again, and the event a tool hook sees.
@@ -27,6 +32,14 @@ func (e *ToolExecutor) authorize(ctx context.Context, req *ToolCallRequest, tool
 		if !granted {
 			if e.freeQueryGuarded(tool) {
 				return ToolGrant{}, FreeQueryDenyReason, false
+			}
+			if !e.WithinLeaseCeiling(string(req.SessionTokenID), req.ToolName) {
+				// The lease's own tool list refused it (a step scope, a
+				// subtask or a composed lease): said and logged as such, so a
+				// step that reached outside its tools is visible (ADR-0167 I1).
+				slog.WarnContext(ctx, "tool call refused: outside the tools bound to this lease",
+					"agent", req.AgentID, "tool", req.ToolName, "lease", string(req.SessionTokenID))
+				return ToolGrant{}, LeaseToolDenyReason, false
 			}
 			return ToolGrant{}, "tool not granted to agent", false
 		}
