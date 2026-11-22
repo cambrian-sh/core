@@ -152,7 +152,7 @@ func TestFreeQueryE2E_AgentCannotRunFreeSQLOnACatalogDBServer(t *testing.T) {
 
 	// 2. A profile agent whose allowlist globs the whole server gets the typed
 	// tool but not free SQL.
-	newProfileGrantSync(grants.Profile(), reg.All, []profileAgent{
+	newProfileGrantSync(grants.Profile(), reg.All, nil, []profileAgent{
 		{ID: "profiled", Allow: domain.ToolAllowlist{"mcp:erp-db/*"}},
 	}, cfg.Execution.Tools.FreeQuery.RequireExplicitGrant).Sync(ctx, true)
 	restricted := build(false)

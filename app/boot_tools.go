@@ -527,7 +527,9 @@ func (b *kernelBuild) buildToolExecutor() error {
 	// Agent stack v2: profile agents' grants are their allowlists' expansion over the
 	// registry (native + MCP tools connected above); the MCP tool sink re-syncs them
 	// when a server's tools change (below).
-	profileGrants := newProfileGrantSync(toolGrants.Profile(), toolReg.All, profiles,
+	// The kernel's in-process tools (run_python above) count as existing for the
+	// boot allowlist check only; they grant through their own offer (ENG-2670).
+	profileGrants := newProfileGrantSync(toolGrants.Profile(), toolReg.All, cambrianServer.ToolExecutor.KernelToolSpecs, profiles,
 		cfg.Execution.Tools.FreeQuery.RequireExplicitGrant) // ENG-2232: globs never grant free SQL
 	profileGrants.Sync(ctx, true)
 	if cfg.Execution.Tools.ToolsUnrestricted {

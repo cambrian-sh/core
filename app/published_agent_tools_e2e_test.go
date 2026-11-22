@@ -99,7 +99,7 @@ func newPublishedRig(t *testing.T) *publishedRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newProfileGrantSync(grants.Profile(), reg.All, profiles, false).Sync(context.Background(), true)
+	newProfileGrantSync(grants.Profile(), reg.All, nil, profiles, false).Sync(context.Background(), true)
 
 	cfg := config.DefaultConfig().Execution
 	guard, err := outboundIdentifierGuard(cfg.Tools.OutboundIdentifierGuard)

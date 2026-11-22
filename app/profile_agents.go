@@ -140,6 +140,13 @@ func isProfileRuntime(a domain.AgentDefinition) bool {
 type profileGrantSync struct {
 	grants *domain.InMemoryGrantsStore
 	tools  func() []domain.SystemTool
+	// kernelTools lists the tools the kernel serves in process (run_python,
+	// run_subtasks, ...; ToolExecutor.KernelToolSpecs). They are not in the tool
+	// registry and are offered by their own path (run_python to an agent whose
+	// allowlist names it, ADR-0164 D4), so they grant nothing here; the boot
+	// check only counts them as existing, so an allowlist naming one is not
+	// reported as matching no tool (ENG-2670). nil = none.
+	kernelTools func() []domain.SystemTool
 	// freeQueryLiteral is the free-query guard (ENG-2232,
 	// execution.tools.free_query.require_explicit_grant): a free-query tool is
 	// granted only by an allowlist entry naming it, never by a glob.
@@ -152,13 +159,13 @@ type profileGrantSync struct {
 	derived map[string]map[string]bool
 }
 
-func newProfileGrantSync(grants *domain.InMemoryGrantsStore, tools func() []domain.SystemTool, agents []profileAgent, freeQueryLiteral bool) *profileGrantSync {
-	return &profileGrantSync{grants: grants, tools: tools, agents: agents, freeQueryLiteral: freeQueryLiteral, derived: map[string]map[string]bool{}}
+func newProfileGrantSync(grants *domain.InMemoryGrantsStore, tools, kernelTools func() []domain.SystemTool, agents []profileAgent, freeQueryLiteral bool) *profileGrantSync {
+	return &profileGrantSync{grants: grants, tools: tools, kernelTools: kernelTools, agents: agents, freeQueryLiteral: freeQueryLiteral, derived: map[string]map[string]bool{}}
 }
 
 // Sync re-expands every profile agent's allowlist. boot=true also warns about each
-// glob that matches no registered tool (the profile names a tool no connected
-// server lists — a wrong server id, or a server that is down).
+// glob that matches no registered tool and no kernel tool (the profile names a
+// tool no connected server lists — a wrong server id, or a server that is down).
 func (s *profileGrantSync) Sync(ctx context.Context, boot bool) {
 	if s == nil {
 		return
@@ -166,6 +173,13 @@ func (s *profileGrantSync) Sync(ctx context.Context, boot bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tools := s.tools()
+	var known []domain.SystemTool // registry + kernel tools: the boot check's universe
+	if boot {
+		known = tools
+		if s.kernelTools != nil {
+			known = append(append([]domain.SystemTool(nil), tools...), s.kernelTools()...)
+		}
+	}
 	for _, pa := range s.agents {
 		names := pa.Allow.ExpandGrants(tools, s.freeQueryLiteral)
 		want := make(map[string]bool, len(names))
@@ -195,7 +209,7 @@ func (s *profileGrantSync) Sync(ctx context.Context, boot bool) {
 		s.grants.Set(pa.ID, next)
 		s.derived[pa.ID] = want
 		if boot {
-			if unmatched := pa.Allow.Unmatched(tools); len(unmatched) > 0 {
+			if unmatched := pa.Allow.Unmatched(known); len(unmatched) > 0 {
 				slog.Warn("agent profile: tool allowlist entries match no registered tool "+
 					"(wrong server id, or the server is not connected); they grant nothing until a tool matches",
 					"profile", pa.ID, "unmatched", unmatched)
