@@ -33,6 +33,14 @@ import (
 //	               another retirer's entry counts from its own time)
 //	current ("")   NotRetired (the object tables' rule; series of GetObject)
 //
+// Every history view but the known view's admit option (which counts a row
+// "whatever T", D6 revision 7) also requires a.occurred_at <= t (eventBound): a row
+// whose event time is after T did not hold at T, however early it was
+// learned or recorded — a scheduled change known in advance. Without it such
+// a row won on event time, and the dataset builder, which may only use a
+// value whose event time and known-at are both by its cutoff (ADR-0165 D1),
+// had to drop it and lost the older value valid at T (ENG-2642).
+//
 // learned(a) is COALESCE(a.learned_at, a.created_at): a pre-migration row whose
 // receipt time is unknown (D11: never guessed) counts as learned no later than
 // it was applied — the only bound history gives — so an as-of read never shows
@@ -48,16 +56,22 @@ func learnedExpr(a string) string { return "COALESCE(" + a + ".learned_at, " + a
 func viewPredicate(a, t, view string) string {
 	switch view {
 	case domain.ObjectViewObserved:
-		return " AND " + a + ".created_at <= " + t + " AND " + learnedExpr(a) + " <= " + t +
+		return eventBound(a, t) + " AND " + a + ".created_at <= " + t + " AND " + learnedExpr(a) + " <= " + t +
 			" AND (" + neverRetired(a) + " OR TRUE" + NotRetiredAt(a, t) + ")"
 	case domain.ObjectViewReconstructed:
-		return " AND " + learnedExpr(a) + " <= " + t + currentRevisionRetirements(a, t)
-	case viewKnownExclude, viewKnownEstimate, viewKnownAdmit:
+		return eventBound(a, t) + " AND " + learnedExpr(a) + " <= " + t + currentRevisionRetirements(a, t)
+	case viewKnownExclude, viewKnownEstimate:
+		return eventBound(a, t) + " AND " + knownCountsFrom(a, view) + " <= " + t + currentRevisionRetirements(a, t)
+	case viewKnownAdmit: // "counts whatever T" (D6 revision 7): no event-time bound either
 		return " AND " + knownCountsFrom(a, view) + " <= " + t + currentRevisionRetirements(a, t)
 	default:
 		return NotRetired(a)
 	}
 }
+
+// eventBound renders "the typed row aliased a happened by t" (an observation's
+// or event's occurred_at), the event-time half of every history view.
+func eventBound(a, t string) string { return " AND " + a + ".occurred_at <= " + t }
 
 // currentRevisionRetirements is the retirement part of the reconstructed and
 // known views: a's identity is not retired as 'superseded' now, and no
@@ -400,6 +414,9 @@ func readItemCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, r
 		JOIN knowledge_items ki ON ki.id = r.item_id AND NOT ki.negation
 		JOIN statement_values sv ON sv.item_id = ki.id
 		WHERE TRUE`
+	if o.View != viewCurrent && o.View != viewKnownAdmit { // the event-time bound of the history views (eventBound)
+		sql += " AND ki.asserted_at <= p.t"
+	}
 	if o.Window != nil {
 		sql += " AND ki.asserted_at >= " + b.arg(o.Window.From.UTC()) + " AND ki.asserted_at < " + b.arg(o.Window.To.UTC())
 	}
