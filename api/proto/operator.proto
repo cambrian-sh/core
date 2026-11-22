@@ -2550,7 +2550,12 @@ message AnswerApprovalOpResponse {
   bool ok = 3;
   // state is the item's state after the call.
   string state = 4;
-  // refusal says why ok=false (not an addressee, already resolved, …).
+  // refusal carries a reason in two cases, told apart by ok:
+  //   ok=false: the answer was refused and not recorded (not an addressee,
+  //     already resolved, unknown approval, …).
+  //   ok=true:  the answer was recorded, but applying what it approved
+  //     failed (e.g. a knowledge batch commit was refused); the text says
+  //     why. Clients show it as "approved, but applying it failed".
   string refusal = 5;
   // standing_id names the standing approval this answer granted, if any.
   string standing_id = 6;

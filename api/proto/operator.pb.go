@@ -10406,7 +10406,13 @@ type AnswerApprovalOpResponse struct {
 	Ok bool `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
 	// state is the item's state after the call.
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	// refusal says why ok=false (not an addressee, already resolved, …).
+	// refusal carries a reason in two cases, told apart by ok:
+	//
+	//	ok=false: the answer was refused and not recorded (not an addressee,
+	//	  already resolved, unknown approval, …).
+	//	ok=true:  the answer was recorded, but applying what it approved
+	//	  failed (e.g. a knowledge batch commit was refused); the text says
+	//	  why. Clients show it as "approved, but applying it failed".
 	Refusal string `protobuf:"bytes,5,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	// standing_id names the standing approval this answer granted, if any.
 	StandingId    string `protobuf:"bytes,6,opt,name=standing_id,json=standingId,proto3" json:"standing_id,omitempty"`

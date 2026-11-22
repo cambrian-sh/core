@@ -101,8 +101,10 @@ func (s *Service) ListApprovals(ctx context.Context, req *pb.ListApprovalsOpRequ
 }
 
 // AnswerApproval answers one approval as the caller. A refusal is ok=false with
-// the reason, never a silent success. Audited (command_id + reason) once the
-// hub has authorised the answer.
+// the reason, never a silent success. An answer that was recorded but whose
+// effect failed is ok=true with the failure text in refusal (the proto names
+// both cases, ENG-2687). Audited (command_id + reason) once the hub has
+// authorised the answer.
 func (s *Service) AnswerApproval(ctx context.Context, req *pb.AnswerApprovalOpRequest) (*pb.AnswerApprovalOpResponse, error) {
 	me, err := s.approvalCaller(ctx, false)
 	if err != nil {
