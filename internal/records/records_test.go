@@ -100,6 +100,10 @@ type fakeObjects struct {
 	listed []domain.ObjectsQuery
 	scopes []*domain.TagPredicate
 	view   *domain.ObjectView
+	// past answers GetAsOf from pastFrom on (records_asof_test.go).
+	past     *domain.ObjectView
+	pastFrom time.Time
+	asOf     []domain.ObjectAsOf
 }
 
 func (o *fakeObjects) List(_ context.Context, scope *domain.TagPredicate, q domain.ObjectsQuery) (domain.ObjectsResult, error) {
@@ -214,7 +218,7 @@ func TestGet_ReturnsAttributesAndEventsUnderTheCallersScope(t *testing.T) {
 		t.Fatalf("found = %v: %v", m["found"], m)
 	}
 	body, _ := json.Marshal(m)
-	for _, want := range []string{`"value":"shipped"`, `"value":"2026-11-05T00:00:00Z"`, `"type":"order_shipped"`, `"as_of":"2026-11-02T09:30:00Z"`, `"guarantee"`} {
+	for _, want := range []string{`"value":"shipped"`, `"value":"2026-11-05T00:00:00Z"`, `"type":"order_shipped"`, `"changed_at":"2026-11-02T09:30:00Z"`, `"guarantee"`} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("answer lacks %s: %s", want, body)
 		}

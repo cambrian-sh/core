@@ -22,6 +22,12 @@
 // nothing here tests a row. No predicate on ctx refuses (fail closed). Hidden
 // and absent read the same: a record the caller may not see is "not found".
 //
+// PAST DATES (ENG-2672). get with as_of reads the record as of a past time
+// through the objects reader's as-of read (ADR-0161 D6, Reader.GetAsOf) in the
+// view the caller names (known by default). Without as_of every value is
+// today's, and the tool says so, so a model asked "what did we know on ..."
+// either reads history or tells the person it only has the current value.
+//
 // SCOPE. Look-ups and listings only: no aggregates, joins, comparisons or
 // decision logic (those stay with the parked operations-brain layers L2–L6).
 // Retired rows are never returned (IncludeRetired is operator-plane only).
@@ -80,6 +86,8 @@ type TypedPlane interface {
 type ObjectReader interface {
 	List(ctx context.Context, scope *domain.TagPredicate, q domain.ObjectsQuery) (domain.ObjectsResult, error)
 	Get(ctx context.Context, scope *domain.TagPredicate, namespace, entityID string) (domain.ObjectView, error)
+	// GetAsOf is the ADR-0161 D6 point read as of a time in a history view.
+	GetAsOf(ctx context.Context, scope *domain.TagPredicate, namespace, entityID string, asOf domain.ObjectAsOf) (domain.ObjectView, error)
 }
 
 // Deps are what the tool reads.
@@ -131,13 +139,17 @@ func (t *tool) Spec() domain.SystemTool {
 			"filters. Use it for questions about a specific record (\"where is order ORD-1042?\", \"what is the " +
 			"status of deviation DEV-7?\", \"what happened to this shipment?\") and to list records of one type. " +
 			"Actions: get (one record: the latest value of each attribute it has, e.g. status or promised date, " +
-			"and the events it took part in, oldest first); find (record ids matching an id fragment, having an " +
+			"and the events it took part in, oldest first; with as_of, the record as it stood at a past date " +
+			"instead); find (record ids matching an id fragment, having an " +
 			"attribute, or taking part in an event type; or objects of a declared kind with simple where " +
 			"filters); events (one record's events, optionally of one type or within from/to); types (which " +
 			"attributes and event types exist, to learn the names). You only ever see records the person you " +
 			"are working for may see; a record that is hidden reads exactly like one that does not exist, so " +
 			"say you found no such record rather than guessing. Values are the latest stored values, not " +
-			"verified world truth; quote dates and statuses exactly as returned. No totals or comparisons: " +
+			"verified world truth; quote dates and statuses exactly as returned. PAST DATES: for any question " +
+			"about an earlier time (\"what did we know on 21 November?\", \"what was the status last week?\") " +
+			"call get with as_of set to that date or time; without as_of every value is TODAY's, so never " +
+			"answer a past-date question from a get without as_of. No totals or comparisons: " +
 			"use the calc tools on the returned rows for those.",
 		Schema: []byte(`{"type":"object","properties":{` +
 			`"action":{"type":"string","enum":["get","find","events","types"],"description":"get one record, find records, list one record's events, or list the types that exist"},` +
@@ -151,6 +163,8 @@ func (t *tool) Spec() domain.SystemTool {
 			`"required":["property","op"],"additionalProperties":false}},` +
 			`"from":{"type":"string","description":"events: RFC3339 window start (inclusive)"},` +
 			`"to":{"type":"string","description":"events: RFC3339 window end (exclusive)"},` +
+			`"as_of":{"type":"string","description":"get: read the record as it stood at this past time instead of today: RFC3339 (2026-11-21T12:00:00Z) or a date (2026-11-21, meaning the end of that day, UTC)"},` +
+			`"view":{"type":"string","enum":["known","observed","reconstructed"],"description":"get with as_of: known (default) = what the company's systems had recorded by then; observed = what Cambrian itself had received by then (for auditing a past decision); reconstructed = what Cambrian would have held then under today's mappings"},` +
 			`"limit":{"type":"integer","minimum":1,"description":"maximum rows (bounded by the deployment)"}},` +
 			`"required":["action"],"additionalProperties":false}`),
 		Effects: []domain.ToolEffect{domain.EffectRead},
@@ -173,6 +187,8 @@ type args struct {
 	Where     []whereArg `json:"where"`
 	From      string     `json:"from"`
 	To        string     `json:"to"`
+	AsOf      string     `json:"as_of"`
+	View      string     `json:"view"`
 	Limit     int        `json:"limit"`
 }
 
@@ -378,6 +394,12 @@ func (t *tool) get(ctx context.Context, scope *domain.TagPredicate, a args) (map
 	if a.ID == "" {
 		return nil, fmt.Errorf("%s: get needs id", ToolName)
 	}
+	if strings.TrimSpace(a.AsOf) != "" {
+		return t.getAsOf(ctx, scope, a)
+	}
+	if strings.TrimSpace(a.View) != "" {
+		return nil, fmt.Errorf("%s: view applies to get with as_of only", ToolName)
+	}
 	cat := t.d.Plane.Catalog(scope)
 	ents, err := cat.Entities(ctx, domain.EntityFilter{IDs: []string{a.ID}, Limit: 1, PredicateLimit: t.d.MaxAttributes})
 	if err != nil {
@@ -452,7 +474,118 @@ func (t *tool) get(ctx context.Context, scope *domain.TagPredicate, a args) (map
 	}
 	out["record"] = rec
 	out["guarantee"] = guarantee
+	out["values_as_of"] = "today: these are the current values; for an earlier date call get with as_of"
 	return out, nil
+}
+
+// --- get as of a past time ---------------------------------------------------
+
+// parseAsOf reads the as_of argument: an RFC3339 time, or a calendar date
+// meaning the end of that day in UTC (a question "on 21 November" asks what
+// was there by the end of it; today's date means now). A time after now is
+// refused: there is no history of the future, and today's values come from
+// get without as_of.
+func parseAsOf(s string, now time.Time) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	at, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		d, derr := time.Parse("2006-01-02", s)
+		if derr != nil {
+			return time.Time{}, fmt.Errorf("%s: as_of must be RFC3339 (2026-11-21T12:00:00Z) or a date (2026-11-21)", ToolName)
+		}
+		at = d.Add(24*time.Hour - time.Microsecond)
+		if at.After(now) && !d.After(now) {
+			at = now
+		}
+	}
+	at = at.UTC()
+	if at.After(now) {
+		return time.Time{}, fmt.Errorf("%s: as_of %s is in the future; call get without as_of for today's values", ToolName, at.Format(time.RFC3339))
+	}
+	return at, nil
+}
+
+// getAsOf answers get as of a past time through the objects reader's as-of
+// read (ADR-0161 D6) in the named view. Only records of a declared object
+// kind have an as-of read; for any other record the tool says it has no
+// dated value, instead of passing today's value off as history.
+func (t *tool) getAsOf(ctx context.Context, scope *domain.TagPredicate, a args) (map[string]any, error) {
+	at, err := parseAsOf(a.AsOf, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	view := strings.ToLower(strings.TrimSpace(a.View))
+	if view == "" {
+		view = domain.ObjectViewKnown
+	}
+	meaning, ok := viewMeaning[view]
+	if !ok {
+		return nil, fmt.Errorf("%s: view must be known, observed or reconstructed", ToolName)
+	}
+	if t.d.Objects == nil {
+		return nil, fmt.Errorf("%s: this deployment keeps no dated history of records; only the current value "+
+			"(get without as_of) can be given, so tell the person that", ToolName)
+	}
+	asOf := map[string]any{"at": at.Format(time.RFC3339Nano), "view": view, "meaning": meaning}
+	v, err := t.d.Objects.GetAsOf(ctx, scope, "", a.ID, domain.ObjectAsOf{At: at, View: view})
+	switch {
+	case errors.Is(err, domain.ErrObjectNotFound), errors.Is(err, domain.ErrObjectsInvalid):
+		// Not a record of a declared kind, not there by then, or hidden: all
+		// read the same (ADR-0128 D12).
+		return map[string]any{"found": false, "as_of": asOf,
+			"note": "no value of this record that you may see as of this time: it may not have existed or been " +
+				"recorded yet, or it is not a kind of record with a dated history. Do not substitute today's value"}, nil
+	case err != nil:
+		return nil, err
+	}
+	rec := map[string]any{"id": a.ID, "kind": v.Kind}
+	props := map[string]any{}
+	for _, p := range v.Properties {
+		if p.Value.Type == "" {
+			continue
+		}
+		pv := map[string]any{"value": value(p.Value)}
+		if !p.At.IsZero() {
+			pv["changed_at"] = p.At.UTC().Format(time.RFC3339)
+		}
+		if p.KnownAt != nil {
+			pv["known_at"] = p.KnownAt.UTC().Format(time.RFC3339)
+		}
+		props[p.Property] = pv
+	}
+	rec["properties"] = props
+	if len(v.Cleared) > 0 {
+		cl := map[string]any{}
+		for _, c := range v.Cleared {
+			cl[c.Property] = c.At.UTC().Format(time.RFC3339)
+		}
+		rec["cleared"] = cl
+	}
+	if v.Lifecycle != nil && v.Lifecycle.State != "" {
+		rec["state"] = v.Lifecycle.State
+	}
+	if len(v.Timeline) > 0 {
+		n := min(len(v.Timeline), t.d.MaxEvents)
+		hist := make([]map[string]any, 0, n)
+		for _, e := range v.Timeline[:n] { // latest first, up to the as-of time
+			h := map[string]any{"at": e.At.UTC().Format(time.RFC3339)}
+			if e.Kind == domain.ObjectTimelineEvent {
+				h["event_type"] = e.EventType
+			} else if e.Property != "" {
+				h["attribute"], h["value"] = e.Property, value(e.Value)
+			}
+			hist = append(hist, h)
+		}
+		rec["history"] = hist
+	}
+	return map[string]any{"found": true, "as_of": asOf, "record": rec}, nil
+}
+
+// viewMeaning is what each view's answer means, for the calling model.
+var viewMeaning = map[string]string{
+	domain.ObjectViewKnown:         "the values the company's systems had recorded by this time",
+	domain.ObjectViewObserved:      "the values Cambrian itself had received by this time",
+	domain.ObjectViewReconstructed: "the values Cambrian would have held at this time under today's mappings",
 }
 
 // ─── events ──────────────────────────────────────────────────────────────────
@@ -528,7 +661,9 @@ func attribute(row domain.QueryRow) map[string]any {
 		a["value"] = row["value_decimal"] // exact text
 	}
 	if at := when(row["occurred_at"]); at != "" {
-		a["as_of"] = at
+		// When the value took effect at the source, not the time the answer
+		// is for (ENG-2672: labelled as_of, it read as "known as of").
+		a["changed_at"] = at
 	}
 	if loc, ok := row["location"]; ok {
 		a["location"] = loc
