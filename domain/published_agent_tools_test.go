@@ -96,3 +96,28 @@ func TestPublishedToolDispatch_RunsAsTheCallingAgent(t *testing.T) {
 		t.Fatal("an anonymous call must refuse")
 	}
 }
+
+// ENG-2665: an object answer keeps its fields at the top level (as an outside MCP
+// client reads structuredContent), so an agent-plane caller finds e.g.
+// activation.approval.ID where it would there; text and receipt never overwrite
+// a field the handler set.
+func TestRenderPublishedResult_Shapes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  PublishedToolResult
+		want string
+	}{
+		{"object", PublishedToolResult{Text: "saved", ReceiptRef: "r1",
+			Structured: json.RawMessage(`{"activation":{"approval":{"ID":"a1"}}}`)},
+			`{"activation":{"approval":{"ID":"a1"}},"receipt_ref":"r1","text":"saved"}`},
+		{"handler text kept", PublishedToolResult{Text: "outer", Structured: map[string]string{"text": "inner"}},
+			`{"text":"inner"}`},
+		{"array", PublishedToolResult{Text: "two", Structured: []int{1, 2}}, `{"structured":[1,2],"text":"two"}`},
+		{"text only", PublishedToolResult{Text: "done"}, `{"text":"done"}`},
+	} {
+		got, err := renderPublishedResult(tc.res)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: %s (%v), want %s", tc.name, got, err, tc.want)
+		}
+	}
+}

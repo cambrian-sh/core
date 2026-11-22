@@ -84,12 +84,38 @@ func (d *PublishedToolDispatch) Tools() []SystemTool {
 // default handler).
 func (d *PublishedToolDispatch) Empty() bool { return d == nil || len(d.handlers) == 0 }
 
-// publishedAgentResult is what the calling model sees: the handler's text and
-// its structured answer, plus the receipt handle when there is one.
-type publishedAgentResult struct {
-	Text       string `json:"text,omitempty"`
-	Structured any    `json:"structured,omitempty"`
-	ReceiptRef string `json:"receipt_ref,omitempty"`
+// renderPublishedResult is what the calling model (and any agent-plane caller)
+// sees. When the structured answer is a JSON object its fields stay at the top
+// level — the same shape an outside MCP client reads as structuredContent — with
+// the human rendering added as "text" and the receipt handle as "receipt_ref"
+// (a key the handler already set is never overwritten). Any other structured
+// answer is carried under "structured".
+func renderPublishedResult(res PublishedToolResult) ([]byte, error) {
+	extra := map[string]any{}
+	if res.Text != "" {
+		extra["text"] = res.Text
+	}
+	if res.ReceiptRef != "" {
+		extra["receipt_ref"] = res.ReceiptRef
+	}
+	if res.Structured != nil {
+		raw, err := json.Marshal(res.Structured)
+		if err != nil {
+			return nil, fmt.Errorf("published tool result: %w", err)
+		}
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) == nil && obj != nil {
+			for k, v := range extra {
+				if _, taken := obj[k]; !taken {
+					b, _ := json.Marshal(v) // a string: cannot fail
+					obj[k] = b
+				}
+			}
+			return json.Marshal(obj)
+		}
+		extra["structured"] = json.RawMessage(raw)
+	}
+	return json.Marshal(extra)
 }
 
 // Execute implements ToolHandler. The executor has already authorized the
@@ -124,5 +150,5 @@ func (d *PublishedToolDispatch) Execute(ctx context.Context, call ToolCall) ([]b
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(publishedAgentResult{Text: res.Text, Structured: res.Structured, ReceiptRef: res.ReceiptRef})
+	return renderPublishedResult(res)
 }
