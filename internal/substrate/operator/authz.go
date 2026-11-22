@@ -235,6 +235,10 @@ var memberMethods = map[string]bool{
 	operatorMethodPrefix + "ListStandingApprovals":  true,
 	operatorMethodPrefix + "RevokeStandingApproval": true,
 	operatorMethodPrefix + "ShareToTeam":            true,
+	// ADR-0169 D3: a person grants a standing authorization they answer for
+	// (an operator any). The hub decides who may; NOT self-service, so a
+	// Viewer is refused by the plane role before the hub is asked.
+	operatorMethodPrefix + "GrantStandingMandate": true,
 	// Premium planes' member surfaces (their own accounts, their own reporting
 	// chain) are DECLARED by the plugin that serves them (MethodRoles), not listed
 	// here: core names no premium method.

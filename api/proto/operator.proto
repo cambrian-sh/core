@@ -269,6 +269,15 @@ service OperatorConsole {
   // Revokes a standing approval: its beneficiary, its granter, or an operator.
   // command_id + reason, audited.
   rpc RevokeStandingApproval(RevokeStandingApprovalOpRequest) returns (CommandAck);
+  // ADR-0169 D3 (contract 0120, capability "standing-mandates"): a person grants
+  // or changes a standing authorization — a bounded mandate for one action type.
+  // The authenticated caller is the granter, never a request field: only a person
+  // (the mandate's accountable owner, or an operator) may; an agent or any other
+  // non-person principal is refused (PermissionDenied) and the attempt logged.
+  // Granting the same action_type + scope again changes the mandate and raises
+  // its version. Revoke and list with the two RPCs above. command_id + reason,
+  // audited.
+  rpc GrantStandingMandate(GrantStandingMandateOpRequest) returns (GrantStandingMandateOpResponse);
 
   // ADR-0142 D12: material an agent writes in a person's conversation is
   // private to that person (owner:<id>). ShareToTeam is the explicit,
@@ -2565,6 +2574,72 @@ message StandingApprovalOp {
   int32 use_count = 13;
   string from_approval = 14;
   bool active = 15;
+  // mandate is set on a standing authorization (action_class "action_mandate",
+  // ADR-0169 D3; contract 0120).
+  ActionMandateOp mandate = 16;
+}
+
+// ActionMandateOp is the business mandate of a standing authorization
+// (ADR-0169 D3): who answers for it, the action type it permits, its resource
+// scope, recipient and parameter restrictions, and its limits. At least one of
+// max_per_window or aggregate_limit bounds it.
+message ActionMandateOp {
+  // accountable_owner is a person, "user:<id>" (a bare id means a user).
+  // Empty on a grant: the caller.
+  string accountable_owner = 1;
+  // action_type is the permitted declaration "<id>@<version>".
+  string action_type = 2;
+  // The resource scope: a use's target must be of a listed kind or be a listed
+  // record. At least one is required.
+  repeated string target_kinds = 3;
+  repeated string target_records = 4;
+  // recipients an action may address; empty = it may name none.
+  repeated string recipients = 5;
+  // parameters: a listed parameter must take one of its listed values.
+  repeated MandateParameterOp parameters = 6;
+  // max_cost_per_action caps one action's cost (0 = no cap).
+  double max_cost_per_action = 7;
+  // currency of every cost and limit; required with a cost limit.
+  string currency = 8;
+  // max_per_window actions per window_seconds (0 = no frequency limit).
+  int32 max_per_window = 9;
+  int64 window_seconds = 10;
+  // aggregate_limit caps the summed cost of every reservation (0 = none).
+  double aggregate_limit = 11;
+  // preconditions are rule ids that must hold before each dispatch.
+  repeated string preconditions = 12;
+  // valid_from_unix_ms: no use before it (0 = at once).
+  int64 valid_from_unix_ms = 13;
+  // version is set by the kernel; it increases with every change. Ignored on
+  // a grant.
+  int32 version = 14;
+}
+
+message MandateParameterOp {
+  string name = 1;
+  repeated string values = 2;
+}
+
+message GrantStandingMandateOpRequest {
+  string command_id = 1;
+  string reason = 2;
+  // scope names the mandate among the mandates for its action type
+  // ("supplier-expedites"); with the action type it keys the mandate.
+  string scope = 3;
+  ActionMandateOp mandate = 4;
+  // beneficiary is the person the actions are for, "user:<id>" (empty = the
+  // accountable owner).
+  string beneficiary = 5;
+  // expires_at_unix_ms ends validity (0 = until revoked).
+  int64 expires_at_unix_ms = 6;
+}
+
+message GrantStandingMandateOpResponse {
+  string command_id = 1;
+  bool deduped = 2;
+  // standing is the granted or changed standing authorization, its mandate
+  // carrying the new version.
+  StandingApprovalOp standing = 3;
 }
 
 message ListStandingApprovalsOpRequest {

@@ -123,6 +123,9 @@ type ApprovalHub interface {
 	List(ctx context.Context, q ApprovalQuery) ([]ApprovalItem, error)
 	ListStanding(ctx context.Context, q StandingQuery) ([]StandingApproval, error)
 	RevokeStanding(ctx context.Context, id string, by Approver, reason string) (StandingApproval, error)
+	// GrantMandate records or changes a standing authorization (ADR-0169 D3);
+	// only a person may.
+	GrantMandate(ctx context.Context, g MandateGrant, by Approver) (StandingApproval, error)
 }
 
 var _ ApprovalHub = (*AddressedHub)(nil)

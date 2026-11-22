@@ -56,6 +56,9 @@ func (f *fakeApprovalHub) ListStanding(context.Context, domain.StandingQuery) ([
 func (f *fakeApprovalHub) RevokeStanding(context.Context, string, domain.Approver, string) (domain.StandingApproval, error) {
 	return domain.StandingApproval{}, nil
 }
+func (f *fakeApprovalHub) GrantMandate(context.Context, domain.MandateGrant, domain.Approver) (domain.StandingApproval, error) {
+	return domain.StandingApproval{}, nil
+}
 
 func TestExecutionControlHub_RegisterLookupDeregister(t *testing.T) {
 	t.Parallel()

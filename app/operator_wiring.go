@@ -471,6 +471,10 @@ func composeOperator(ctx context.Context, k *Kernel, operatorFeed *operator.Spoo
 		// ApprovalOp rule/answerable/state fields and the feed's HITLResolvedOp.
 		// share-to-team (ADR-0142 D12): ShareToTeam.
 		"addressed-approvals", "share-to-team",
+		// standing-mandates (contract 0120, ADR-0169 D3): GrantStandingMandate and
+		// StandingApprovalOp.mandate - a person grants a bounded standing
+		// authorization on the same hub the two RPCs above list and revoke.
+		"standing-mandates",
 		// memory-ingest-binary: IngestMemoryOpRequest carries `content`/`filename`
 		// (raw bytes -> docling_agent structure parse) + `context`, and MemoryOp
 		// carries `section_path`/`text` for citations. A UI gates its file-upload
@@ -954,7 +958,11 @@ func composeOperator(ctx context.Context, k *Kernel, operatorFeed *operator.Spoo
 	// trail, generations with sizes, last GC), RemovePythonPackage,
 	// RetryPythonPackageInstall and PrunePythonEnv (command_id + reason), capability
 	// "python-packages".
-	d.KernelVersion, d.ContractVersion, d.Capabilities = KernelVersion, "0119", operatorCaps
+	// 0120 (2026-11-22, additive; ENG-2683, ADR-0169 D3): GrantStandingMandate
+	// (+ ActionMandateOp, MandateParameterOp) - a person grants or changes a
+	// bounded standing authorization; an agent is refused. StandingApprovalOp
+	// carries the mandate (field 16). Capability "standing-mandates".
+	d.KernelVersion, d.ContractVersion, d.Capabilities = KernelVersion, "0120", operatorCaps
 	// ADR-0089: plugin identity rides the same handshake. Reported for EVERY
 	// declared plugin, registered or not — the console needs to distinguish "this
 	// deployment has no such plugin" from "it declined to register".

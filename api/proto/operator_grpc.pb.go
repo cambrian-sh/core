@@ -73,6 +73,7 @@ const (
 	OperatorConsole_AnswerApproval_FullMethodName            = "/cambrian.OperatorConsole/AnswerApproval"
 	OperatorConsole_ListStandingApprovals_FullMethodName     = "/cambrian.OperatorConsole/ListStandingApprovals"
 	OperatorConsole_RevokeStandingApproval_FullMethodName    = "/cambrian.OperatorConsole/RevokeStandingApproval"
+	OperatorConsole_GrantStandingMandate_FullMethodName      = "/cambrian.OperatorConsole/GrantStandingMandate"
 	OperatorConsole_ShareToTeam_FullMethodName               = "/cambrian.OperatorConsole/ShareToTeam"
 	OperatorConsole_ListWatches_FullMethodName               = "/cambrian.OperatorConsole/ListWatches"
 	OperatorConsole_RegisterWatch_FullMethodName             = "/cambrian.OperatorConsole/RegisterWatch"
@@ -395,6 +396,15 @@ type OperatorConsoleClient interface {
 	// Revokes a standing approval: its beneficiary, its granter, or an operator.
 	// command_id + reason, audited.
 	RevokeStandingApproval(ctx context.Context, in *RevokeStandingApprovalOpRequest, opts ...grpc.CallOption) (*CommandAck, error)
+	// ADR-0169 D3 (contract 0120, capability "standing-mandates"): a person grants
+	// or changes a standing authorization — a bounded mandate for one action type.
+	// The authenticated caller is the granter, never a request field: only a person
+	// (the mandate's accountable owner, or an operator) may; an agent or any other
+	// non-person principal is refused (PermissionDenied) and the attempt logged.
+	// Granting the same action_type + scope again changes the mandate and raises
+	// its version. Revoke and list with the two RPCs above. command_id + reason,
+	// audited.
+	GrantStandingMandate(ctx context.Context, in *GrantStandingMandateOpRequest, opts ...grpc.CallOption) (*GrantStandingMandateOpResponse, error)
 	// ADR-0142 D12: material an agent writes in a person's conversation is
 	// private to that person (owner:<id>). ShareToTeam is the explicit,
 	// policy-checked publish: the caller must own the document, the target tags
@@ -1578,6 +1588,16 @@ func (c *operatorConsoleClient) RevokeStandingApproval(ctx context.Context, in *
 	return out, nil
 }
 
+func (c *operatorConsoleClient) GrantStandingMandate(ctx context.Context, in *GrantStandingMandateOpRequest, opts ...grpc.CallOption) (*GrantStandingMandateOpResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GrantStandingMandateOpResponse)
+	err := c.cc.Invoke(ctx, OperatorConsole_GrantStandingMandate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *operatorConsoleClient) ShareToTeam(ctx context.Context, in *ShareToTeamOpRequest, opts ...grpc.CallOption) (*ShareToTeamOpResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ShareToTeamOpResponse)
@@ -2672,6 +2692,15 @@ type OperatorConsoleServer interface {
 	// Revokes a standing approval: its beneficiary, its granter, or an operator.
 	// command_id + reason, audited.
 	RevokeStandingApproval(context.Context, *RevokeStandingApprovalOpRequest) (*CommandAck, error)
+	// ADR-0169 D3 (contract 0120, capability "standing-mandates"): a person grants
+	// or changes a standing authorization — a bounded mandate for one action type.
+	// The authenticated caller is the granter, never a request field: only a person
+	// (the mandate's accountable owner, or an operator) may; an agent or any other
+	// non-person principal is refused (PermissionDenied) and the attempt logged.
+	// Granting the same action_type + scope again changes the mandate and raises
+	// its version. Revoke and list with the two RPCs above. command_id + reason,
+	// audited.
+	GrantStandingMandate(context.Context, *GrantStandingMandateOpRequest) (*GrantStandingMandateOpResponse, error)
 	// ADR-0142 D12: material an agent writes in a person's conversation is
 	// private to that person (owner:<id>). ShareToTeam is the explicit,
 	// policy-checked publish: the caller must own the document, the target tags
@@ -3449,6 +3478,9 @@ func (UnimplementedOperatorConsoleServer) ListStandingApprovals(context.Context,
 }
 func (UnimplementedOperatorConsoleServer) RevokeStandingApproval(context.Context, *RevokeStandingApprovalOpRequest) (*CommandAck, error) {
 	return nil, status.Error(codes.Unimplemented, "method RevokeStandingApproval not implemented")
+}
+func (UnimplementedOperatorConsoleServer) GrantStandingMandate(context.Context, *GrantStandingMandateOpRequest) (*GrantStandingMandateOpResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GrantStandingMandate not implemented")
 }
 func (UnimplementedOperatorConsoleServer) ShareToTeam(context.Context, *ShareToTeamOpRequest) (*ShareToTeamOpResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ShareToTeam not implemented")
@@ -4673,6 +4705,24 @@ func _OperatorConsole_RevokeStandingApproval_Handler(srv interface{}, ctx contex
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(OperatorConsoleServer).RevokeStandingApproval(ctx, req.(*RevokeStandingApprovalOpRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OperatorConsole_GrantStandingMandate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GrantStandingMandateOpRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OperatorConsoleServer).GrantStandingMandate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OperatorConsole_GrantStandingMandate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OperatorConsoleServer).GrantStandingMandate(ctx, req.(*GrantStandingMandateOpRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -6410,6 +6460,10 @@ var OperatorConsole_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RevokeStandingApproval",
 			Handler:    _OperatorConsole_RevokeStandingApproval_Handler,
+		},
+		{
+			MethodName: "GrantStandingMandate",
+			Handler:    _OperatorConsole_GrantStandingMandate_Handler,
 		},
 		{
 			MethodName: "ShareToTeam",

@@ -239,7 +239,7 @@ func standingOp(st domain.StandingApproval, now time.Time) *pb.StandingApprovalO
 		GrantedBy: st.GrantedBy.Principal.String(), GrantedAtUnixMs: ms(st.GrantedAt),
 		ExpiresAtUnixMs: ms(st.ExpiresAt), RevokedAtUnixMs: ms(st.RevokedAt), RevokedBy: st.RevokedBy,
 		Reason: st.Reason, LastUsedAtUnixMs: ms(st.LastUsedAt), UseCount: int32(st.UseCount),
-		FromApproval: st.FromApproval, Active: st.Active(now),
+		FromApproval: st.FromApproval, Active: st.Active(now), Mandate: mandateOp(st.Mandate),
 	}
 	if !st.Beneficiary.IsZero() {
 		op.Beneficiary = st.Beneficiary.String()
