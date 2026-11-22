@@ -424,7 +424,7 @@ func (s *PgEventStore) PointLookup(ctx context.Context, namespace, entityID, pre
 func latestValueSQL(filter string) string {
 	return `WITH c AS (
 		SELECT observations.*, row_number() OVER (PARTITION BY COALESCE(e.source_id, '')
-			ORDER BY observations.occurred_at DESC, observations.id DESC) AS source_rank
+			ORDER BY ` + objects.LatestRowOrder("observations") + `) AS source_rank
 		FROM observations LEFT JOIN evidence e ON e.id = observations.evidence_id
 		WHERE observations.namespace_id=$1 AND observations.entity_id=$2 AND observations.predicate=$3` + filter + `)
 		SELECT ` + observationColumns + ` FROM c

@@ -129,7 +129,7 @@ func admitClears(ctx context.Context, tx pgx.Tx, staged []stagedObs) (skipped ma
 			LEFT JOIN evidence le ON le.id = lo.evidence_id
 			WHERE lo.namespace_id = g.ns AND lo.entity_id = g.entity AND lo.predicate = g.pred
 			  AND COALESCE(le.source_id, '') = g.src`+objects.NotRetired("lo")+`
-			ORDER BY lo.occurred_at DESC, lo.id DESC LIMIT 1) x`, nss, ents, preds, srcs)
+			ORDER BY `+objects.LatestRowOrder("lo")+` LIMIT 1) x`, nss, ents, preds, srcs)
 	if err != nil {
 		return nil, fmt.Errorf("bulk merge: clear admission: %w", err)
 	}

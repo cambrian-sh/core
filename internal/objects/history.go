@@ -325,7 +325,8 @@ func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 		SELECT DISTINCT ON (p.ord, o.predicate, COALESCE(e.source_id, ''), o.value_type)
 			p.ord, o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
 			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE('ev_' || o.evidence_id::text, ''), o.classification,
-			o.learned_at, o.created_at, COALESCE(o.mapping_revision, 0), o.measurement, COALESCE(o.unit, ''), o.source_recorded_at
+			o.learned_at, o.created_at, COALESCE(o.mapping_revision, 0), o.measurement, COALESCE(o.unit, ''), o.source_recorded_at,
+			COALESCE(o.source_revision, '')
 		FROM p JOIN observations o ON o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = p.entity
 		LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE TRUE` + viewPredicate("o", "p.t", o.View)
@@ -333,7 +334,7 @@ func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 		sql += " AND o.occurred_at >= " + b.arg(o.Window.From.UTC()) + " AND o.occurred_at < " + b.arg(o.Window.To.UTC())
 	}
 	sql += b.typedRowVisible("o.evidence_id", "o.classification") + `
-		ORDER BY p.ord, o.predicate, COALESCE(e.source_id, ''), o.value_type, o.occurred_at DESC, o.id DESC`
+		ORDER BY p.ord, o.predicate, COALESCE(e.source_id, ''), o.value_type, ` + LatestRowOrder("o")
 	rows, err := tx.Query(ctx, sql, b.args...)
 	if err != nil {
 		return err
@@ -347,12 +348,14 @@ func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 		var mrev int32
 		var measurement []byte
 		var recorded *time.Time
+		var rev string
 		if err := scanValue(rows, &c, func(v ...any) []any {
 			return append([]any{&ord, &id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags,
-				&learned, &c.AppliedAt, &mrev, &measurement, &c.Unit, &recorded)...)
+				&learned, &c.AppliedAt, &mrev, &measurement, &c.Unit, &recorded, &rev)...)
 		}); err != nil {
 			return err
 		}
+		c.SourceOrder = SourceOrderOf(rev)
 		if len(measurement) > 0 { // ADR-0161 D4, as readCandidates reads it
 			var m domain.MeasurementContext
 			if err := json.Unmarshal(measurement, &m); err != nil {

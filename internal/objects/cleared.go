@@ -18,5 +18,5 @@ func ClearAdmissible(ns, entity, predicate, evidence string) string {
 		WHERE lo.namespace_id = ` + ns + ` AND lo.entity_id = ` + entity + ` AND lo.predicate = ` + predicate + `
 		  AND COALESCE(le.source_id, '') = COALESCE((SELECT ce.source_id FROM evidence ce WHERE ce.id = ` + evidence + `), '')` +
 		NotRetired("lo") + `
-		ORDER BY lo.occurred_at DESC, lo.id DESC LIMIT 1), FALSE)`
+		ORDER BY ` + LatestRowOrder("lo") + ` LIMIT 1), FALSE)`
 }

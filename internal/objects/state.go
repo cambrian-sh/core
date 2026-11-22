@@ -637,11 +637,11 @@ var (
 		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type)
 			o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
 			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE('ev_' || o.evidence_id::text, ''), o.classification,
-			o.measurement, COALESCE(o.unit, '')
+			o.measurement, COALESCE(o.unit, ''), COALESCE(o.source_revision, '')
 		FROM observations o
 		LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE o.namespace_id = $1 AND o.entity_id = $2` + NotRetired("o") + `
-		ORDER BY o.predicate, COALESCE(e.source_id, ''), o.value_type, o.occurred_at DESC, o.id DESC`
+		ORDER BY o.predicate, COALESCE(e.source_id, ''), o.value_type, ` + LatestRowOrder("o")
 	candidateItemsSQL = `
 		SELECT r.kind, r.actor, ki.id, ki.asserted_by, ki.asserted_at, ki.classification, COALESCE('ev_' || ki.evidence_id::text, ''),
 			sv.predicate, sv.value_type, sv.value_date, sv.value_number, sv.value_text, sv.value_entity_id, sv.value_decimal::text
@@ -661,11 +661,13 @@ func scanObservationCandidates(rows pgx.Rows) ([]Candidate, error) {
 		var id int64
 		var tags, parties, rowTags []string
 		var measurement []byte
+		var rev string
 		if err := scanValue(rows, &c, func(v ...any) []any {
-			return append([]any{&id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags, &measurement, &c.Unit)...)
+			return append([]any{&id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags, &measurement, &c.Unit, &rev)...)
 		}); err != nil {
 			return nil, err
 		}
+		c.SourceOrder = SourceOrderOf(rev)
 		if len(measurement) > 0 {
 			var m domain.MeasurementContext
 			if err := json.Unmarshal(measurement, &m); err != nil {

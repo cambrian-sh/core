@@ -22,6 +22,7 @@ package objects
 
 import (
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/cambrian-sh/core/domain"
@@ -41,6 +42,11 @@ type Candidate struct {
 	// ID breaks a tie at equal rank and time (the larger wins); unique per row:
 	// "o" + the zero-padded observation id, "i" + the item id.
 	ID string
+	// SourceOrder is the source's own order of an observation: its source
+	// revision when that is a decimal number (a change-log row's change id),
+	// canonical (no leading zeros), else "". Between rows of one source at
+	// equal event time it decides before ID (sourceOrderLess, LatestRowOrder).
+	SourceOrder string
 	// Tags and Parties are the visibility of the row the value came from, the
 	// per-property companions the P4 fence reads. Tags is nil when the row has
 	// no evidence to classify it (an observation without evidence), which no
@@ -243,7 +249,8 @@ func ValueOrClear(vs domain.ValueSpec, c Candidate) bool {
 	return c.Value.Type == vs.Type || c.Value.Type == domain.ValueTypeCleared
 }
 
-// betterUnder orders candidates by (authority rank, event time, id).
+// betterUnder orders candidates by (authority rank, event time, the source's
+// own order within one source, id).
 func betterUnder(authority []string) func(a, b Candidate) bool {
 	rank := func(c Candidate) int {
 		for i, s := range authority {
@@ -260,8 +267,72 @@ func betterUnder(authority []string) func(a, b Candidate) bool {
 		if !a.At.Equal(b.At) {
 			return a.At.After(b.At)
 		}
+		if a.Source == b.Source && a.SourceOrder != b.SourceOrder {
+			return sourceOrderLess(b.SourceOrder, a.SourceOrder)
+		}
 		return a.ID > b.ID
 	}
+}
+
+// Same-time rows of one source (ENG-2666): a source's change log can stamp
+// two changes with the same second (Odoo's mail_message.date), and the
+// insert id follows delivery order, not the source's. So within one source,
+// at equal event time, the source's own order decides before the id: a row
+// whose source revision is a decimal number (the change id) orders by that
+// number, and a row without one (a record read) counts as later than every
+// numbered row, because a record read shows the record after the changes it
+// logged at that time. LatestRowOrder is the same rule in SQL; across
+// sources the id still decides (ADR-0161 D6: authority, event time, id).
+
+// sourceOrderMaxDigits bounds a numeric source revision (numeric(38) in SQL).
+const sourceOrderMaxDigits = 38
+
+// SourceOrderOf is the SourceOrder of a source revision: its canonical
+// decimal digits, or "" when it is not a decimal number of at most 38 digits.
+func SourceOrderOf(rev string) string {
+	if rev == "" || len(rev) > sourceOrderMaxDigits {
+		return ""
+	}
+	for i := 0; i < len(rev); i++ {
+		if rev[i] < '0' || rev[i] > '9' {
+			return ""
+		}
+	}
+	t := strings.TrimLeft(rev, "0")
+	if t == "" {
+		return "0"
+	}
+	return t
+}
+
+// sourceOrderLess reports whether source order a is earlier than b; "" (no
+// number) is the latest.
+func sourceOrderLess(a, b string) bool {
+	switch {
+	case a == b:
+		return false
+	case a == "":
+		return false
+	case b == "":
+		return true
+	case len(a) != len(b):
+		return len(a) < len(b)
+	}
+	return a < b
+}
+
+// SourceOrderSQL renders the SQL form of SourceOrderOf over the typed row
+// aliased a: its source revision as numeric, NULL when not a number.
+func SourceOrderSQL(a string) string {
+	return "(CASE WHEN " + a + ".source_revision ~ '^[0-9]{1,38}$' THEN " + a + ".source_revision::numeric END)"
+}
+
+// LatestRowOrder renders the ORDER BY of "a source's latest observation"
+// over the observation aliased a: event time, then the source's own order
+// (no number = latest), then id — the order betterUnder keeps within one
+// source. Every read that picks a source's latest row uses it.
+func LatestRowOrder(a string) string {
+	return a + ".occurred_at DESC, " + SourceOrderSQL(a) + " DESC NULLS FIRST, " + a + ".id DESC"
 }
 
 // SameValue reports whether two typed values are equal (the predicate name is
