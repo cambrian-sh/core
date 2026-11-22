@@ -97,6 +97,22 @@ func NewActionRecordStore(ctx context.Context, pool *pgxpool.Pool) domain.Action
 	return nil
 }
 
+// NewActionTypeStore returns the declared action-type store (ADR-0169 D1,
+// ENG-2609) over pool, or nil when there is no pool or migration 0091 is
+// missing (logged): KernelServices.ActionTypes is then nil and the actions
+// plugin refuses to build its executor.
+func NewActionTypeStore(ctx context.Context, pool *pgxpool.Pool) domain.ActionTypeStore {
+	if pool == nil {
+		return nil
+	}
+	pg := postgres.NewPgActionTypeStore(pool)
+	if !pg.Ready(ctx) {
+		slog.Warn("ADR-0169: action_types table missing (migration 0091 not applied); no action type can be declared or read")
+		return nil
+	}
+	return pg
+}
+
 // buildActionRecordStore returns the ADR-0154 durable action record over the
 // shared pool, or nil when there is no database or migration 0046 is missing
 // (logged): idempotent writes then stay in memory, as before (ADR-0154 D6).

@@ -312,6 +312,7 @@ DeliverProgress: func(context.Context, string, string, bool) error
 WorkerConsent: domain.consentView
 Approvals: *domain.AddressedHub
 ActionRecords: *postgres.PgActionRecordStore
+ActionTypes: *postgres.PgActionTypeStore
 SQL: *pgxpool.Pool
 AgentExists: func(string) bool
 SessionScopes: *session.SessionManager

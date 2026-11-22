@@ -533,6 +533,15 @@ type KernelServices struct {
 	// execute actions rather than keep a record of its own.
 	ActionRecords domain.ActionRecordStore
 
+	// ActionTypes is the store of declared action types (ADR-0169 D1; owner
+	// decision 2026-11-22 on ENG-2609): per namespace, versioned, immutable
+	// per version, saved through ActionType.Validate. Premium's executor
+	// reads the (id, version) an action runs under from it; the package
+	// installer declares a package's action types with their pack@version.
+	// nil when there is no database or migration 0091 is missing; a plugin
+	// must then refuse to run actions rather than keep declarations of its own.
+	ActionTypes domain.ActionTypeStore
+
 	// SQL is the kernel's Postgres pool, handed to plugins that own their own
 	// tables (the policy plugin's agent_scopes / policy objects). nil when no
 	// Postgres is configured — a plugin must degrade rather than panic.

@@ -211,7 +211,9 @@ func (b *kernelBuild) buildKernelServices() {
 		Approvals:       toolApproval, // ADR-0142 D11
 		// ADR-0154 / ADR-0169 D13: the one action record, for premium's executor.
 		ActionRecords: NewActionRecordStore(b.ctx, vec.Pool()),
-		SQL:           vec.Pool(),
+		// ADR-0169 D1 (ENG-2609): the declared action types the executor reads.
+		ActionTypes: NewActionTypeStore(b.ctx, vec.Pool()),
+		SQL:         vec.Pool(),
 		// ADR-0104 D6.2: a plugin resolves a reference by ASKING, never by holding
 		// a store. The reader runs Authorizer.ReadFilter for the plugin's principal,
 		// so the plugin says who it is and the kernel decides what it may see.
