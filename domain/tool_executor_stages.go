@@ -509,8 +509,8 @@ func (e *ToolExecutor) dispatchStage(ctx context.Context, c *toolCall) ([]byte, 
 	req, tool, argHash := c.req, c.tool, c.argHash
 	// Dispatch. ADR-0043: an mcp:<server>/<tool> identity routes to the MCP
 	// handler; ADR-0127 D5: a local:<machine>/<tool> identity routes to the
-	// worker relay; anything else goes to the default Handler (nil in
-	// production, ENG-1421 ⇒ refused below). All implement ToolHandler, so
+	// worker relay; anything else goes to the default Handler (the published
+	// agent-tool dispatch, ADR-0126 D14; nil ⇒ refused below). All implement ToolHandler, so
 	// authorization above is identical — no prefix ever changes what a call must
 	// pass, only who executes it.
 	handler := e.Handler
@@ -571,7 +571,8 @@ func (e *ToolExecutor) dispatchStage(ctx context.Context, c *toolCall) ([]byte, 
 	// cited into the call's collector, and recorded with its ledger entry.
 	callCtx, cites := WithReadCitations(ctx)
 	c.citations = cites
-	result, err := handler.Execute(callCtx, ToolCall{ToolName: req.ToolName, ArgsJSON: req.ArgsJSON, Policy: c.grant.Policy, Meta: callMeta})
+	result, err := handler.Execute(callCtx, ToolCall{ToolName: req.ToolName, ArgsJSON: req.ArgsJSON, Policy: c.grant.Policy, Meta: callMeta,
+		AgentID: req.AgentID, System: req.System})
 	// ENG-531: the session consumes what the tool answered — its result, or its
 	// error text (a remote server writes that too). An operator System call is
 	// not a model's input. Observed before the post_tool hooks: a hook may

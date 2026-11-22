@@ -164,9 +164,11 @@ type ToolExecutor struct {
 	Registry ToolRegistry
 	Grants   GrantsProvider
 	// Handler is the default handler for an identity that is neither mcp: nor
-	// local:. nil in production since ENG-1421 deleted the native tool.py
-	// process handler (MCP tools only, decisions/agent-stack-v2-mcp-tools-and-profiles.md),
-	// so such a call is refused "no tool handler configured".
+	// local:. ENG-1421 deleted the native tool.py process handler (MCP tools
+	// only, decisions/agent-stack-v2-mcp-tools-and-profiles.md); in production
+	// the slot holds the published agent-tool dispatch (ADR-0126 D14,
+	// PublishedToolDispatch) when a plugin offers a tool to internal agents.
+	// nil ⇒ such a call is refused "no tool handler configured".
 	Handler    ToolHandler
 	MCPHandler ToolHandler // ADR-0043: invokes external MCP tools (mcp:<server>/<tool>); nil ⇒ none
 	// ADR-0127 (contribution lane, CL-0): the owner-scoped source of contributed

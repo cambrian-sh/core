@@ -162,9 +162,13 @@ type kernelBuild struct {
 	egressProxy     *egressproxy.Broker
 	mcpServers      []mcp.ServerConfig
 	mcpHandler      domain.ToolHandler
-	mcpPricing      domain.ToolPricingSource
-	mcpBudget       *domain.BudgetLedger
-	mcpAuditor      domain.EgressAuditor
+	// ADR-0126 D14: the published-tool dispatch for internal agents (nil when
+	// no plugin offers one) and the names it registered.
+	publishedAgentHandler domain.ToolHandler
+	publishedAgentNames   []string
+	mcpPricing            domain.ToolPricingSource
+	mcpBudget             *domain.BudgetLedger
+	mcpAuditor            domain.EgressAuditor
 	// tool executor and catalogs
 	toolGrants    *domain.LayeredGrantsStore
 	ledgerSweeper *ledger.Sweeper

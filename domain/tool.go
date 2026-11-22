@@ -128,6 +128,11 @@ type ToolCall struct {
 	// MCP handler sends it as the request's _meta.
 	// Never built from model-written arguments. nil ⇒ none.
 	Meta map[string]any
+	// AgentID and System name the authenticated caller, set by the executor from
+	// the request (never from the arguments). A handler that runs in process —
+	// the published-tool dispatch, ADR-0126 D14 — binds its principal from them.
+	AgentID string
+	System  bool
 }
 
 // ToolHandler executes an already-authorized tool call. The real implementation

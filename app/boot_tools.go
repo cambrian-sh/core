@@ -40,6 +40,15 @@ func (b *kernelBuild) buildMCPEndpoint() error {
 	// owner directive decisions/agent-stack-v2-mcp-tools-and-profiles.md allows
 	// MCP tools only.
 	toolReg := domain.NewInMemoryToolRegistry()
+	// ADR-0126 D14 (ENG-2663): the published tools a plugin offers to internal
+	// agents too — registered here, before ConnectAll and the profile grant sync,
+	// so the allowlist expands over them and the boot index lists them; served
+	// by the executor's default Handler (buildToolExecutor).
+	publishedAgentHandler, publishedAgentNames, err := registerPublishedAgentTools(toolReg, authorizer, composed.publishedTools)
+	if err != nil {
+		return err
+	}
+	b.publishedAgentHandler, b.publishedAgentNames = publishedAgentHandler, publishedAgentNames
 
 	// ADR-0126 D3: the INBOUND MCP endpoint, started here — immediately before
 	// ConnectAll, and that order is the decision, not an accident. ConnectAll is
@@ -396,10 +405,12 @@ func (b *kernelBuild) buildToolExecutor() error {
 		// whose target machine is offline (0 ⇒ 24h).
 		Consent:      workerConsent,
 		ParkDeadline: time.Duration(cfg.MCP.WorkerParkDeadlineMs) * time.Millisecond,
-		// No default Handler: every registered tool is an MCP tool (ADR-0043) or
-		// a contributed local:<machine>/<tool> step (ADR-0127). The native
-		// tool.py process handler and its CAMBRIAN_WEB_* env passthrough are gone
-		// (ENG-1421); any other identity is refused "no tool handler configured".
+		// The default Handler serves the published tools a plugin offers to
+		// internal agents (ADR-0126 D14); nil when none is offered. Every other
+		// registered tool is an MCP tool (ADR-0043) or a contributed
+		// local:<machine>/<tool> step (ADR-0127). The native tool.py process
+		// handler and its CAMBRIAN_WEB_* env passthrough are gone (ENG-1421).
+		Handler:       b.publishedAgentHandler,
 		EgressAuditor: mcpAuditor, // ADR-0043: nil ⇒ no egress auditing
 		Budget:        mcpBudget,  // ADR-0043: nil ⇒ MCP calls unmetered
 		Pricing:       mcpPricing, // ADR-0043: nil ⇒ MCP calls unmetered
@@ -667,6 +678,9 @@ func (b *kernelBuild) buildCatalogs() {
 	// ADR-0150 D2: run_subtasks for the single-agent lane's agent (after the ledger
 	// and the composed runtime it runs subtask workers on).
 	wireSubtasks(cfg.Execution, cambrianServer, execLeases.subtasks)
+	// ADR-0126 D14: every kernel tool is wired now; a published agent tool a
+	// kernel tool shadows is withdrawn (fail closed, never listed-but-unreachable).
+	unshadowPublishedAgentTools(toolReg, cambrianServer.ToolExecutor, b.publishedAgentNames)
 	skillLifecycle, skillCurator := wireSkillLifecycle(ctx, cfg.Execution.Skills, vec.Pool(), skillReg, skillIndexer, discoveredSkills, proposerGrants)
 	if skillLifecycle != nil {
 		cambrianServer.SkillLifecycle = skillLifecycle // typed-nil guard: only a built service

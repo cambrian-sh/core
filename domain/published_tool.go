@@ -53,6 +53,16 @@ type PublishedTool struct {
 	// third time, because a handler that trusted the menu would be trusting
 	// a filter it cannot see.
 	MachineOnly bool
+	// AgentCallable also offers the tool to Cambrian's OWN agents (ADR-0126
+	// D14, ENG-2663): the kernel registers this declaration in the kernel tool
+	// registry and serves it with the same handler, through the tool executor.
+	// An internal call therefore passes every control a registry tool passes —
+	// the profile allowlist and ceiling, grants, effects and scope, approvals,
+	// the outbound identifier guard, argument validation. Default false: a
+	// published tool enters no internal menu unless its plugin opts in, which
+	// keeps D1's refusal for every tool that did not. Refused together with
+	// MachineOnly (a worker-only tool has no internal caller).
+	AgentCallable bool
 }
 
 // PublishedToolHandler serves one published tool.
