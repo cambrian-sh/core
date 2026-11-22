@@ -515,6 +515,15 @@ type KernelServices struct {
 	// nil in tests and kernels built without it.
 	Approvals *domain.AddressedHub
 
+	// ActionRecords is the ONE durable action record (ADR-0154 D1; states of
+	// ADR-0169 D5): the record premium's action executor drives through
+	// proposed, approved, dispatched and on (ADR-0169 D13). The same Postgres
+	// table the hub's approval recovery and the tool plane's idempotency use,
+	// so an action has one record whichever path touches it. nil when there is
+	// no database or migration 0046 is missing; a plugin must then refuse to
+	// execute actions rather than keep a record of its own.
+	ActionRecords domain.ActionRecordStore
+
 	// SQL is the kernel's Postgres pool, handed to plugins that own their own
 	// tables (the policy plugin's agent_scopes / policy objects). nil when no
 	// Postgres is configured — a plugin must degrade rather than panic.

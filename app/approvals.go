@@ -82,6 +82,21 @@ func NewApprovalStore(ctx context.Context, pool *pgxpool.Pool) domain.ApprovalSt
 	return nil
 }
 
+// NewActionRecordStore is the ADR-0154 durable action record over pool, or nil
+// when there is no pool or migration 0046 is missing. KernelServices.ActionRecords
+// is built with it (premium's action executor, ADR-0169 D13); a plugin's
+// Postgres test builds over the same store. Unlike buildActionRecordStore it
+// logs nothing: the tool plane already reports a missing table once.
+func NewActionRecordStore(ctx context.Context, pool *pgxpool.Pool) domain.ActionRecordStore {
+	if pool == nil {
+		return nil
+	}
+	if pg := postgres.NewPgActionRecordStore(pool); pg.Ready(ctx) {
+		return pg
+	}
+	return nil
+}
+
 // buildActionRecordStore returns the ADR-0154 durable action record over the
 // shared pool, or nil when there is no database or migration 0046 is missing
 // (logged): idempotent writes then stay in memory, as before (ADR-0154 D6).
