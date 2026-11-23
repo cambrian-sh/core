@@ -24,6 +24,8 @@ covers its procedure, a skill. Do not write an agent.
 | [`researcher`](researcher.yaml) | Web research with citations | `web-research`, `summarise` | web-search, fetch, pdf-reader, markitdown, filesystem reads, time |
 | [`data-analyst`](data-analyst.yaml) | Data analysis and charts in a sandbox | `exploratory-analysis`, `chart-report` | `run_python` (kernel tool), filesystem reads + `write_file`, sqlite |
 | [`operations`](operations.yaml) | Operational objects now or as of a past date; propose rules, monitors and actions for a person to approve | `operations-proposals` | `list_objects`, `get_object`, `evaluate_rule`, `propose_rule`, `propose_monitor`, `propose_action`, `get_action`, `cancel_action` (premium plugin tools offered to internal agents, ADR-0126 D14; on a deployment without them the entries grant nothing) |
+| [`study-designer`](study-designer.yaml) | Answer a question with a study designed from the fixed blocks (ADR-0167 D1): pick blocks, a declared method and a fitting validation, start it, fill its contract, hypotheses and result draft | `study-design` | `study_blocks`, `check_study_design`, `design_study`, `get_study_record`, `get_study_run`, `get_proposals`, `list_objects`, `get_object` (premium plugin tools, ADR-0126 D14) |
+| [`study-reviewer`](study-reviewer.yaml) | The independent reviewer of a study's records (ADR-0167 D10); another agent than the study designer | `study-review` | `get_study_record`, `get_study_run` (premium plugin tools) |
 
 File organising is part of `assistant`, not a separate agent (decision 2026-11-06,
 `T-20261106-no-shipped-agent-profile-can-organise-files-or`): under the agent-stack-v2
