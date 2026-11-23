@@ -63,7 +63,10 @@ type IdempotencyCache struct {
 	ttl  time.Duration
 	now  func() time.Time
 	done map[string]idemEntry
-	busy map[string]chan struct{}
+	// unknown holds calls whose outcome is unknown (ENG-812): an identical
+	// call is answered "outcome unknown" instead of being sent again.
+	unknown map[string]idemEntry
+	busy    map[string]chan struct{}
 	// durable is the ADR-0154 action record; nil ⇒ in memory only.
 	durable ActionRecordStore
 }
@@ -78,7 +81,7 @@ func NewIdempotencyCache(ttl time.Duration) *IdempotencyCache {
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
-	return &IdempotencyCache{ttl: ttl, now: time.Now, done: map[string]idemEntry{}, busy: map[string]chan struct{}{}}
+	return &IdempotencyCache{ttl: ttl, now: time.Now, done: map[string]idemEntry{}, unknown: map[string]idemEntry{}, busy: map[string]chan struct{}{}}
 }
 
 // NewDurableIdempotencyCache is NewIdempotencyCache backed by the durable action
@@ -108,6 +111,10 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 			c.mu.Unlock()
 			return e.resp, true, nil
 		}
+		if e, ok := c.unknown[key]; ok {
+			c.mu.Unlock()
+			return e.resp, true, nil
+		}
 		wait, inFlight := c.busy[key]
 		if !inFlight {
 			ch := make(chan struct{})
@@ -117,6 +124,8 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 				c.mu.Lock()
 				if ok {
 					c.done[key] = idemEntry{resp: resp, at: c.now()}
+				} else if resp.OutcomeUnknown {
+					c.unknown[key] = idemEntry{resp: NotRunAgainResponse(resp.Error), at: c.now()}
 				}
 				delete(c.busy, key)
 				c.mu.Unlock()
@@ -133,6 +142,12 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 			if err == nil && rec.Result != nil && rec.State.ReusesResult() {
 				release(*rec.Result, true)
 				return *rec.Result, true, nil
+			} else if err == nil && (rec.State == ActionStateAmbiguous || rec.State == ActionStateReconciling) && outcomeUnknownText(rec.Error) {
+				// ENG-812: sent before with no answer (from before a restart):
+				// not sent again until someone reconciles it.
+				resp := ToolCallResponse{Error: rec.Error, OutcomeUnknown: true}
+				release(resp, false)
+				return NotRunAgainResponse(rec.Error), true, nil
 			} else if err != nil && !errors.Is(err, ErrActionRecordNotFound) {
 				slog.WarnContext(ctx, "ADR-0154: action record unreadable; the call runs without its durable record", "key", key, "err", err)
 			}
@@ -152,10 +167,12 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 					r := resp
 					_, err = c.durable.Advance(dctx, key, ActionStateAccepted, ActionUpdate{Result: &r})
 				} else {
-					// A generic tool call cannot tell a refusal from a timeout after
-					// the target committed, so the outcome is ambiguous, never failed
-					// (ADR-0169 D5), with the error kept. A retry re-dispatches it
-					// through reconciling (redispatch).
+					// A failed generic tool call is ambiguous, never failed (ADR-0169
+					// D5), with the error kept. A call the target answered with an
+					// error is re-dispatched by a retry through reconciling
+					// (redispatch). A call sent with no answer keeps its
+					// "outcome unknown" error, and a retry is answered with it
+					// instead of running again (ENG-812, above).
 					msg := resp.Error
 					if msg == "" {
 						msg = resp.DenyReason
@@ -239,6 +256,11 @@ func (c *IdempotencyCache) sweepLocked() {
 	for k, e := range c.done {
 		if e.at.Before(cut) {
 			delete(c.done, k)
+		}
+	}
+	for k, e := range c.unknown {
+		if e.at.Before(cut) {
+			delete(c.unknown, k)
 		}
 	}
 }

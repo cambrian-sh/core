@@ -154,6 +154,11 @@ type ToolCallResponse struct {
 	// injection-scan verdict. The agent-facing boundary fences it
 	// (AgentToolResult); ResultJSON stays raw for kernel consumers.
 	Untrusted *UntrustedOutput
+	// OutcomeUnknown: the call was sent and no answer came back (the call
+	// deadline passed or the connection broke), so it may have taken effect
+	// (ENG-812, tool_outcome.go). Error says so; the kernel does not run an
+	// identical keyed call again.
+	OutcomeUnknown bool
 }
 
 // ToolExecutor is the single reference monitor for tool execution (ADR-0039 D4).

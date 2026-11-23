@@ -7,10 +7,12 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cambrian-sh/core/domain"
@@ -95,7 +97,16 @@ func (h *Handler) Execute(ctx context.Context, call domain.ToolCall) ([]byte, er
 	// connection is suspect); a tool-level error (res.IsError) does not.
 	release(err != nil && ctx.Err() == nil)
 	if err != nil {
-		return nil, fmt.Errorf("mcp call %q: %w", toolName, err)
+		// ENG-812: a JSON-RPC error is the server's answer, so the outcome is
+		// known (the call did not run). Anything else — our call deadline,
+		// a cancelled request, a broken connection — came after the request
+		// was sent: the server may have run it, so the outcome is unknown and
+		// the kernel records it so and never resends it blindly.
+		var rpcErr *jsonrpc.Error
+		if errors.As(err, &rpcErr) {
+			return nil, fmt.Errorf("mcp call %q: %w", toolName, err)
+		}
+		return nil, &domain.OutcomeUnknownError{Tool: call.ToolName, Cause: err}
 	}
 	// A tool-level error (res.IsError) is not a transport failure (the session
 	// stays), but it IS a failed call: returned as the call's error, so the kernel

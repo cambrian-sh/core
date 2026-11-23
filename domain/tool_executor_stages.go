@@ -559,6 +559,13 @@ func (e *ToolExecutor) dispatchStage(ctx context.Context, c *toolCall) ([]byte, 
 	if c.subtaskLease {
 		e.subtasks.ObserveCall(req.SessionTokenID, tool)
 	}
+	// ENG-812 (owner decision 2026-11-24): every MCP call carries an idempotency
+	// key in its _meta. A call with a kernel identity (plan step, subtask, chat
+	// turn) carries its deterministic action key; any other gets a fresh key
+	// naming this one dispatch (newCallKey).
+	if c.isMCP && c.actionKey == "" {
+		c.actionKey = newCallKey()
+	}
 	callMeta := c.stagedMeta
 	if c.actionKey != "" {
 		callMeta = make(map[string]any, len(c.stagedMeta)+1)
@@ -633,13 +640,20 @@ func (e *ToolExecutor) failedCall(ctx context.Context, c *toolCall, err error, p
 	}
 	// ADR-0145 D1: a call that ran and failed is a result too (D5 needs the
 	// error to judge a "not found" honestly).
-	if errJSON, merr := json.Marshal(map[string]string{"error": err.Error()}); merr == nil {
+	// ENG-812: a call sent with no answer is recorded as outcome unknown.
+	unknown := errors.Is(err, ErrOutcomeUnknown)
+	ledgerErr := map[string]string{"error": err.Error()}
+	if unknown {
+		ledgerErr["outcome"] = "unknown"
+	}
+	if errJSON, merr := json.Marshal(ledgerErr); merr == nil {
 		id := e.recordToLedger(ctx, req, tool, errJSON, c.stagedSources, c.citations.Citations())
 		if c.subtaskLease {
 			e.subtasks.AddEvidence(req.SessionTokenID, id)
 		}
 	}
-	failed := ToolCallResponse{Error: err.Error(), ArgHash: argHash, ResultHash: hashString(err.Error()), ApproverID: c.approver, SourceClass: c.resultClass}
+	failed := ToolCallResponse{Error: err.Error(), ArgHash: argHash, ResultHash: hashString(err.Error()), ApproverID: c.approver, SourceClass: c.resultClass,
+		OutcomeUnknown: unknown}
 	// ADR-0043 D4: a tool-reported error's message is written by the tool
 	// server — untrusted like a result. Scanned here, fenced at the agent
 	// boundary; Error itself stays raw so the repeated-failure detector
