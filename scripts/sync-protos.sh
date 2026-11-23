@@ -66,6 +66,13 @@ mappings=(
     # The Today queue plane (ADR-0168 D9, ENG-2517): vendored for the console's
     # Today page (ENG-2638), listed here from the start.
     "$premium/api/proto/today/today.proto|$root/ui/proto/today/today.proto"
+    # The setup procedures' planes (ADR-0172 D8): domain-knowledge review
+    # (ENG-2750), soft-cost confirmation (ENG-2751) and change-log connection
+    # (ENG-2752), vendored for the console's setup checklist (ENG-2753), listed
+    # here from the start.
+    "$premium/api/proto/knowledge/knowledge_review.proto|$root/ui/proto/knowledge/knowledge_review.proto"
+    "$premium/api/proto/planning/soft_costs.proto|$root/ui/proto/planning/soft_costs.proto"
+    "$premium/api/proto/changelog/change_log_setup.proto|$root/ui/proto/changelog/change_log_setup.proto"
     # Not a proto, same problem. cambrian-benchmarks re-implements the Go chunkers
     # in Python; this fixture is what its differential test asserts the ports
     # against. Regenerate on the Go side with:
