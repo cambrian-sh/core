@@ -234,6 +234,11 @@ func TestPgOutbox_PoisonDiesAfterFiveAttemptsAndIsListed(t *testing.T) {
 }
 
 func TestPgOutbox_TransientFailureRecovers(t *testing.T) {
+	// The backoff is full jitter, so a random draw near zero made the failed
+	// item due at once: DrainUntilIdle retried it in the same drain, or the
+	// pending read below saw it due (ENG-2410). The test checks the backing
+	// off, not the jitter, so the delay is pinned to the curve's upper bound.
+	evidence.ExactJitter(t)
 	f := newPgOutbox(t)
 	f.put(t, "flaky", "f-1")
 	evidence.DrainUntilIdle(f.consumer, f.ctx)
