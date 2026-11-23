@@ -52,6 +52,9 @@ type LedgerStackDeps struct {
 	// retention class of the ADR-0165 dataset and model kinds (0 = kept until
 	// erased, domain.LedgerNoExpiry).
 	DatasetRetention time.Duration
+	// Citations hears every entry recorded with read citations (ADR-0165 D5,
+	// Options.LedgerCitationObserver). nil ⇒ none.
+	Citations domain.LedgerCitationObserver
 }
 
 // LegacyArtifactSource is the retired pre-ADR-0157 artifact metadata store (the
@@ -92,6 +95,7 @@ func NewLedgerStack(ctx context.Context, cfg config.LedgerConfig, content config
 			MaxArtifactBytes: cfg.Artifacts.FileCap(),
 			PreviewChars:     cfg.Preview(),
 			PrivateByDefault: deps.PrivateByDefault,
+			Citations:        deps.Citations,
 		}),
 		Reader:  reader,
 		Tools:   ledger.Tools(reader, content.Page(), deps.UntrustedOutput), // execution.content.page_bytes

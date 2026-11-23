@@ -250,3 +250,32 @@ func SortCitedRevisions(rs []LedgerCitedRevision) {
 		return rs[i].Revision < rs[j].Revision
 	})
 }
+
+// LedgerCitationObserver hears every run-ledger entry recorded with read
+// citations (ADR-0165 D5): the premium exposure ledger matches an agent's
+// object reads against held-back evaluation populations and records the
+// overlapping ones as exposure. Declared in domain so a plugin in another
+// module can implement it; contributed through app.Registry.
+// AddLedgerCitationObserver.
+//
+// Observation, never enforcement: the entry is already durable. Add-many.
+// Called synchronously by the ledger writer after the store, with the
+// producer's ctx and the entry without its body; the implementation MUST NOT
+// panic or block (hand the entry to its own bounded worker) and MUST handle
+// its own errors.
+type LedgerCitationObserver interface {
+	ObserveLedgerCitations(ctx context.Context, e LedgerEntry)
+}
+
+// MultiLedgerCitationObserver fans one entry out to several observers, so the
+// call site stays a single nil check.
+type MultiLedgerCitationObserver []LedgerCitationObserver
+
+// ObserveLedgerCitations forwards to each observer in registration order.
+func (m MultiLedgerCitationObserver) ObserveLedgerCitations(ctx context.Context, e LedgerEntry) {
+	for _, o := range m {
+		if o != nil {
+			o.ObserveLedgerCitations(ctx, e)
+		}
+	}
+}

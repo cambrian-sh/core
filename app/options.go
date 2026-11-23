@@ -180,6 +180,12 @@ type Options struct {
 	// Registry.AddLinkObserver; this field is the directly-set equivalent. OSS
 	// default nil.
 	LinkObserver domain.LinkObserver
+	// LedgerCitationObserver hears every run-ledger entry recorded with read
+	// citations, after it is durable (ADR-0165 D5: the premium exposure ledger
+	// detects agent reads overlapping held-back evaluation data). Observation
+	// only. Plugins contribute through Registry.AddLedgerCitationObserver;
+	// this field is the directly-set equivalent. OSS default nil.
+	LedgerCitationObserver domain.LedgerCitationObserver
 
 	// Hooks are plugin-declared ADR-0139 D11 lifecycle hooks, run with the
 	// operator's execution.hooks in one chain (priority, then name). A hook can

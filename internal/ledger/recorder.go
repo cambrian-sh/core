@@ -34,6 +34,7 @@ type Recorder struct {
 	maxArtifactBytes int64
 	previewChars     int
 	privateByDefault bool
+	citations        domain.LedgerCitationObserver
 	now              func() time.Time
 	// unrecorded counts the entries the decision point refused to classify
 	// (ENG-2173: a refusal is counted and logged at WARN, never a silent drop).
@@ -62,6 +63,9 @@ type RecorderConfig struct {
 	// for a conversation owner is stamped owner:<owner>, like every other write
 	// made during that person's turn.
 	PrivateByDefault bool
+	// Citations hears every entry recorded with read citations, after the
+	// store (ADR-0165 D5, app.Registry.AddLedgerCitationObserver). nil ⇒ none.
+	Citations domain.LedgerCitationObserver
 }
 
 // NewRecorder builds the writer over the raw store. A nil authorizer is the OSS
@@ -85,7 +89,7 @@ func NewRecorder(store domain.LedgerStore, authorizer domain.Authorizer, cfg Rec
 	return &Recorder{
 		store: store, authorizer: authorizer, retention: cfg.Retention, datasetRetention: cfg.DatasetRetention,
 		maxEntryBytes: cfg.MaxEntryBytes, maxArtifactBytes: cfg.MaxArtifactBytes, previewChars: cfg.PreviewChars,
-		privateByDefault: cfg.PrivateByDefault, now: time.Now,
+		privateByDefault: cfg.PrivateByDefault, citations: cfg.Citations, now: time.Now,
 	}
 }
 
@@ -169,6 +173,11 @@ func (r *Recorder) Record(ctx context.Context, rec domain.LedgerRecord) (domain.
 		return domain.LedgerEntry{}, err
 	}
 	e.Body = nil
+	if r.citations != nil && len(e.Citations) > 0 {
+		// ADR-0165 D5: an observer matches the reads against held-back data;
+		// the entry is durable, the observer cannot refuse it.
+		r.citations.ObserveLedgerCitations(ctx, e)
+	}
 	return e, nil
 }
 

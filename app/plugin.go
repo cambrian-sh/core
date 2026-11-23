@@ -237,6 +237,7 @@ type Registry struct {
 	activityObs      []domain.AgentActivityObserver
 	loginObs         []domain.LoginObserver
 	linkObs          []domain.LinkObserver
+	citeObs          []domain.LedgerCitationObserver
 	hooks            []domain.Hook
 	hookObs          []domain.HookObserver
 	transformers     []domain.EvidenceTransformer
@@ -691,6 +692,17 @@ func (r *Registry) AddLoginObserver(o domain.LoginObserver) {
 func (r *Registry) AddLinkObserver(o domain.LinkObserver) {
 	if o != nil {
 		r.linkObs = append(r.linkObs, o)
+	}
+}
+
+// AddLedgerCitationObserver registers a receiver for every run-ledger entry
+// recorded with read citations (ADR-0165 D5): the premium exposure ledger
+// records agent reads that overlap held-back evaluation data. Add-many.
+// Observation only — it runs after the entry is durable and cannot refuse it.
+// MUST NOT panic or block; called synchronously by the ledger writer.
+func (r *Registry) AddLedgerCitationObserver(o domain.LedgerCitationObserver) {
+	if o != nil {
+		r.citeObs = append(r.citeObs, o)
 	}
 }
 
@@ -1226,6 +1238,15 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 		}
 		fan = append(fan, reg.linkObs...)
 		opts.LinkObserver = fan
+	}
+	// LedgerCitationObservers (ADR-0165 D5): same fan-out shape.
+	if len(reg.citeObs) > 0 {
+		fan := make(domain.MultiLedgerCitationObserver, 0, len(reg.citeObs)+1)
+		if opts.LedgerCitationObserver != nil {
+			fan = append(fan, opts.LedgerCitationObserver)
+		}
+		fan = append(fan, reg.citeObs...)
+		opts.LedgerCitationObserver = fan
 	}
 	// Lifecycle hooks (ADR-0139 D11): appended; the chain orders them. Observers
 	// fan out like the other observer seams.

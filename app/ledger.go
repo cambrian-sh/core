@@ -32,7 +32,7 @@ const ledgerTurnEndTimeout = 5 * time.Second
 func wireLedger(ctx context.Context, cfg config.LedgerConfig, content config.ContentConfig, datasets config.DatasetsConfig, pool *pgxpool.Pool, artifactVault *vault.ArtifactVault,
 	legacy kernel.LegacyArtifactSource, authorizer domain.Authorizer, privateByDefault bool,
 	server *subnetwork.Server, delegations *subnetwork.TurnDelegations, bus domain.EventBus,
-	outputGuard *domain.UntrustedOutputGuard) *ledger.Sweeper {
+	outputGuard *domain.UntrustedOutputGuard, citations domain.LedgerCitationObserver) *ledger.Sweeper {
 	deps := kernel.LedgerStackDeps{
 		Pool:             pool,
 		Authorizer:       authorizer,
@@ -44,6 +44,9 @@ func wireLedger(ctx context.Context, cfg config.LedgerConfig, content config.Con
 		// ADR-0165 D2/D6: the retention class of the dataset and model kinds
 		// (execution.datasets.retention_hours; 0 = kept until erased).
 		DatasetRetention: datasets.Retention(),
+		// ADR-0165 D5: entries recorded with read citations reach the
+		// registered observers (the premium exposure ledger).
+		Citations: citations,
 	}
 	if artifactVault != nil {
 		deps.Bodies = artifactVault

@@ -446,7 +446,7 @@ func (b *kernelBuild) buildToolExecutor() error {
 	// result and step output recorded, scope-enforced, read by reference. Threaded
 	// to the executor, the server and the turn end here; nil sweeper when off.
 	ledgerSweeper := wireLedger(ctx, cfg.Execution.Ledger, cfg.Execution.Content, cfg.Execution.Datasets, vec.Pool(), artifactVault, reg, authorizer,
-		cfg.Privacy.PrivateByDefaultOn(), cambrianServer, turnDelegations, eventBus, outputGuard)
+		cfg.Privacy.PrivateByDefaultOn(), cambrianServer, turnDelegations, eventBus, outputGuard, b.opts.LedgerCitationObserver)
 	// ADR-0163 D8: plugins record their decisions through KernelServices.RunLedger.
 	if cambrianServer.Ledger != nil && b.runLedger != nil {
 		b.runLedger.bind(cambrianServer.Ledger.Writer)
