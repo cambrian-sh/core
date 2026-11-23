@@ -100,3 +100,7 @@ History of golden updates:
 - ENG-2651: `+ SessionContent: *domain.RuleOfTwoGate` (KernelServices, both goldens) — the reader of
   what an agent session consumed, by connected source; the Rule-of-Two gate is now built before
   plugin Build so plugins and the tool executor share its tracker.
+- ENG-2757: `+ OutboundIdentifierGuard: *domain.OutboundIdentifierGuard` (KernelServices, both
+  goldens) — the kernel's configured outbound identifier guard (nil when off), now built before
+  plugin Build so a plugin's own outbound path (a study's data request) and the tool executor run
+  the same guard.

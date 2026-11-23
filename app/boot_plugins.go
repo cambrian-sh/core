@@ -38,6 +38,16 @@ func (b *kernelBuild) buildPluginSeams() error {
 		return fmt.Errorf("tool executor: %w", err)
 	}
 	b.ruleOfTwo = ruleOfTwo
+	// ENG-917 / ENG-2757: the outbound identifier guard, read from
+	// execution.tools.outbound_identifier_guard (default on), built once here
+	// so the tool executor and the plugins (KernelServices) run the same
+	// configured guard: an operator who narrows its kinds or turns it off
+	// changes both.
+	outboundGuard, err := outboundIdentifierGuard(cfg.Execution.Tools.OutboundIdentifierGuard)
+	if err != nil {
+		return fmt.Errorf("tool executor: %w", err)
+	}
+	b.outboundGuard = outboundGuard
 
 	// 10. Server assembly — the consumer, not a producer
 	// ADR-0032: ReactiveEngineArgs wires the premium ReactiveEngine with real deps.
@@ -412,9 +422,11 @@ func (b *kernelBuild) buildKernelServices() {
 		MayReadClassified: authz.MayReadClassifiedFunc(authorizer, slog.Default()),
 		// The one identifier detector, shared with the outbound guard (ADR-0172 D7).
 		IdentifierDetector: IdentifierDetector(),
-		Manager:            meta.Manager,
-		Dispatcher:         meta.Selector, // plugins that select get the selector
-		Planner:            aw.Planner,
+		// ENG-2757: the configured outbound identifier guard; nil when off.
+		OutboundIdentifierGuard: b.outboundGuard,
+		Manager:                 meta.Manager,
+		Dispatcher:              meta.Selector, // plugins that select get the selector
+		Planner:                 aw.Planner,
 		// The real DAG executor for plugin-generated plans (PREM-0032 start_plan),
 		// reached through the Orchestrator.Execute path — see kernelPlanExecutor.
 		PlanExecutor: planExec,

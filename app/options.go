@@ -851,6 +851,15 @@ type KernelServices struct {
 	// composition root.
 	IdentifierDetector domain.IdentifierDetector
 
+	// OutboundIdentifierGuard is the kernel's configured outbound identifier
+	// guard (execution.tools.outbound_identifier_guard; ENG-917), the one the
+	// tool executor runs over every call that can send outside. A plugin that
+	// sends company text out on its own path (a study's data request, ADR-0167
+	// D12) scans it with this guard, so the operator's kinds and its on/off
+	// apply there too (ENG-2757). nil when the operator turned the guard off:
+	// the plugin then scans nothing, as the executor does.
+	OutboundIdentifierGuard *domain.OutboundIdentifierGuard
+
 	// StageEvidenceContent makes one delivery's ORIGINAL bytes durable in the
 	// content-addressed store before anything else touches them (ADR-0112 §6).
 	// The raw-delivery lane sends the returned CID — never the body — through

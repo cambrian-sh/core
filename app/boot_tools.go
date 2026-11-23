@@ -353,12 +353,10 @@ func (b *kernelBuild) buildToolExecutor() error {
 	// and wireSubtasks below, which bind leases into them.
 	execLeases := buildExecutorLeases(cfg.Execution, actionRecords, b.stepTools)
 	// ENG-917: the outbound identifier guard, read from
-	// execution.tools.outbound_identifier_guard (default on) and handed to the
-	// constructor like every other control.
-	outboundGuard, err := outboundIdentifierGuard(cfg.Execution.Tools.OutboundIdentifierGuard)
-	if err != nil {
-		return fmt.Errorf("tool executor: %w", err)
-	}
+	// execution.tools.outbound_identifier_guard (default on) in
+	// buildPluginSeams and handed to the constructor like every other control;
+	// the plugins get the same guard (ENG-2757).
+	outboundGuard := b.outboundGuard
 	// ENG-117 (ADR-0043 D4): the MCP response injection scan, read from
 	// execution.tools.output_scan (default on); a constructor control too.
 	outputGuard, err := untrustedOutputGuard(cfg.Execution.Tools.OutputScan)
