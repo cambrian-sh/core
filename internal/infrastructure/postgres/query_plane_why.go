@@ -122,7 +122,7 @@ func (p *PgQueryPlane) why(ctx context.Context, q domain.KnowledgeQuery,
 			if relBy, hubsBy, err = p.relatedFromEvents(ctx, scope, eventRefs, cp); err != nil {
 				return nil, err
 			}
-			pairHubs := map[string][]hubFlag{}
+			var pairHubs map[string][]hubFlag
 			if pairBy, pairHubs, err = p.relatedFromEntities(ctx, scope, entityRefs, cp, limit); err != nil {
 				return nil, err
 			}
