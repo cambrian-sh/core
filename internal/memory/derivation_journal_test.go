@@ -190,6 +190,14 @@ func (f *fakeJournal) makeDue() {
 	}
 }
 
+// nothingInflight reports whether d holds no job in flight: a failed job's
+// reschedule is finished only once its in-flight mark is cleared.
+func nothingInflight(d *DerivationJournaler) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.inflight) == 0
+}
+
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -395,7 +403,10 @@ func TestDerivationJournal_DiesAfterMaxAttempts(t *testing.T) {
 	ctx := ingestCtx()
 	s := d.recordIngest(ctx, "doc-j", currentDigest, []string{"j-0", "j-1"}, evt(time.Now()), false, true)
 	e.enqueue(ctx, "doc-j", evt(time.Now()), ptrs(docs), false, s.hook(domain.DerivationFacts))
-	eventually(t, "first failure", func() bool { r, _ := fj.row(domain.DerivationFacts, "doc-j"); return r.attempts == 1 })
+	eventually(t, "first failure", func() bool {
+		r, _ := fj.row(domain.DerivationFacts, "doc-j")
+		return r.attempts == 1 && nothingInflight(d)
+	})
 	time.Sleep(5 * time.Millisecond)
 	if n := d.RecoverOnce(context.Background()); n != 1 {
 		t.Fatalf("re-fed %d, want 1", n)
@@ -429,7 +440,13 @@ func TestDerivationJournal_KGOutageIsRetried(t *testing.T) {
 		t.Fatal("no fact extractor: no fact job is journaled")
 	}
 	b.enqueueDocument(ctx, ptrs(docs), false, s.hook(domain.DerivationKGTriplets))
-	eventually(t, "the KG failure is rescheduled", func() bool { r, _ := fj.row(domain.DerivationKGTriplets, "doc-j"); return r.attempts == 1 })
+	// The reschedule writes the row before it clears the job's in-flight mark
+	// (DerivationJournaler.reschedule), so wait for both: a pass in between
+	// sees the job still queued here and skips it (ENG-2406).
+	eventually(t, "the KG failure is rescheduled", func() bool {
+		r, _ := fj.row(domain.DerivationKGTriplets, "doc-j")
+		return r.attempts == 1 && nothingInflight(d)
+	})
 	fj.makeDue()
 	if n := d.RecoverOnce(context.Background()); n != 1 {
 		t.Fatalf("re-fed %d", n)
