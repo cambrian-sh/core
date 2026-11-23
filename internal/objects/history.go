@@ -427,6 +427,15 @@ type histOpts struct {
 	Links  bool
 	// Conf reads the sources' confirmations (freshness, ADR-0161 D9).
 	Conf bool
+	// Props, when not nil, reads only the candidates of these predicates
+	// (observations and item values): a reader that uses a few properties
+	// (an as-of list's fields, conditions, sort, groups and metrics) ranks
+	// only their candidates (ENG-2703). Current is per property, so each
+	// read property's winner is the one a full read picks; existence is not
+	// (it counts every declared value), so a caller that narrows re-reads in
+	// full the pairs the narrowed read finds absent (statesAt).
+	// Confirmations (Conf) are per source over every delivery: never narrowed.
+	Props []string
 }
 
 // readHistory reads every pair's candidates (and links and mint) in view, in
@@ -512,23 +521,38 @@ const historyChunk = 100
 // observation by event time among the rows the view admits at the pair's T and
 // the reader may read — all Current needs (it ranks by source and keeps only
 // declared types), as readCandidates does for "now".
+//
+// Each pair is read by its own LATERAL subquery, the DISTINCT ON inside it
+// (ENG-2703). The view and the fence are in the subquery's WHERE, so every
+// candidate is checked before the winner is chosen (A1), exactly as in the
+// flat join this replaces. The flat join let the planner decorrelate the
+// fence's EXISTS into a join with evidence: for a restricted reader it then
+// joined the few readable evidence rows with a sequential scan of every
+// observation (2.3 s per chunk of 100 pairs at 1.5M rows) instead of the
+// per-entity index scan the unrestricted reader got. A subquery with
+// DISTINCT ON is never pulled up, so each pair is an index scan on its
+// entity whatever the fence, and each sort is one entity's rows.
 func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string,
 	pairs []histPair, o histOpts, out []histRaw) error {
 	b := &sqlb{scope: scope}
 	sql := b.pairsCTE(pairs) + `
-		SELECT DISTINCT ON (p.ord, o.predicate, COALESCE(e.source_id, ''), o.value_type)
+		SELECT c.* FROM p CROSS JOIN LATERAL (
+		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type)
 			p.ord, o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
 			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE('ev_' || o.evidence_id::text, ''), o.classification,
 			o.learned_at, o.created_at, COALESCE(o.mapping_revision, 0), o.measurement, COALESCE(o.unit, ''), o.source_recorded_at,
 			COALESCE(o.source_revision, '')
-		FROM p JOIN observations o ON o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = p.entity
+		FROM observations o
 		LEFT JOIN evidence e ON e.id = o.evidence_id
-		WHERE TRUE` + viewPredicate("o", "p.t", o.View)
+		WHERE o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = p.entity` + viewPredicate("o", "p.t", o.View)
 	if o.Window != nil {
 		sql += " AND o.occurred_at >= " + b.arg(o.Window.From.UTC()) + " AND o.occurred_at < " + b.arg(o.Window.To.UTC())
 	}
+	if o.Props != nil {
+		sql += " AND o.predicate = ANY(" + b.arg(o.Props) + "::text[])"
+	}
 	sql += b.typedRowVisible("o.evidence_id", "o.classification") + `
-		ORDER BY p.ord, o.predicate, COALESCE(e.source_id, ''), o.value_type, ` + LatestRowOrder("o")
+		ORDER BY o.predicate, COALESCE(e.source_id, ''), o.value_type, ` + LatestRowOrder("o") + `) c`
 	rows, err := tx.Query(ctx, sql, b.args...)
 	if err != nil {
 		return err
@@ -599,6 +623,9 @@ func readItemCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, r
 	}
 	if o.Window != nil {
 		sql += " AND ki.asserted_at >= " + b.arg(o.Window.From.UTC()) + " AND ki.asserted_at < " + b.arg(o.Window.To.UTC())
+	}
+	if o.Props != nil {
+		sql += " AND sv.predicate = ANY(" + b.arg(o.Props) + "::text[])"
 	}
 	fence, fargs := sqlfence.TextArray("ki.classification").Where(scope, len(b.args))
 	b.args = append(b.args, fargs...)
@@ -757,12 +784,16 @@ func readConfirmationsAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPred
 	if isKnownView(view) {
 		clock = knownAtExpr("o", "p.t", view)
 	}
+	// One LATERAL aggregate per pair, as readObservationCands reads its
+	// candidates (ENG-2703): the fence stays per row, inside the subquery, and
+	// cannot turn into a scan of every observation.
 	sql := b.pairsCTE(pairs) + `
-		SELECT p.ord, COALESCE(e.source_id, ''), max(` + clock + `)
-		FROM p JOIN observations o ON o.namespace_id = ` + nsArg + ` AND o.entity_id = p.entity
+		SELECT p.ord, c.src, c.at FROM p CROSS JOIN LATERAL (
+		SELECT COALESCE(e.source_id, '') AS src, max(` + clock + `) AS at
+		FROM observations o
 		LEFT JOIN evidence e ON e.id = o.evidence_id
-		WHERE TRUE` + viewPredicate("o", "p.t", view) + b.typedRowVisible("o.evidence_id", "o.classification") + `
-		GROUP BY 1, 2
+		WHERE o.namespace_id = ` + nsArg + ` AND o.entity_id = p.entity` + viewPredicate("o", "p.t", view) + b.typedRowVisible("o.evidence_id", "o.classification") + `
+		GROUP BY 1) c
 		UNION ALL
 		SELECT p.ord, ki.asserted_by, max(r.system_from)
 		FROM p JOIN resolutions r ON r.namespace_id = ` + nsArg + ` AND r.entity_id = p.entity AND ` + ResolutionAsOf("r", "p.t") + `

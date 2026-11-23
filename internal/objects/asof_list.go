@@ -42,7 +42,7 @@ func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q dom
 		if err != nil {
 			return err
 		}
-		states, err := r.statesAt(ctx, tx, scope, reg, rels, ns, set, a)
+		states, err := r.statesAt(ctx, tx, scope, reg, rels, ns, set, a, listProps(c))
 		if err != nil {
 			return err
 		}
@@ -126,9 +126,14 @@ func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q dom
 }
 
 // statesAt computes the as-of states of ids at a.At (nil map entries for ids
-// that are not table objects).
+// that are not table objects). props, when not nil, are the only properties
+// the caller reads from the states: only their candidates are read
+// (histOpts.Props, ENG-2703). A state is then exact for those properties, and
+// an object the narrowed read finds existing exists (its values, links or
+// mint are a subset of the full read's). An object it finds absent may exist
+// through a property not read, so those are read again in full.
 func (r *Reader) statesAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg *domain.KindRegistry,
-	rels *domain.RelationRegistry, ns string, ids []string, a asOfSpec) (map[string]asOfState, error) {
+	rels *domain.RelationRegistry, ns string, ids []string, a asOfSpec, props []string) (map[string]asOfState, error) {
 	type item struct {
 		id   string
 		spec domain.KindSpec
@@ -150,25 +155,98 @@ func (r *Reader) statesAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 	for _, k := range kinds {
 		items := byKind[k]
 		spec := items[0].spec
-		pairs := make([]histPair, len(items))
-		for i, it := range items {
-			pairs[i] = histPair{Entity: it.id, At: a.At}
-		}
-		raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: a.View, Window: a.Window, Links: true, Conf: hasFreshness(spec)})
-		if err != nil {
-			return nil, err
-		}
 		var overwritten map[string]time.Time
 		if a.Window != nil {
+			var err error
 			if overwritten, err = overwrittenSince(ctx, tx, spec.Kind); err != nil {
 				return nil, err
 			}
 		}
-		for i, it := range items {
-			out[it.id] = assemble(spec, reg, rels, ns, it.id, raws[i], a, overwritten)
+		read := func(items []item, props []string) error {
+			pairs := make([]histPair, len(items))
+			for i, it := range items {
+				pairs[i] = histPair{Entity: it.id, At: a.At}
+			}
+			raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: a.View, Window: a.Window, Links: true,
+				Conf: hasFreshness(spec), Props: props})
+			if err != nil {
+				return err
+			}
+			for i, it := range items {
+				out[it.id] = assemble(spec, reg, rels, ns, it.id, raws[i], a, overwritten)
+			}
+			return nil
+		}
+		narrow := narrowProps(spec, props)
+		if err := read(items, narrow); err != nil {
+			return nil, err
+		}
+		if narrow == nil {
+			continue
+		}
+		var absent []item
+		for _, it := range items {
+			if !out[it.id].Exists {
+				absent = append(absent, it)
+			}
+		}
+		if len(absent) > 0 {
+			if err := read(absent, nil); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
+}
+
+// narrowProps is props as a candidate filter for spec: nil (read every
+// predicate) when props is nil or names every declared property.
+func narrowProps(spec domain.KindSpec, props []string) []string {
+	if props == nil {
+		return nil
+	}
+	want := map[string]bool{}
+	for _, p := range props {
+		want[p] = true
+	}
+	for p := range spec.Predicates {
+		if !want[p] {
+			out := make([]string, 0, len(want))
+			for p := range want {
+				out = append(out, p)
+			}
+			sort.Strings(out)
+			return out
+		}
+	}
+	return nil
+}
+
+// listProps are the properties an as-of list reads from each state: its
+// fields, conditions, sort keys, group keys and metrics.
+func listProps(c checked) []string {
+	var out []string
+	for _, p := range c.Fields {
+		out = append(out, p.Name)
+	}
+	for _, w := range c.Where {
+		out = append(out, w.Prop.Name)
+	}
+	for _, k := range c.OrderBy {
+		out = append(out, k.Prop.Name)
+	}
+	for _, g := range c.GroupBy {
+		out = append(out, g.Name)
+	}
+	for _, m := range c.Metrics {
+		if m.Prop != nil {
+			out = append(out, m.Prop.Name)
+		}
+	}
+	if out == nil {
+		return []string{} // a count of objects alone reads no property
+	}
+	return out
 }
 
 // resolveBound resolves the list's bounds to its candidate entity set (the
@@ -268,7 +346,7 @@ func (r *Reader) linkSources(ctx context.Context, tx pgx.Tx, scope *domain.TagPr
 	if err != nil {
 		return nil, err
 	}
-	states, err := r.statesAt(ctx, tx, scope, reg, rels, c.Namespace, ids, a)
+	states, err := r.statesAt(ctx, tx, scope, reg, rels, c.Namespace, ids, a, []string{lf.Cond.Prop.Name})
 	if err != nil {
 		return nil, err
 	}

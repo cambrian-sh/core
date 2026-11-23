@@ -246,16 +246,20 @@ func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req dom
 	}
 	out := domain.ObjectSeriesResult{EntityID: req.EntityID}
 	err = r.read(ctx, func(tx pgx.Tx) error {
-		exists, err := r.existsAt(ctx, tx, scope, reg, rels, ns, spec, req.EntityID, view, at)
+		// The window first: a point of a series property in it is an admitted,
+		// readable value of the object at T, which existsAt counts without
+		// reading the object's every point again (ENG-2703).
+		pts, err := readSeriesPoints(ctx, tx, scope, ns, []histPair{{Entity: req.EntityID, At: at}}, view, req.Property, vs.Type, req.Window)
+		if err != nil {
+			return err
+		}
+		hasPoint := vs.EffectiveTemporal() == domain.TemporalSeries && len(pts[0]) > 0
+		exists, err := r.existsAt(ctx, tx, scope, reg, rels, ns, spec, req.EntityID, view, at, hasPoint)
 		if err != nil {
 			return err
 		}
 		if !exists {
 			return domain.ErrObjectNotFound
-		}
-		pts, err := readSeriesPoints(ctx, tx, scope, ns, []histPair{{Entity: req.EntityID, At: at}}, view, req.Property, vs.Type, req.Window)
-		if err != nil {
-			return err
 		}
 		out.Series = seriesOf(req.Property, req.Window, pts[0], additiveProp(vs), req.OmitPoints)
 		return nil
@@ -274,9 +278,25 @@ func (r *Reader) Series(ctx context.Context, scope *domain.TagPredicate, req dom
 
 // existsAt applies the existence rule at T in view (the current view: as of
 // now over the current rows) — the series of an object the reader may not know
-// exists is not found, like the object.
+// exists is not found, like the object. hasPoint: the caller read an
+// admitted, readable point of one of spec's series properties at T.
 func (r *Reader) existsAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg *domain.KindRegistry,
-	rels *domain.RelationRegistry, ns string, spec domain.KindSpec, entityID, view string, at time.Time) (bool, error) {
+	rels *domain.RelationRegistry, ns string, spec domain.KindSpec, entityID, view string, at time.Time, hasPoint bool) (bool, error) {
+	// The mint and the caller's point decide it without the candidates when
+	// assemble's rule holds on them alone (ENG-2703): minted (no handle, a
+	// handle minted by T, the current view, or — the known view — a counted
+	// value such as the point) and visible (a readable mint or the point,
+	// which is a series value). Only otherwise are the candidates read: for
+	// a series object that is every one of its points.
+	mint := make([]histRaw, 1)
+	if err := readMints(ctx, tx, scope, ns, []histPair{{Entity: entityID, At: at}}, mint); err != nil {
+		return false, err
+	}
+	m := mint[0]
+	minted := !m.HasHandle || m.Minted || view == viewCurrent || (hasPoint && isKnownView(view))
+	if minted && ((m.HasHandle && m.MintVisible) || hasPoint) {
+		return true, nil
+	}
 	raws, err := readHistory(ctx, tx, scope, reg, ns, []histPair{{Entity: entityID, At: at}},
 		histOpts{View: view, Links: true})
 	if err != nil {
