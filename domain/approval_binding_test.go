@@ -192,6 +192,34 @@ func TestHub_ApproverFenceRoutesToTheNextAllowedApprover(t *testing.T) {
 	}
 }
 
+// ADR-0169 D14: a bound approval whose rules name only persons the fence
+// keeps out fails closed at once, so an escalation skips that step. A rule
+// whose approvers cannot be listed (the operators) stays pending.
+func TestHub_BoundApprovalAllApproversFencedFailsClosedAtOnce(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	fence := fenceFunc(func(p PrincipalRef, _ ApprovalBinding) bool { return p.ID == "olga" })
+	h := boundHub(t, fence, &now, "relationship:supervisor", "person:bob")
+	h.SetRelationships(relMap{"supervisor": {"ann": {"sam"}}})
+	req := boundRequest(testBinding(now))
+	req.Beneficiary = UserPrincipal("ann")
+	it, err := h.Raise(ctx, req)
+	if err != nil || it.State != ApprovalUnroutable || !strings.Contains(it.Detail, "approver fence") {
+		t.Fatalf("every approver fenced: %+v %v", it, err)
+	}
+	// One named person who may see keeps it pending.
+	h2 := boundHub(t, fence, &now, "relationship:supervisor", "person:olga")
+	h2.SetRelationships(relMap{"supervisor": {"ann": {"sam"}}})
+	if it, err := h2.Raise(ctx, req); err != nil || it.State != ApprovalPending {
+		t.Fatalf("one approver may see: %+v %v", it, err)
+	}
+	// The operators cannot be listed: pending, the answer-time fence decides.
+	h3 := boundHub(t, fence, &now, "operator")
+	if it, err := h3.Raise(ctx, req); err != nil || it.State != ApprovalPending {
+		t.Fatalf("operators: %+v %v", it, err)
+	}
+}
+
 // Without the fence installed a bound request fails closed, visibly; a bound
 // approval cannot be answered with a standing grant.
 func TestHub_BoundApprovalFailsClosedWithoutFenceAndRefusesStanding(t *testing.T) {

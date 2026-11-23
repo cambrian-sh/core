@@ -71,6 +71,27 @@ type ActionType struct {
 	// Preconditions are ADR-0163 rule ids that must be true before dispatch;
 	// optional.
 	Preconditions []string `json:"preconditions,omitempty"`
+	// ApprovalExpiry is how long a per-action approval may wait for an
+	// answer and then stay valid for dispatch (D14). Escalation never
+	// extends it; past it an unanswered action is expired and nothing is
+	// sent. Required: there is no global default.
+	ApprovalExpiry time.Duration `json:"approval_expiry"`
+	// EscalationWaits say how long each step of a silent approval waits
+	// before the next (D14): the approver, then the beneficiary's
+	// supervisor, then the Operators until the expiry.
+	EscalationWaits ActionEscalationWaits `json:"escalation_waits"`
+}
+
+// ActionEscalationWaits are the declared waits of a per-action approval's
+// escalation (ADR-0169 D14). The Operators step, last, waits until the
+// approval expiry, so it has no wait of its own.
+type ActionEscalationWaits struct {
+	// Approver is how long the approvers the deployment's rules name for
+	// the action class have before the supervisor is asked.
+	Approver time.Duration `json:"approver"`
+	// Supervisor is how long the beneficiary's supervisor has before the
+	// Operators are asked.
+	Supervisor time.Duration `json:"supervisor"`
 }
 
 // ActionOperation is one connector operation of an action type.
@@ -146,6 +167,15 @@ func (a ActionType) Validate() error {
 		return bad("confirmation_deadline", "must be positive")
 	case blank(a.Compensation):
 		return bad("compensation", "required")
+	case a.ApprovalExpiry <= 0:
+		return bad("approval_expiry", "must be positive (how long an approval may wait and stay valid)")
+	case a.EscalationWaits.Approver <= 0:
+		return bad("escalation_waits.approver", "must be positive")
+	case a.EscalationWaits.Supervisor <= 0:
+		return bad("escalation_waits.supervisor", "must be positive")
+	case a.EscalationWaits.Approver+a.EscalationWaits.Supervisor >= a.ApprovalExpiry:
+		return bad("escalation_waits", "the approver and supervisor waits (%s) must add up to less than the approval expiry (%s), so the Operators are asked before it",
+			a.EscalationWaits.Approver+a.EscalationWaits.Supervisor, a.ApprovalExpiry)
 	}
 	for i, op := range a.Operations {
 		if blank(op.Name) {

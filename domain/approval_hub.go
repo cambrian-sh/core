@@ -639,6 +639,14 @@ func (h *AddressedHub) raise(ctx context.Context, req ApprovalRequest, async boo
 		return h.failClosed(ctx, it, ApprovalNeedsHierarchy,
 			"no "+missing+" is recorded for "+it.Beneficiary.String()+" in the organisation hierarchy, and no fallback approver is configured")
 	}
+	// ADR-0169 A1 and D14: a per-action approval whose rules name only
+	// persons (self, a person, a relationship), none of whom may see the
+	// payload, could never be answered. It fails closed at once, so an
+	// escalation skips the step instead of waiting it out.
+	if it.Binding != nil && h.boundApproversAllFenced(ctx, it) {
+		return h.failClosed(ctx, it, ApprovalUnroutable,
+			"every approver the rule ("+it.RuleSummary()+") names is kept from the action's payload by the approver fence (ADR-0169 A1)")
+	}
 	// 4. A blocking request with nobody able to answer fails closed at once
 	// (the historical "no subscriber ⇒ deny"). It is LOGGED and the reason rides
 	// on the decision: this branch used to deny with neither, so a misrouted
@@ -1265,6 +1273,52 @@ func (h *AddressedHub) relationshipsResolveToNobody(ctx context.Context, it Appr
 		names = append(names, r.Value)
 	}
 	return strings.Join(names, " or "), true
+}
+
+// boundApproversAllFenced reports whether every approver a bound item's rules
+// name is a known person the approver fence keeps from the payload. A rule
+// whose approvers cannot be listed (a role, the operators, an area owner)
+// answers false: someone it names may still see the payload. A fence error
+// counts as kept out (fail closed), as at answer time.
+func (h *AddressedHub) boundApproversAllFenced(ctx context.Context, it ApprovalItem) bool {
+	if it.Binding == nil || h.access == nil || len(it.Rules) == 0 {
+		return false
+	}
+	h.mu.Lock()
+	rel := h.relationships
+	h.mu.Unlock()
+	var people []PrincipalRef
+	for _, r := range it.Rules {
+		switch r.Kind {
+		case ApprovalRuleSelf:
+			if !it.NeverSelf && !it.Beneficiary.IsZero() {
+				people = append(people, it.Beneficiary)
+			}
+		case ApprovalRulePerson:
+			people = append(people, UserPrincipal(r.Value))
+		case ApprovalRuleRelationship:
+			if rel == nil {
+				return false
+			}
+			ids, err := rel.Approvers(ctx, it.Beneficiary, r.Value)
+			if err != nil {
+				continue // resolves nobody: fail closed, as at answer time
+			}
+			for _, id := range ids {
+				if id != "" {
+					people = append(people, UserPrincipal(id))
+				}
+			}
+		default:
+			return false
+		}
+	}
+	for _, p := range people {
+		if ok, err := h.access.MaySee(ctx, p, *it.Binding); err == nil && ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *AddressedHub) onlyUnresolvableRelationships(it ApprovalItem) bool {

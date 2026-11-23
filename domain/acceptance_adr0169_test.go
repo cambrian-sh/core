@@ -29,8 +29,9 @@ import (
 // U1 An action type declaration validates: intended outcome, connector
 // operation(s), affected kinds, cost model, required permissions, expected
 // source transitions, cancellation behaviour, risk class, hazard class,
-// confirmation predicate (an A3 rule), compensation path; a missing
-// confirmation predicate is refused (D1).
+// confirmation predicate (an A3 rule), compensation path, approval expiry
+// and escalation waits (D14); a missing confirmation predicate is refused
+// (D1).
 func TestA9_U1_ActionTypeDeclarationValidates(t *testing.T) {
 	complete := func() ActionType {
 		return ActionType{
@@ -47,6 +48,8 @@ func TestA9_U1_ActionTypeDeclarationValidates(t *testing.T) {
 			HazardClass:           "none",
 			ConfirmationPredicate: "order.commitment_date_matches",
 			ConfirmationDeadline:  2 * time.Hour,
+			ApprovalExpiry:        72 * time.Hour,
+			EscalationWaits:       ActionEscalationWaits{Approver: 24 * time.Hour, Supervisor: 24 * time.Hour},
 			Compensation:          "restore_commitment_date",
 			Preconditions:         []string{"order.not_shipped"},
 		}
@@ -83,6 +86,14 @@ func TestA9_U1_ActionTypeDeclarationValidates(t *testing.T) {
 		"confirmation_deadline":          func(a *ActionType) { a.ConfirmationDeadline = 0 },
 		"compensation":                   func(a *ActionType) { a.Compensation = "" },
 		"preconditions[0]":               func(a *ActionType) { a.Preconditions = []string{""} },
+		"approval_expiry":                func(a *ActionType) { a.ApprovalExpiry = 0 },
+		"escalation_waits.approver":      func(a *ActionType) { a.EscalationWaits.Approver = 0 },
+		"escalation_waits.supervisor":    func(a *ActionType) { a.EscalationWaits.Supervisor = -time.Hour },
+		// D14: the Operators are asked before the expiry, so the waits
+		// before them add up to less than it.
+		"escalation_waits": func(a *ActionType) {
+			a.EscalationWaits = ActionEscalationWaits{Approver: 48 * time.Hour, Supervisor: 24 * time.Hour}
+		},
 	} {
 		a := complete()
 		drop(&a)

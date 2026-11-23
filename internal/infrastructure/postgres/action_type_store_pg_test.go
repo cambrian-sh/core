@@ -48,6 +48,8 @@ func pgActionType(version int) domain.ActionType {
 		HazardClass:           "none",
 		ConfirmationPredicate: "order.commitment_date_matches",
 		ConfirmationDeadline:  2 * time.Hour,
+		ApprovalExpiry:        72 * time.Hour,
+		EscalationWaits:       domain.ActionEscalationWaits{Approver: 24 * time.Hour, Supervisor: 24 * time.Hour},
 		Compensation:          "restore_commitment_date",
 		Preconditions:         []string{"order.not_shipped"},
 	}
