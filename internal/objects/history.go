@@ -53,18 +53,38 @@ const viewCurrent = ""
 func learnedExpr(a string) string { return "COALESCE(" + a + ".learned_at, " + a + ".created_at)" }
 
 // viewPredicate renders the history view on the typed row aliased a at the T
-// expression t, as " AND …".
+// expression t, as " AND …": its admission part and its retirement part.
 func viewPredicate(a, t, view string) string {
+	return viewAdmission(a, t, view) + viewRetirement(a, t, view)
+}
+
+// viewAdmission is the view's part that reads only a's own columns (event,
+// learned, recorded and known-at bounds), as " AND …" or "".
+func viewAdmission(a, t, view string) string {
 	switch viewBase(view) {
 	case domain.ObjectViewObserved:
-		return eventBound(a, t) + " AND " + a + ".created_at <= " + t + " AND " + learnedExpr(a) + " <= " + t +
-			" AND (" + neverRetired(a) + " OR TRUE" + NotRetiredAt(a, t) + ")"
+		return eventBound(a, t) + " AND " + a + ".created_at <= " + t + " AND " + learnedExpr(a) + " <= " + t
 	case domain.ObjectViewReconstructed:
-		return eventBound(a, t) + " AND " + learnedExpr(a) + " <= " + t + currentRevisionRetirements(a, t)
+		return eventBound(a, t) + " AND " + learnedExpr(a) + " <= " + t
 	case viewKnownExclude, viewKnownEstimate:
-		return eventBound(a, t) + " AND " + knownCountsFrom(a, view) + " <= " + t + currentRevisionRetirements(a, t)
+		return eventBound(a, t) + " AND " + knownCountsFrom(a, view) + " <= " + t
 	case viewKnownAdmit: // "counts whatever T" (D6 revision 7): no event-time bound either
-		return " AND " + knownCountsFrom(a, view) + " <= " + t + currentRevisionRetirements(a, t)
+		return " AND " + knownCountsFrom(a, view) + " <= " + t
+	default:
+		return ""
+	}
+}
+
+// viewRetirement is the view's retirement part, as " AND …": the probes of
+// typed_row_retirements and its log by a's identity (namespace_id, base_ref,
+// mapping_revision, source_revision_key, source_revision — RetirementMatches
+// reads nothing else of a, so a may be any relation exposing those columns).
+func viewRetirement(a, t, view string) string {
+	switch viewBase(view) {
+	case domain.ObjectViewObserved:
+		return " AND (" + neverRetired(a) + " OR TRUE" + NotRetiredAt(a, t) + ")"
+	case domain.ObjectViewReconstructed, viewKnownExclude, viewKnownEstimate, viewKnownAdmit:
+		return currentRevisionRetirements(a, t)
 	default:
 		return NotRetired(a)
 	}
@@ -532,27 +552,65 @@ const historyChunk = 100
 // per-entity index scan the unrestricted reader got. A subquery with
 // DISTINCT ON is never pulled up, so each pair is an index scan on its
 // entity whatever the fence, and each sort is one entity's rows.
+//
+// The view's retirement part is checked on the winners, not on every row
+// (ENG-2715). Ranking a group's rows by every other condition, then probing
+// typed_row_retirements and its log for the first row only, picks the same
+// row as probing every row first: the winner is the first row in rank order
+// that passes all conditions, so when that first row is not retired it is
+// the winner. When it is retired, the group is read again with the whole
+// view, ordered and stopped at its first row (the fallback; about one group
+// in twenty in the read benchmark). The fence stays on every row of both
+// reads, so access is still checked on every candidate before the winner
+// (A1). Probing every row cost two index probes per row, about 65% of the
+// statement at 260 rows per entity.
 func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string,
 	pairs []histPair, o histOpts, out []histRaw) error {
 	b := &sqlb{scope: scope}
+	nsArg := b.arg(ns)
+	// filters renders the conditions both reads share on alias a: entity,
+	// window, properties and the fence (args bound per use).
+	filters := func(a string) string {
+		f := a + ".namespace_id = " + nsArg + " AND " + a + ".entity_id = p.entity"
+		if o.Window != nil {
+			f += " AND " + a + ".occurred_at >= " + b.arg(o.Window.From.UTC()) + " AND " + a + ".occurred_at < " + b.arg(o.Window.To.UTC())
+		}
+		if o.Props != nil {
+			f += " AND " + a + ".predicate = ANY(" + b.arg(o.Props) + "::text[])"
+		}
+		return f + b.typedRowVisible(a+".evidence_id", a+".classification")
+	}
+	// cols is the candidate as the scan below reads it, from observation a
+	// and its evidence ev; identity adds the parts viewRetirement probes.
+	cols := func(a, ev string) string {
+		return `p.ord, ` + a + `.id, ` + a + `.predicate, ` + a + `.value_type, ` + a + `.value_date, ` + a + `.value_number, ` +
+			a + `.value_text, ` + a + `.value_entity_id, ` + a + `.value_decimal::text AS value_decimal, ` + a + `.occurred_at, ` +
+			`COALESCE(` + ev + `.source_id, '') AS src, ` + ev + `.classification AS ev_classification, ` + ev + `.parties AS ev_parties, ` +
+			`COALESCE('ev_' || ` + a + `.evidence_id::text, '') AS ev_ref, ` + a + `.classification, ` + a + `.learned_at, ` + a + `.created_at, ` +
+			`COALESCE(` + a + `.mapping_revision, 0) AS mrev, ` + a + `.measurement, COALESCE(` + a + `.unit, '') AS unit, ` +
+			a + `.source_recorded_at, COALESCE(` + a + `.source_revision, '') AS srev`
+	}
+	const out1 = `w.ord, w.id, w.predicate, w.value_type, w.value_date, w.value_number, w.value_text, w.value_entity_id, w.value_decimal,
+			w.occurred_at, w.src, w.ev_classification, w.ev_parties, w.ev_ref, w.classification, w.learned_at, w.created_at, w.mrev,
+			w.measurement, w.unit, w.source_recorded_at, w.srev`
 	sql := b.pairsCTE(pairs) + `
 		SELECT c.* FROM p CROSS JOIN LATERAL (
-		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type)
-			p.ord, o.id, o.predicate, o.value_type, o.value_date, o.value_number, o.value_text, o.value_entity_id, o.value_decimal::text,
-			o.occurred_at, COALESCE(e.source_id, ''), e.classification, e.parties, COALESCE('ev_' || o.evidence_id::text, ''), o.classification,
-			o.learned_at, o.created_at, COALESCE(o.mapping_revision, 0), o.measurement, COALESCE(o.unit, ''), o.source_recorded_at,
-			COALESCE(o.source_revision, '')
+		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type) ` + cols("o", "e") + `,
+			o.namespace_id, o.base_ref, o.mapping_revision, o.source_revision_key, o.source_revision
 		FROM observations o
 		LEFT JOIN evidence e ON e.id = o.evidence_id
-		WHERE o.namespace_id = ` + b.arg(ns) + ` AND o.entity_id = p.entity` + viewPredicate("o", "p.t", o.View)
-	if o.Window != nil {
-		sql += " AND o.occurred_at >= " + b.arg(o.Window.From.UTC()) + " AND o.occurred_at < " + b.arg(o.Window.To.UTC())
-	}
-	if o.Props != nil {
-		sql += " AND o.predicate = ANY(" + b.arg(o.Props) + "::text[])"
-	}
-	sql += b.typedRowVisible("o.evidence_id", "o.classification") + `
-		ORDER BY o.predicate, COALESCE(e.source_id, ''), o.value_type, ` + LatestRowOrder("o") + `) c`
+		WHERE ` + filters("o") + viewAdmission("o", "p.t", o.View) + `
+		ORDER BY o.predicate, COALESCE(e.source_id, ''), o.value_type, ` + LatestRowOrder("o") + `) w
+		CROSS JOIN LATERAL (SELECT TRUE` + viewRetirement("w", "p.t", o.View) + ` AS kept OFFSET 0) r
+		CROSS JOIN LATERAL (
+		SELECT ` + out1 + ` WHERE r.kept
+		UNION ALL
+		SELECT f.* FROM (SELECT ` + cols("o2", "e2") + `
+			FROM observations o2
+			LEFT JOIN evidence e2 ON e2.id = o2.evidence_id
+			WHERE ` + filters("o2") + ` AND o2.predicate = w.predicate AND o2.value_type = w.value_type
+			  AND COALESCE(e2.source_id, '') = w.src` + viewPredicate("o2", "p.t", o.View) + `
+			ORDER BY ` + LatestRowOrder("o2") + ` LIMIT 1) f WHERE NOT r.kept) c`
 	rows, err := tx.Query(ctx, sql, b.args...)
 	if err != nil {
 		return err
