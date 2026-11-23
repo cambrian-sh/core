@@ -220,7 +220,8 @@ def score(rows):
 // method packages of the base release lock (ENG-2359): statsmodels and
 // lifelines import and fit inside the sandboxed run, offline, from wheels the
 // lock pins by hash; duckdb (ADR-0165 D2, ENG-2378) writes and reads a Parquet
-// file in the run's own folders. Run on demand (it installs the packages into the copied
+// file in the run's own folders; OR-Tools CP-SAT and HiGHS (ADR-0170 D3,
+// ENG-2540) each solve a two-variable problem to its known optimum. Run on demand (it installs the packages into the copied
 // interpreter, from the network or uv's cache):
 //
 //	CAMBRIAN_PYRUN_PYTHON_HOME=<CPython 3.12 prefix> CAMBRIAN_PYRUN_METHOD_LOCK=<hashed requirements> \
@@ -255,6 +256,24 @@ import statsmodels, statsmodels.api as sm
 import lifelines
 from lifelines import KaplanMeierFitter
 import duckdb
+import ortools
+from ortools.sat.python import cp_model
+import highspy
+m = cp_model.CpModel()
+a, b = m.new_int_var(0, 10, "a"), m.new_int_var(0, 10, "b")
+m.add(a + 2 * b <= 14)
+m.add(3 * a - b >= 0)
+m.add(a - b <= 2)
+m.maximize(3 * a + 4 * b)
+solver = cp_model.CpSolver()
+solver.parameters.num_workers = 1
+cp_status = solver.solve(m)
+h = highspy.Highs()
+h.setOptionValue("output_flag", False)
+x, y_ = h.addVariable(0, 4), h.addVariable(1, 7)
+h.addConstr(x + y_ <= 7)
+h.maximize(x + y_ * 2)
+lp_obj = h.getInfo().objective_function_value
 rng = np.random.default_rng(7)
 x = np.arange(50, dtype=float)
 y = 2.0 * x + 1.0 + rng.normal(0, 0.1, 50)
@@ -267,6 +286,8 @@ total = con.execute(f"SELECT sum(y) FROM read_parquet('{part}')").fetchone()[0]
 con.close()
 os.remove(part)
 out = {"statsmodels": statsmodels.__version__, "lifelines": lifelines.__version__, "duckdb": duckdb.__version__,
+       "ortools": ortools.__version__, "highspy_obj": float(lp_obj),
+       "cpsat_obj": float(solver.objective_value) if cp_status == cp_model.OPTIMAL else -1.0,
        "slope": float(ols.params[1]), "median": float(km.median_survival_time_), "parquet_sum": float(total)}
 with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", encoding="utf-8") as f:
     json.dump(out, f)
@@ -275,17 +296,23 @@ with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", enc
 		Label: "test:method-packages", Script: src,
 		Outputs: []domain.SandboxedOutputField{{Name: "statsmodels", Type: "string"}, {Name: "lifelines", Type: "string"},
 			{Name: "duckdb", Type: "string"}, {Name: "slope", Type: "number"}, {Name: "median", Type: "number"},
-			{Name: "parquet_sum", Type: "number"}}})
+			{Name: "parquet_sum", Type: "number"}, {Name: "ortools", Type: "string"}, {Name: "cpsat_obj", Type: "number"},
+			{Name: "highspy_obj", Type: "number"}}})
 	if !enforceable(t, res, err) {
 		return
 	}
 	mustSucceed(t, res, err)
 	assertKernelOnlyMechanism(t, res.Containment)
-	var slope, parquetSum float64
+	var slope, parquetSum, cpsat, lp float64
 	_ = json.Unmarshal(res.Outputs["slope"], &slope)
 	_ = json.Unmarshal(res.Outputs["parquet_sum"], &parquetSum)
+	_ = json.Unmarshal(res.Outputs["cpsat_obj"], &cpsat)
+	_ = json.Unmarshal(res.Outputs["highspy_obj"], &lp)
+	// CP-SAT: max 3a + 4b s.t. a + 2b <= 14, 3a - b >= 0, a - b <= 2 is 34 at
+	// (6, 4); HiGHS: max x + 2y s.t. x + y <= 7, 0 <= x <= 4, 1 <= y <= 7 is 14.
 	if string(res.Outputs["statsmodels"]) != `"0.15.0"` || string(res.Outputs["lifelines"]) != `"0.30.3"` ||
-		string(res.Outputs["duckdb"]) != `"1.5.6"` || parquetSum != 9900 || slope < 1.99 || slope > 2.01 {
+		string(res.Outputs["duckdb"]) != `"1.5.6"` || parquetSum != 9900 || slope < 1.99 || slope > 2.01 ||
+		string(res.Outputs["ortools"]) != `"9.15.6755"` || cpsat != 34 || lp != 14 {
 		t.Fatalf("outputs %v", res.Outputs)
 	}
 	t.Logf("method packages in the sandbox: %v (%s)", res.Outputs, res.Containment)
