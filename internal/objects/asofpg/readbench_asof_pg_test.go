@@ -48,7 +48,14 @@ import (
 //   - row classifications: 10% of rows carry cls:restricted, and every "wms" row
 //     comes from cls:ops evidence;
 //   - customers (one per 50 items, C-0 gold) linked to items; one item with a
-//     series of <objects>×10 points (at least 2,000).
+//     series of <objects>×10 points (at least 2,000);
+//   - one evidence row per delivery (an item record change per source, a customer
+//     record, a series point) and one entity handle per object, minted with its
+//     first row's evidence and row classification, as ingest writes them (ENG-2716).
+//
+// The current point reads (q01, q02) report no rows removed by the access check:
+// their only candidate read is the unfenced alternatives read, filtered in Go.
+// The run manifest's notes say so, and summary.json omits the figure for them.
 //
 // Questions (readBenchQuestions): current and as-of point reads, as-of lists,
 // batched reads and series, in each view (observed, reconstructed, known with its
@@ -82,7 +89,7 @@ func TestPgScale_ReadBench_AsOfReadLatencyByShape(t *testing.T) {
 		bg := context.Background()
 		for _, q := range []string{`DELETE FROM links WHERE namespace_id = $1`, `DELETE FROM observations WHERE namespace_id = $1`,
 			`DELETE FROM typed_row_retirement_log WHERE namespace_id = $1`, `DELETE FROM typed_row_retirements WHERE namespace_id = $1`,
-			`DELETE FROM evidence WHERE namespace_id = $1`,
+			`DELETE FROM entities WHERE namespace_id = $1`, `DELETE FROM evidence WHERE namespace_id = $1`,
 			`DELETE FROM objects_rbitem WHERE namespace_id = $1`, `DELETE FROM objects_rbcust WHERE namespace_id = $1`} {
 			if _, err := pool.Exec(bg, q, ns); err != nil {
 				t.Logf("cleanup: %v", err)
@@ -111,7 +118,7 @@ func TestPgScale_ReadBench_AsOfReadLatencyByShape(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := pool.Exec(ctx, `ANALYZE observations; ANALYZE links; ANALYZE typed_row_retirements; ANALYZE typed_row_retirement_log; ANALYZE evidence`); err != nil {
+	if _, err := pool.Exec(ctx, `ANALYZE observations; ANALYZE links; ANALYZE typed_row_retirements; ANALYZE typed_row_retirement_log; ANALYZE evidence; ANALYZE entities`); err != nil {
 		t.Fatal(err)
 	}
 	seed := time.Since(seedStart)
@@ -138,7 +145,8 @@ func TestPgScale_ReadBench_AsOfReadLatencyByShape(t *testing.T) {
 	qs, reseed := readBenchQuestions(ns, p)
 	var results []readBenchResult
 	for _, q := range qs {
-		res := readBenchResult{ID: q.ID, Shape: q.Shape, View: q.View, Reader: q.Reader, History: q.History, Breadth: q.Breadth}
+		res := readBenchResult{ID: q.ID, Shape: q.Shape, View: q.View, Reader: q.Reader, History: q.History, Breadth: q.Breadth,
+			RemovedNA: q.RemovedNA}
 		reseed(1 << 20) // warm-up on its own targets, untimed
 		if _, err := q.Run(ctx, reader, q.Scope); err != nil {
 			t.Fatalf("%s: %v", q.ID, err)
@@ -185,6 +193,9 @@ func TestPgScale_ReadBench_AsOfReadLatencyByShape(t *testing.T) {
 		twins := int64(min(removedReps, p.Reps))
 		res.FamilyMS = mr.familyMS(p.Reps)
 		res.Candidates, res.RemovedByAccess = own/int64(p.Reps), max(0, (full-ownTwin)/twins)
+		if q.RemovedNA != "" {
+			res.RemovedByAccess = 0
+		}
 		res.P50, res.P95, res.P99 = pct(ds, 50), pct(ds, 95), pct(ds, 99)
 		results = append(results, res)
 	}
@@ -215,13 +226,17 @@ func TestPgScale_ReadBench_AsOfReadLatencyByShape(t *testing.T) {
 	var lines []string
 	for _, r := range results {
 		summary[r.ID+"_p50_ms"], summary[r.ID+"_p95_ms"], summary[r.ID+"_p99_ms"] = r.P50, r.P95, r.P99
-		summary[r.ID+"_candidates"], summary[r.ID+"_removed_by_access"] = float64(r.Candidates), float64(r.RemovedByAccess)
+		summary[r.ID+"_candidates"] = float64(r.Candidates)
+		if r.RemovedNA == "" {
+			summary[r.ID+"_removed_by_access"] = float64(r.RemovedByAccess)
+		}
 		r.Statements = nil
 		b, _ := json.Marshal(r) // plain data always marshals
 		lines = append(lines, string(b))
 	}
 	manifest := map[string]any{"benchmark": "asof-read-latency-by-shape", "harness": "cambrian-core internal/objects/asofpg TestPgScale_ReadBench_AsOfReadLatencyByShape",
-		"started_at": seedStart.UTC().Format(time.RFC3339), "params": p, "questions": len(results), "ticket": "ENG-2691"}
+		"started_at": seedStart.UTC().Format(time.RFC3339), "params": p, "questions": len(results), "ticket": "ENG-2691",
+		"seed_shape": "evidence-per-delivery+entity-handles", "notes": readBenchNotes(results)}
 	for name, v := range map[string]any{"summary.json": summary, "run_manifest.json": manifest} {
 		raw, _ := json.MarshalIndent(v, "", "  ") // plain data always marshals
 		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
@@ -232,10 +247,28 @@ func TestPgScale_ReadBench_AsOfReadLatencyByShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range results {
-		t.Logf("%-28s p50 %8.2f  p95 %8.2f  p99 %8.2f ms  candidates %7d  removed %6d  rows %d", r.ID, r.P50, r.P95, r.P99, r.Candidates, r.RemovedByAccess, r.Rows)
+		removed := strconv.FormatInt(r.RemovedByAccess, 10)
+		if r.RemovedNA != "" {
+			removed = "n/a"
+		}
+		t.Logf("%-28s p50 %8.2f  p95 %8.2f  p99 %8.2f ms  candidates %7d  removed %6s  rows %d", r.ID, r.P50, r.P95, r.P99, r.Candidates, removed, r.Rows)
 	}
 	t.Logf("read benchmark at %d objects, %d observations, seed %.1fs, %.0f bytes/observation; run dir %s",
 		n, obsRows, seed.Seconds(), summary["db_bytes_per_observation"], dir)
+}
+
+// readBenchNotes are the run notes the manifest carries: the seed's shape
+// and every question whose rows-removed-by-access figure does not apply.
+func readBenchNotes(results []readBenchResult) []string {
+	notes := []string{"seed: one evidence row per delivery (item record change per source, customer record, series point) " +
+		"and one entity handle per object, minted with its first row's evidence and row classification (ENG-2716); " +
+		"runs before this shape cited three evidence rows and had no handles"}
+	for _, r := range results {
+		if r.RemovedNA != "" {
+			notes = append(notes, r.ID+": removed_by_access not applicable: "+r.RemovedNA)
+		}
+	}
+	return notes
 }
 
 type readBenchParams struct {
@@ -247,7 +280,10 @@ type readBenchResult struct {
 	ID, Shape, View, Reader, History, Breadth string
 	P50, P95, P99                             float64
 	Candidates, RemovedByAccess               int64
-	Rows                                      int
+	// RemovedNA, when set, says why RemovedByAccess does not apply to the
+	// question (it is then not reported).
+	RemovedNA string `json:",omitempty"`
+	Rows      int
 	// FamilyMS is the mean time per rep spent in each history statement
 	// family (observations, items, mints, links, confirmations, erased).
 	FamilyMS   map[string]float64
@@ -258,6 +294,9 @@ type readBenchResult struct {
 type readBenchQuestion struct {
 	ID, Shape, View, Reader, History, Breadth string
 	Scope                                     *domain.TagPredicate
+	// RemovedNA, when set, says why rows removed by the access check are not
+	// measurable for this question.
+	RemovedNA string
 	// Run answers the question as scope and returns the rows/items it got.
 	Run func(ctx context.Context, r *objects.Reader, scope *domain.TagPredicate) (int, error)
 }
@@ -320,18 +359,24 @@ func readBenchQuestions(ns string, p readBenchParams) ([]readBenchQuestion, func
 	q := func(id, shape, view, reader, hist, breadth string, s *domain.TagPredicate, run func(context.Context, *objects.Reader, *domain.TagPredicate) (int, error)) readBenchQuestion {
 		return readBenchQuestion{ID: id, Shape: shape, View: view, Reader: reader, History: hist, Breadth: breadth, Scope: s, Run: run}
 	}
+	// A current point read hands Current only the unfenced alternatives read
+	// and filters in Go afterwards, so no candidate is removed in SQL.
+	currentNA := func(rq readBenchQuestion) readBenchQuestion {
+		rq.RemovedNA = "the current point read's only candidate read is the unfenced alternatives read, filtered later in Go"
+		return rq
+	}
 	return []readBenchQuestion{
-		q("q01_point_current", "point", "current", "all", "now", "object", all, func(ctx context.Context, r *objects.Reader, s *domain.TagPredicate) (int, error) {
+		currentNA(q("q01_point_current", "point", "current", "all", "now", "object", all, func(ctx context.Context, r *objects.Reader, s *domain.TagPredicate) (int, error) {
 			_, err := r.Get(ctx, s, ns, item())
 			return 1, err
-		}),
-		q("q02_point_current_restricted", "point", "current", "restricted", "now", "object", readBenchRestricted, func(ctx context.Context, r *objects.Reader, s *domain.TagPredicate) (int, error) {
+		})),
+		currentNA(q("q02_point_current_restricted", "point", "current", "restricted", "now", "object", readBenchRestricted, func(ctx context.Context, r *objects.Reader, s *domain.TagPredicate) (int, error) {
 			_, err := r.Get(ctx, s, ns, item())
 			if err == domain.ErrObjectNotFound {
 				return 0, nil
 			}
 			return 1, err
-		}),
+		})),
 		q("q03_list_current_filter", "list", "current", "all", "now", "many", all, func(ctx context.Context, r *objects.Reader, s *domain.TagPredicate) (int, error) {
 			res, err := r.List(ctx, s, domain.ObjectsQuery{Namespace: ns, Kind: "rbitem", PageSize: 50,
 				Where: []domain.ObjectCondition{{Property: "status", Op: domain.ObjectOpEq, Values: []domain.StatementValue{{Type: "text", Text: "open"}}}}})
@@ -395,26 +440,39 @@ func readBenchSeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ns str
 	evid := func(k string) string { return "'00000000-0000-4000-8000-" + k + "'::uuid" }
 	stmts := []string{
 		fmt.Sprintf(`SELECT setseed(%f)`, float64(p.Seed%1000)/1000),
-		// Evidence: one delivery per source (erp, crm public; wms cls:ops) and the
-		// tombstones of the source deletions.
+		// Evidence as ingest writes it (ENG-2716): one delivery per item record
+		// change per source (erp and crm public, wms cls:ops), received at the
+		// change's time; one per customer record and one per series point; and
+		// the tombstone of the source deletions. Ids derive from the delivery
+		// (readBenchEvidence).
+		fmt.Sprintf(`INSERT INTO evidence (id, namespace_id, source_id, source_key, source_revision, content_hash, classification, parties, ingested_at)
+		 SELECT `+readBenchEvidence("'rb:' || s || ':' || i || ':' || k")+`, $1, (ARRAY['erp','crm','wms'])[s + 1], 'rb-item:' || i, k::text,
+		   'sha256:rb', CASE WHEN s = 2 THEN '{r:all,cls:ops}'::text[] ELSE '{r:all}'::text[] END, '{}',
+		   $2::timestamptz + make_interval(secs => ((k + 0.5) * %f / $4)::bigint)
+		 FROM generate_series(0, $3 - 1) i, generate_series(0, 2) s, generate_series(0, $4 - 1) k`, span),
+		`INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties, ingested_at)
+		 SELECT ` + readBenchEvidence("'rbc:' || j") + `, $1, 'erp', 'rb-cust:' || j, 'sha256:rb', '{r:all}', '{}', $2
+		 FROM generate_series(0, $5 - 1) j`,
+		`INSERT INTO evidence (id, namespace_id, source_id, source_key, source_revision, content_hash, classification, parties, ingested_at)
+		 SELECT ` + readBenchEvidence("'rbs:' || k") + `, $1, 'crm', 'rb-series', k::text, 'sha256:rb', '{r:all}', '{}',
+		   $2::timestamptz + make_interval(secs => k * 60 + 30)
+		 FROM generate_series(0, $6 - 1) k`,
 		`INSERT INTO evidence (id, namespace_id, source_id, source_key, content_hash, classification, parties, ingested_at) VALUES
-		 (` + evid("000000000001") + `, $1, 'erp', 'rb-erp', 'sha256:rb', '{r:all}', '{}', $2),
-		 (` + evid("000000000002") + `, $1, 'crm', 'rb-crm', 'sha256:rb', '{r:all}', '{}', $2),
-		 (` + evid("000000000003") + `, $1, 'wms', 'rb-wms', 'sha256:rb', '{r:all,cls:ops}', '{}', $2),
 		 (` + evid("000000000009") + `, $1, 'erp', 'rb-tomb', 'sha256:rb', '{r:all}', '{}', $7)`,
 		// items × 12 properties × 3 sources × changes, spread over the years.
 		fmt.Sprintf(`INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_number, value_text, value_date,
 		   occurred_at, evidence_id, base_ref, mapping_revision, source_revision, learned_at, created_at, source_recorded_at,
-		   classification, clocks_backfill_pending)
+		   classification, clocks_backfill_pending, logical_source)
 		 SELECT $1, 'rbitem/I-' || g.i, g.pred,
 		   CASE WHEN g.pred = 'status' THEN 'text' WHEN g.pred = 'due' THEN 'date' ELSE 'number' END,
 		   CASE WHEN g.pred NOT IN ('status', 'due') THEN round((g.r1 * 1000)::numeric, 2)::float8 END,
 		   CASE WHEN g.pred = 'status' THEN (ARRAY['open','shipped','closed'])[1 + floor(g.r1 * 3)::int] END,
 		   CASE WHEN g.pred = 'due' THEN g.occ + make_interval(days => floor(g.r1 * 60)::int) END,
-		   g.occ, ('00000000-0000-4000-8000-00000000000' || (g.s + 1))::uuid,
+		   g.occ, `+readBenchEvidence("'rb:' || g.s || ':' || g.i || ':' || g.k")+`,
 		   'rb:' || g.s || ':' || g.i || ':' || g.pred, 1, g.k::text, g.lrn, g.lrn + interval '1 minute',
 		   CASE WHEN g.corr THEN g.lrn WHEN g.s = 0 THEN g.occ + make_interval(secs => floor(g.r3 * 3600)::int) END,
-		   CASE WHEN g.r2 < 0.10 THEN '{cls:restricted}'::text[] ELSE '{}'::text[] END, false
+		   CASE WHEN g.r2 < 0.10 THEN '{cls:restricted}'::text[] ELSE '{}'::text[] END, false,
+		   (ARRAY['erp','crm','wms'])[g.s + 1]
 		 FROM (
 		   SELECT x.*, x.occ + CASE WHEN x.corr THEN make_interval(days => 120 + floor(x.r3 * 280)::int)
 		                           ELSE make_interval(secs => floor(x.r3 * 172800)::int) END AS lrn
@@ -430,10 +488,10 @@ func readBenchSeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ns str
 		// 3%% mapping repairs: a revision-2 row beside the revision-1 row it supersedes.
 		`INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_number, value_text, value_date,
 		   occurred_at, evidence_id, base_ref, mapping_revision, source_revision, learned_at, created_at, source_recorded_at,
-		   classification, clocks_backfill_pending)
+		   classification, clocks_backfill_pending, logical_source)
 		 SELECT namespace_id, entity_id, predicate, value_type, value_number + 1, value_text, value_date,
 		   occurred_at, evidence_id, base_ref, 2, source_revision, learned_at + interval '300 days', created_at + interval '300 days',
-		   source_recorded_at, classification, false
+		   source_recorded_at, classification, false, logical_source
 		 FROM observations WHERE namespace_id = $1 AND entity_id LIKE 'rbitem/I-%' AND mapping_revision = 1 AND id % 33 = 0`,
 		`INSERT INTO typed_row_retirements (namespace_id, reason, retired_by, retired_at, base_ref, mapping_revision, source_revision_key, source_revision_text)
 		 SELECT namespace_id, 'superseded', 'mapping:2', created_at, base_ref, 1, ''::bytea, source_revision
@@ -450,25 +508,27 @@ func readBenchSeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ns str
 		 FROM observations WHERE namespace_id = $1 AND mapping_revision = 1 AND id % 50 = 7 AND id % 33 <> 0`,
 		// Customers (C-0 gold) and the item → customer links.
 		`INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_text, occurred_at, evidence_id,
-		   base_ref, learned_at, created_at, clocks_backfill_pending)
+		   base_ref, learned_at, created_at, clocks_backfill_pending, logical_source)
 		 SELECT $1, 'rbcust/C-' || j, 'segment', 'text', CASE WHEN j = 0 THEN 'gold' ELSE 'std' END, $2,
-		   '00000000-0000-4000-8000-000000000001'::uuid, 'rbc:' || j, $2, $2, false
+		   ` + readBenchEvidence("'rbc:' || j") + `, 'rbc:' || j, $2, $2, false, 'erp'
 		 FROM generate_series(0, $5 - 1) j`,
 		`INSERT INTO links (id, namespace_id, family, from_ref, to_ref, relation, state, mechanism, evidence_id, asserted_by, asserted_at, recorded_at, source_ref)
 		 SELECT 'rbl-' || i, $1, 'relation', 'entity:rbitem/I-' || i, 'entity:rbcust/C-' || (i % $5), 'rb_rel', 'confirmed', 'record',
-		   '00000000-0000-4000-8000-000000000001'::uuid, 'bench', $2, $2, 'rbl-' || i
+		   ` + readBenchEvidence("'rb:0:' || i || ':0'") + `, 'bench', $2, $2, 'rbl-' || i
 		 FROM generate_series(0, $3 - 1) i`,
 		// One item's series, one point a minute from the start.
 		`INSERT INTO observations (namespace_id, entity_id, predicate, value_type, value_number, occurred_at, evidence_id,
-		   base_ref, source_revision, learned_at, created_at, clocks_backfill_pending)
+		   base_ref, source_revision, learned_at, created_at, clocks_backfill_pending, logical_source)
 		 SELECT $1, 'rbitem/BIG', 'temp', 'number', 20 + (k % 50) / 10.0, $2::timestamptz + make_interval(secs => k * 60),
-		   '00000000-0000-4000-8000-000000000002'::uuid, 'rbs:' || k, k::text,
-		   $2::timestamptz + make_interval(secs => k * 60 + 30), $2::timestamptz + make_interval(secs => k * 60 + 60), false
+		   ` + readBenchEvidence("'rbs:' || k") + `, 'rbs:' || k, k::text,
+		   $2::timestamptz + make_interval(secs => k * 60 + 30), $2::timestamptz + make_interval(secs => k * 60 + 60), false, 'crm'
 		 FROM generate_series(0, $6 - 1) k`,
-		// Every typed-row writer records the evidence's source on the row
-		// (logical_source, migration 0092); the as-of reads group by it.
-		`UPDATE observations o SET logical_source = e.source_id FROM evidence e
-		 WHERE o.namespace_id = $1 AND e.id = o.evidence_id`,
+		// Entity handles, as the producers mint them after the first rows of an
+		// object (EnsureEntity): created then, first seen by that row's evidence
+		// and with its row classification (ADR-0158 D4).
+		`INSERT INTO entities (id, namespace_id, kind, first_seen_evidence, first_seen_classification, created_at)
+		 SELECT DISTINCT ON (entity_id) entity_id, namespace_id, split_part(entity_id, '/', 1), evidence_id, classification, created_at
+		 FROM observations WHERE namespace_id = $1 ORDER BY entity_id, created_at, id`,
 	}
 	tomb := p.End.Add(-90 * 24 * time.Hour)
 	// One parameter list for every statement: $1 ns, $2 start, $3 objects,
@@ -488,6 +548,11 @@ func readBenchSeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ns str
 // bindUsed renumbers the $n a statement names densely and returns the
 // matching arguments, so a statement is never sent a parameter it does not use
 // (Postgres cannot type an unused one).
+// readBenchEvidence renders the evidence id of one seeded delivery from its
+// key expression: a uuid derived from the key, so a statement can name the
+// delivery of any row without a lookup.
+func readBenchEvidence(keyExpr string) string { return "md5(" + keyExpr + ")::uuid" }
+
 func bindUsed(q string, all []any) (string, []any) {
 	re := regexp.MustCompile(`\$([1-9])`)
 	idx := map[int]int{}
