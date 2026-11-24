@@ -80,6 +80,11 @@ func TestEndpoint_ObjectReadIsRecordedWithItsCitations(t *testing.T) {
 	if len(rec.Citations) != 1 || rec.Citations[0].EntityIDs[0] != "machine/M0" {
 		t.Fatalf("citations = %+v", rec.Citations)
 	}
+	// ENG-2827: the entry names the MCP surface, so the exposure watch counts
+	// it whatever the principal kind.
+	if rec.Surface != domain.LedgerSurfaceMCP {
+		t.Fatalf("surface = %q, want %q", rec.Surface, domain.LedgerSurfaceMCP)
+	}
 	if string(rec.Body) != `{"entity_id":"machine/M0"}` || rec.ContentType != "application/json" {
 		t.Fatalf("body = %s (%s)", rec.Body, rec.ContentType)
 	}

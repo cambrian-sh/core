@@ -222,6 +222,10 @@ type LedgerEntry struct {
 	// Citations are the object reads the entry was built from, each with its
 	// as-of time, view and mapping revisions (ADR-0161 D10, ledger_citations.go).
 	Citations []LedgerReadCitation `json:"citations,omitempty"`
+	// Surface is the kernel surface the call came in through when it is not
+	// the kernel's own tool loop: LedgerSurfaceMCP for the published MCP
+	// endpoint, "" otherwise (ENG-2827).
+	Surface string `json:"surface,omitempty"`
 	// InputsRepaired is set once a mapping repair replaced a revision the
 	// entry's citations read (ADR-0161 D10); nil while its inputs stand.
 	InputsRepaired *LedgerInputsRepaired `json:"inputs_repaired,omitempty"`
@@ -229,6 +233,13 @@ type LedgerEntry struct {
 	ExpiresAt      time.Time             `json:"expires_at"`
 	Body           []byte                `json:"-"`
 }
+
+// LedgerSurfaceMCP marks an entry written for a call through the published MCP
+// endpoint (ADR-0126). An object read through it counts as exposure to
+// held-back data whatever the principal kind, because an AI client always sits
+// between the principal and the data (ADR-0165 D5; owner decision 2026-11-24,
+// ENG-2827).
+const LedgerSurfaceMCP = "mcp"
 
 // LedgerRecord is what a choke point hands the ledger writer. The writer derives
 // the id, the classification, the preview and the expiry; the caller supplies only
@@ -269,6 +280,9 @@ type LedgerRecord struct {
 	// D10): the ReadCitations the producer collected around its reads, never
 	// anything an agent wrote. Not part of the entry id.
 	Citations []LedgerReadCitation
+	// Surface names the surface the call came in through: "" (the kernel's
+	// own tool loop) or LedgerSurfaceMCP. Not part of the entry id.
+	Surface string
 	// PlatformOnly stamps LedgerTagPlatformOnly on a dataset part or manifest
 	// (held-back evaluation data, ADR-0165 D5). Set only by platform code (the
 	// premium dataset builder through KernelServices.RunLedger), never from an

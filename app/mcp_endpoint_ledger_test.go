@@ -165,16 +165,17 @@ func TestPg_MCPEndpointObjectReadReachesTheCitationObserver(t *testing.T) {
 		t.Fatalf("observer heard %d entries, want 1: %+v", len(seen), seen)
 	}
 	e := seen[0]
-	if e.Writer != writer || e.ToolName != "get_object" || len(e.Citations) != 1 {
-		t.Fatalf("observed entry: writer %q tool %q citations %+v", e.Writer, e.ToolName, e.Citations)
+	if e.Writer != writer || e.ToolName != "get_object" || len(e.Citations) != 1 || e.Surface != domain.LedgerSurfaceMCP {
+		t.Fatalf("observed entry: writer %q tool %q surface %q citations %+v", e.Writer, e.ToolName, e.Surface, e.Citations)
 	}
 	if c := e.Citations[0]; c.Read != domain.CitedReadGetObject || c.Namespace != ns || len(c.EntityIDs) != 1 || c.EntityIDs[0] != entity {
 		t.Fatalf("citation: %+v", c)
 	}
 	var stored int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ledger_entries WHERE id = $1 AND writer = $2 AND citations IS NOT NULL`,
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ledger_entries WHERE id = $1 AND writer = $2 AND citations IS NOT NULL
+		AND surface = 'mcp'`,
 		e.ID, writer).Scan(&stored); err != nil || stored != 1 {
-		t.Fatalf("the entry is not stored with its citations: %d %v", stored, err)
+		t.Fatalf("the entry is not stored with its citations and the mcp surface: %d %v", stored, err)
 	}
 }
 

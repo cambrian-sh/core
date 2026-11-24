@@ -51,3 +51,29 @@ func TestRecorder_CitationObserverHearsCitedEntries(t *testing.T) {
 		t.Fatal("the observer heard an entry before it was stored")
 	}
 }
+
+// ENG-2827: the surface a call came in through is carried onto the entry the
+// observers hear (a person-bound MCP client's read included); an unknown
+// surface is refused.
+func TestRecorder_CarriesTheSurface(t *testing.T) {
+	obs := &citeRecorder{}
+	r := NewRecorder(newMem(), nil, RecorderConfig{Citations: obs})
+	cite := domain.LedgerReadCitation{Read: domain.CitedReadGetObject, Namespace: "ns", At: time.Now().UTC(),
+		View: domain.ObjectViewObserved, EntityIDs: []string{"machine/M1"}}
+	rec := domain.LedgerRecord{Kind: domain.LedgerToolResult, Provenance: domain.LedgerProvenance{StepIndex: -1},
+		ToolName: "get_object", ArgsJSON: []byte(`{}`), Writer: domain.PrincipalRef{Kind: domain.PrincipalUser, ID: "ann"},
+		Citations: []domain.LedgerReadCitation{cite}, Surface: domain.LedgerSurfaceMCP,
+		ContentType: "application/json", Body: []byte(`{"id":"machine/M1"}`)}
+	e, err := r.Record(context.Background(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Surface != domain.LedgerSurfaceMCP || len(obs.seen) != 1 || obs.seen[0].Surface != domain.LedgerSurfaceMCP ||
+		obs.seen[0].Writer != "user:ann" {
+		t.Fatalf("entry %+v, observed %+v", e, obs.seen)
+	}
+	rec.Surface = "grpc"
+	if _, err := r.Record(context.Background(), rec); err == nil {
+		t.Fatal("an unknown surface was recorded")
+	}
+}

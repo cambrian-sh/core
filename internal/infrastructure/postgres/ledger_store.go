@@ -116,13 +116,13 @@ func (s *PgLedgerStore) Put(ctx context.Context, e domain.LedgerEntry) error {
 INSERT INTO ledger_entries (id, kind, conversation_id, turn_id, run_id, step_index, tool_name, args,
     writer, owner, tags, content_type, body_hash, size_bytes, truncated, preview, content_hash,
     search_text, created_at, expires_at, source_tags, session_id, instance_id, derived_from, source_refs,
-    citations)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+    citations, surface)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
 ON CONFLICT (id) DO NOTHING`,
 			e.ID, string(e.Kind), e.ConversationID, e.TurnID, e.RunID, e.StepIndex, e.ToolName, args,
 			e.Writer, e.Owner, tagsJSON, e.ContentType, hash, e.SizeBytes, e.Truncated, e.Preview, e.ContentHash,
 			sanitizeText(search), e.CreatedAt.UTC(), e.ExpiresAt.UTC(), sourcesJSON,
-			e.SessionID, e.InstanceID, derivedJSON, refsJSON, citations)
+			e.SessionID, e.InstanceID, derivedJSON, refsJSON, citations, e.Surface)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err // an existing id is the same entry: its revisions are stored
 		}
@@ -136,7 +136,8 @@ ON CONFLICT (id) DO NOTHING`,
 
 const runLedgerCols = `id, kind, conversation_id, turn_id, run_id, step_index, tool_name, args, writer, owner,
     tags, content_type, body_hash, size_bytes, truncated, preview, content_hash, created_at, expires_at, source_tags,
-    session_id, instance_id, derived_from, source_refs, citations, inputs_repaired_at, COALESCE(inputs_repaired_by, '')`
+    session_id, instance_id, derived_from, source_refs, citations, inputs_repaired_at, COALESCE(inputs_repaired_by, ''),
+    surface`
 
 func scanLedgerEntry(row pgx.Row) (domain.LedgerEntry, error) {
 	var e domain.LedgerEntry
@@ -147,7 +148,7 @@ func scanLedgerEntry(row pgx.Row) (domain.LedgerEntry, error) {
 	if err := row.Scan(&e.ID, &kind, &e.ConversationID, &e.TurnID, &e.RunID, &e.StepIndex, &e.ToolName, &args,
 		&e.Writer, &e.Owner, &tags, &e.ContentType, &e.BodyHash, &e.SizeBytes, &e.Truncated, &e.Preview,
 		&e.ContentHash, &e.CreatedAt, &e.ExpiresAt, &sources,
-		&e.SessionID, &e.InstanceID, &derived, &refs, &citations, &repairedAt, &repairedBy); err != nil {
+		&e.SessionID, &e.InstanceID, &derived, &refs, &citations, &repairedAt, &repairedBy, &e.Surface); err != nil {
 		return e, err
 	}
 	if len(citations) > 0 {

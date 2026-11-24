@@ -54,6 +54,7 @@ func TestPg_LedgerCitationsResolveAndMarkOnce(t *testing.T) {
 
 	e := pgEntry("led_pgled_cite", domain.LedgerToolResult, "pgled-run", "pgled-turn", -1, "", `{"ok":true}`, time.Now().Add(time.Hour))
 	e.CreatedAt = stored
+	e.Surface = domain.LedgerSurfaceMCP // ENG-2827: stored and read back
 	e.Citations = []domain.LedgerReadCitation{{Read: domain.CitedReadGetObject, Namespace: ns, At: stored, View: domain.ObjectViewObserved,
 		EntityIDs: []string{"order/S1"}, MappingRevisions: []domain.LedgerCitedRevision{{Source: "ingress:erp", Revision: 2}}}}
 	if err := st.Put(ctx, e); err != nil {
@@ -67,6 +68,9 @@ func TestPg_LedgerCitationsResolveAndMarkOnce(t *testing.T) {
 	got, err := st.Get(ctx, e.ID)
 	if err != nil || got == nil {
 		t.Fatalf("get: %v %v", got, err)
+	}
+	if got.Surface != domain.LedgerSurfaceMCP {
+		t.Fatalf("surface = %q, want %q", got.Surface, domain.LedgerSurfaceMCP)
 	}
 	want := []domain.LedgerCitedRevision{{Source: "ingress:erp", Revision: 2}, {Source: "ingress:wms", Revision: 3}}
 	if len(got.Citations) != 1 || !reflect.DeepEqual(got.Citations[0].MappingRevisions, want) || got.Citations[0].View != domain.ObjectViewObserved {

@@ -371,6 +371,7 @@ func recordCitedCall(ctx context.Context, ledger domain.LedgerWriter, tool strin
 		ArgsJSON:    args,
 		Writer:      domain.PrincipalFromContext(ctx),
 		Citations:   citations,
+		Surface:     domain.LedgerSurfaceMCP,
 		ContentType: ct,
 		Body:        body,
 	})

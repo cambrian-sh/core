@@ -107,6 +107,9 @@ func (r *Recorder) Record(ctx context.Context, rec domain.LedgerRecord) (domain.
 	if domain.LedgerKeptWhole(rec.Kind) && int64(len(rec.Body)) > r.maxArtifactBytes {
 		return domain.LedgerEntry{}, fmt.Errorf("%w (%s, %d > %d bytes)", domain.ErrArtifactTooLarge, rec.Kind, len(rec.Body), r.maxArtifactBytes)
 	}
+	if rec.Surface != "" && rec.Surface != domain.LedgerSurfaceMCP {
+		return domain.LedgerEntry{}, fmt.Errorf("ledger record: unknown surface %q", rec.Surface)
+	}
 	if rec.PlatformOnly && rec.Kind != domain.LedgerDatasetPart && rec.Kind != domain.LedgerDatasetManifest {
 		// ADR-0165 D5: the mark is for held-back evaluation parts and labels only.
 		return domain.LedgerEntry{}, fmt.Errorf("ledger record: the platform-only mark is for dataset parts and manifests, not %q", rec.Kind)
@@ -158,6 +161,7 @@ func (r *Recorder) Record(ctx context.Context, rec domain.LedgerRecord) (domain.
 		DerivedFrom:    src.derived,
 		SourceRefs:     src.refs,
 		Citations:      rec.Citations,
+		Surface:        rec.Surface,
 		Tags:           tags,
 		SourceTags:     src.tags,
 		ContentType:    rec.ContentType,
