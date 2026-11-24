@@ -4973,6 +4973,10 @@ message IntegrationToolPolicyOp {
   string name = 1;               // tool name as advertised (unqualified); "" for a default
   bool dangerous = 2;
   repeated string effects = 3;   // ADR-0086/ADR-0150 D9: read, egress_read, write, egress, egress_send, spend, admin
+  // free_query: the tool takes a free query language (raw SQL and the like;
+  // ENG-2232). Agents reach it only through an explicit grant by exact name
+  // (execution.tools.free_query). Requires dangerous (ENG-2237).
+  bool free_query = 4;
 }
 
 message ListIntegrationsOpRequest {}
@@ -5191,6 +5195,9 @@ message IntegrationToolOp {
   // policy_source: "tool" (a per-tool entry), "default" (the server default),
   // or "fail_closed" (unlisted, no default: dangerous read+write+egress).
   string policy_source = 5;
+  // free_query: the effective policy flags the tool free_query (its own entry,
+  // the default, or the catalog entry it was installed from; ENG-2237).
+  bool free_query = 6;
 }
 
 message IntegrationTestResultOp {

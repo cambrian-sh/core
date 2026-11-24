@@ -127,11 +127,13 @@ func (m *integrationManager) integrationOp(ctx context.Context, id string, store
 	// Policy (what the kernel enforces for this server's tools).
 	for _, name := range sortedPolicyNames(sc.Tools) {
 		p := sc.Tools[name]
-		op.ToolPolicies = append(op.ToolPolicies, &pb.IntegrationToolPolicyOp{Name: name, Dangerous: p.Dangerous, Effects: p.Effects})
+		op.ToolPolicies = append(op.ToolPolicies, &pb.IntegrationToolPolicyOp{Name: name, Dangerous: p.Dangerous, Effects: p.Effects,
+			FreeQuery: p.FreeQuery})
 	}
 	if sc.DefaultPolicy != nil {
 		op.HasDefaultPolicy = true
-		op.DefaultPolicy = &pb.IntegrationToolPolicyOp{Dangerous: sc.DefaultPolicy.Dangerous, Effects: sc.DefaultPolicy.Effects}
+		op.DefaultPolicy = &pb.IntegrationToolPolicyOp{Dangerous: sc.DefaultPolicy.Dangerous, Effects: sc.DefaultPolicy.Effects,
+			FreeQuery: sc.DefaultPolicy.FreeQuery}
 	}
 	op.PolicySummary = policySummary(len(sc.Tools), sc.DefaultPolicy)
 	// ADR-0139 D8: the effective trust-tier containment (the last launch, or
@@ -569,6 +571,7 @@ func (m *integrationManager) Test(ctx context.Context, id string, callProbe bool
 	for _, t := range rep.Tools {
 		out.Tools = append(out.Tools, &pb.IntegrationToolOp{
 			Name: t.Name, Description: t.Description, Dangerous: t.Dangerous, Effects: t.Effects, PolicySource: t.PolicySource,
+			FreeQuery: t.FreeQuery,
 		})
 	}
 	return out, nil
@@ -661,7 +664,13 @@ func customEntry(id string, spec *pb.IntegrationCustomSpecOp, settings map[strin
 		if msg := checkEffects(p.GetEffects()); msg != "" {
 			return e, nil, "tool " + p.GetName() + ": " + msg
 		}
-		e.Tools = append(e.Tools, config.MCPToolConfig{Name: p.GetName(), Dangerous: p.GetDangerous(), Effects: p.GetEffects()})
+		// ENG-2237: a console-created server can declare a free-query tool, as
+		// an mcp.json entry can; it must be dangerous (the catalog's rule).
+		if p.GetFreeQuery() && !p.GetDangerous() {
+			return e, nil, "tool " + p.GetName() + ": free_query requires dangerous: true"
+		}
+		e.Tools = append(e.Tools, config.MCPToolConfig{Name: p.GetName(), Dangerous: p.GetDangerous(), Effects: p.GetEffects(),
+			FreeQuery: p.GetFreeQuery()})
 	}
 	if spec.GetHasDefaultPolicy() {
 		d := spec.GetDefaultPolicy()
@@ -671,7 +680,10 @@ func customEntry(id string, spec *pb.IntegrationCustomSpecOp, settings map[strin
 		if !d.GetDangerous() && mutating(d.GetEffects()) {
 			return e, nil, "a non-dangerous default policy may not declare write, spend or admin: every future tool would be safe by default"
 		}
-		e.DefaultToolPolicy = &config.MCPToolConfig{Dangerous: d.GetDangerous(), Effects: d.GetEffects()}
+		if d.GetFreeQuery() && !d.GetDangerous() {
+			return e, nil, "default policy: free_query requires dangerous: true"
+		}
+		e.DefaultToolPolicy = &config.MCPToolConfig{Dangerous: d.GetDangerous(), Effects: d.GetEffects(), FreeQuery: d.GetFreeQuery()}
 	}
 	var fields []integrations.Field
 	for _, n := range e.SecretEnv {
@@ -781,13 +793,14 @@ func catalogEntryToOp(e integrations.Entry) *pb.IntegrationCatalogEntryOp {
 		})
 	}
 	for _, t := range e.Server.Tools {
-		op.ToolPolicies = append(op.ToolPolicies, &pb.IntegrationToolPolicyOp{Name: t.Name, Dangerous: t.Dangerous, Effects: t.Effects})
+		op.ToolPolicies = append(op.ToolPolicies, &pb.IntegrationToolPolicyOp{Name: t.Name, Dangerous: t.Dangerous, Effects: t.Effects,
+			FreeQuery: t.FreeQuery})
 	}
 	var def *mcp.ToolPolicy
 	if d := e.Server.DefaultToolPolicy; d != nil {
 		op.HasDefaultPolicy = true
-		op.DefaultPolicy = &pb.IntegrationToolPolicyOp{Dangerous: d.Dangerous, Effects: d.Effects}
-		def = &mcp.ToolPolicy{Dangerous: d.Dangerous, Effects: d.Effects}
+		op.DefaultPolicy = &pb.IntegrationToolPolicyOp{Dangerous: d.Dangerous, Effects: d.Effects, FreeQuery: d.FreeQuery}
+		def = &mcp.ToolPolicy{Dangerous: d.Dangerous, Effects: d.Effects, FreeQuery: d.FreeQuery}
 	}
 	op.PolicySummary = policySummary(len(e.Server.Tools), def)
 	if e.Probe != nil {

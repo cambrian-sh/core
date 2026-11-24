@@ -126,6 +126,9 @@ type ToolReport struct {
 	// PolicySource is "tool" (a per-tool entry), "default" (the server default)
 	// or "fail_closed" (neither: dangerous, read+write+egress).
 	PolicySource string
+	// FreeQuery: the effective policy flags the tool free_query (ENG-2232):
+	// agents reach it only through an explicit grant by exact name (ENG-2237).
+	FreeQuery bool
 }
 
 // TestReport is what TestServer learned.
@@ -290,7 +293,7 @@ func DescribeToolPolicy(s ServerConfig, toolName string) ToolReport {
 	if len(effects) == 0 {
 		effects = domain.InferEffects(st)
 	}
-	out := ToolReport{Name: toolName, Dangerous: st.Dangerous, PolicySource: src}
+	out := ToolReport{Name: toolName, Dangerous: st.Dangerous, PolicySource: src, FreeQuery: st.FreeQuery}
 	for _, e := range effects {
 		out.Effects = append(out.Effects, string(e))
 	}

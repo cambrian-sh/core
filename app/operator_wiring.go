@@ -973,7 +973,11 @@ func composeOperator(ctx context.Context, k *Kernel, operatorFeed *operator.Spoo
 	// state and error, never the arguments - and ResolveUnknownToolCall
 	// (command_id + reason; "took_effect", "no_effect" or "retry"), capability
 	// "unknown-tool-calls".
-	d.KernelVersion, d.ContractVersion, d.Capabilities = KernelVersion, "0121", operatorCaps
+	// 0122 (2026-11-24, additive; ENG-2237): IntegrationToolPolicyOp.free_query
+	// (field 4) and IntegrationToolOp.free_query (field 6) - which tools take a
+	// free query language and so reach agents only through an explicit grant;
+	// a custom integration may declare one (dangerous required).
+	d.KernelVersion, d.ContractVersion, d.Capabilities = KernelVersion, "0122", operatorCaps
 	// ADR-0089: plugin identity rides the same handshake. Reported for EVERY
 	// declared plugin, registered or not — the console needs to distinguish "this
 	// deployment has no such plugin" from "it declined to register".

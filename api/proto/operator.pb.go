@@ -26192,10 +26192,14 @@ func (x *IntegrationFieldOp) GetPlaceholder() string {
 }
 
 type IntegrationToolPolicyOp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // tool name as advertised (unqualified); "" for a default
-	Dangerous     bool                   `protobuf:"varint,2,opt,name=dangerous,proto3" json:"dangerous,omitempty"`
-	Effects       []string               `protobuf:"bytes,3,rep,name=effects,proto3" json:"effects,omitempty"` // ADR-0086/ADR-0150 D9: read, egress_read, write, egress, egress_send, spend, admin
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Name      string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // tool name as advertised (unqualified); "" for a default
+	Dangerous bool                   `protobuf:"varint,2,opt,name=dangerous,proto3" json:"dangerous,omitempty"`
+	Effects   []string               `protobuf:"bytes,3,rep,name=effects,proto3" json:"effects,omitempty"` // ADR-0086/ADR-0150 D9: read, egress_read, write, egress, egress_send, spend, admin
+	// free_query: the tool takes a free query language (raw SQL and the like;
+	// ENG-2232). Agents reach it only through an explicit grant by exact name
+	// (execution.tools.free_query). Requires dangerous (ENG-2237).
+	FreeQuery     bool `protobuf:"varint,4,opt,name=free_query,json=freeQuery,proto3" json:"free_query,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -26249,6 +26253,13 @@ func (x *IntegrationToolPolicyOp) GetEffects() []string {
 		return x.Effects
 	}
 	return nil
+}
+
+func (x *IntegrationToolPolicyOp) GetFreeQuery() bool {
+	if x != nil {
+		return x.FreeQuery
+	}
+	return false
 }
 
 type ListIntegrationsOpRequest struct {
@@ -27807,7 +27818,10 @@ type IntegrationToolOp struct {
 	Effects     []string               `protobuf:"bytes,4,rep,name=effects,proto3" json:"effects,omitempty"`
 	// policy_source: "tool" (a per-tool entry), "default" (the server default),
 	// or "fail_closed" (unlisted, no default: dangerous read+write+egress).
-	PolicySource  string `protobuf:"bytes,5,opt,name=policy_source,json=policySource,proto3" json:"policy_source,omitempty"`
+	PolicySource string `protobuf:"bytes,5,opt,name=policy_source,json=policySource,proto3" json:"policy_source,omitempty"`
+	// free_query: the effective policy flags the tool free_query (its own entry,
+	// the default, or the catalog entry it was installed from; ENG-2237).
+	FreeQuery     bool `protobuf:"varint,6,opt,name=free_query,json=freeQuery,proto3" json:"free_query,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -27875,6 +27889,13 @@ func (x *IntegrationToolOp) GetPolicySource() string {
 		return x.PolicySource
 	}
 	return ""
+}
+
+func (x *IntegrationToolOp) GetFreeQuery() bool {
+	if x != nil {
+		return x.FreeQuery
+	}
+	return false
 }
 
 type IntegrationTestResultOp struct {
@@ -31312,11 +31333,13 @@ const file_operator_proto_rawDesc = "" +
 	"\x04help\x18\x05 \x01(\tR\x04help\x12\x12\n" +
 	"\x04kind\x18\x06 \x01(\tR\x04kind\x12#\n" +
 	"\rdefault_value\x18\a \x01(\tR\fdefaultValue\x12 \n" +
-	"\vplaceholder\x18\b \x01(\tR\vplaceholder\"e\n" +
+	"\vplaceholder\x18\b \x01(\tR\vplaceholder\"\x84\x01\n" +
 	"\x17IntegrationToolPolicyOp\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
 	"\tdangerous\x18\x02 \x01(\bR\tdangerous\x12\x18\n" +
-	"\aeffects\x18\x03 \x03(\tR\aeffects\"\x1b\n" +
+	"\aeffects\x18\x03 \x03(\tR\aeffects\x12\x1d\n" +
+	"\n" +
+	"free_query\x18\x04 \x01(\bR\tfreeQuery\"\x1b\n" +
 	"\x19ListIntegrationsOpRequest\"y\n" +
 	"\x1aListIntegrationsOpResponse\x12;\n" +
 	"\fintegrations\x18\x01 \x03(\v2\x17.cambrian.IntegrationOpR\fintegrations\x12\x1e\n" +
@@ -31481,13 +31504,15 @@ const file_operator_proto_rawDesc = "" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x18\n" +
 	"\adeduped\x18\x02 \x01(\bR\adeduped\x128\n" +
 	"\aoutcome\x18\x03 \x01(\v2\x1e.cambrian.ConfigWriteOutcomeOpR\aoutcome\x129\n" +
-	"\vintegration\x18\x04 \x01(\v2\x17.cambrian.IntegrationOpR\vintegration\"\xa6\x01\n" +
+	"\vintegration\x18\x04 \x01(\v2\x17.cambrian.IntegrationOpR\vintegration\"\xc5\x01\n" +
 	"\x11IntegrationToolOp\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1c\n" +
 	"\tdangerous\x18\x03 \x01(\bR\tdangerous\x12\x18\n" +
 	"\aeffects\x18\x04 \x03(\tR\aeffects\x12#\n" +
-	"\rpolicy_source\x18\x05 \x01(\tR\fpolicySource\"\xcc\x02\n" +
+	"\rpolicy_source\x18\x05 \x01(\tR\fpolicySource\x12\x1d\n" +
+	"\n" +
+	"free_query\x18\x06 \x01(\bR\tfreeQuery\"\xcc\x02\n" +
 	"\x17IntegrationTestResultOp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x1d\n" +
 	"\n" +
