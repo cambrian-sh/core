@@ -469,6 +469,14 @@ func TestShippedProfiles_ToolIDsMatchTheCuratedMCPSet(t *testing.T) {
 			if kernelTools[g] {
 				continue // a kernel tool, named by its bare name
 			}
+			if pluginPublished(g) {
+				continue // a tool a plugin publishes to internal agents (ADR-0126 D14)
+			}
+			if !strings.HasPrefix(g, "mcp:") {
+				t.Errorf("%s: %s is neither a kernel tool, a published tool name (%s) nor mcp:<server>/<tool>",
+					p.Name, g, domain.PublishedToolNamePattern)
+				continue
+			}
 			sid, _, _ := strings.Cut(strings.TrimPrefix(g, "mcp:"), "/")
 			tools, ok := listed[sid]
 			if !ok {
@@ -484,7 +492,7 @@ func TestShippedProfiles_ToolIDsMatchTheCuratedMCPSet(t *testing.T) {
 		}
 		for _, s := range p.Skills {
 			for _, tool := range skills[s] {
-				if kernelTools[tool] {
+				if kernelTools[tool] || pluginPublished(tool) {
 					continue
 				}
 				sid, _, _ := strings.Cut(strings.TrimPrefix(tool, "mcp:"), "/")
@@ -494,6 +502,16 @@ func TestShippedProfiles_ToolIDsMatchTheCuratedMCPSet(t *testing.T) {
 			}
 		}
 	}
+}
+
+// pluginPublished reports whether a profile or skill names a tool a plugin
+// publishes to internal agents (ADR-0126 D14): a bare published tool name, no
+// "mcp:" prefix and no server path. Core cannot list those names (it never
+// names a premium tool), so the grammar is what is checked; the registry
+// refuses an unregistered name at call time. An MCP tool id always carries
+// "mcp:<server>/".
+func pluginPublished(name string) bool {
+	return !strings.HasPrefix(name, "mcp:") && !strings.Contains(name, "/") && domain.ValidPublishedToolName(name)
 }
 
 // kernelTools are the kernel-served tools a starter profile or skill may name
