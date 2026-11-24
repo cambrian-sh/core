@@ -62,7 +62,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Union
 
 from cambrian_agent_sdk import AgentResult, CognitiveAgent, tool
 from cambrian_agent_sdk._logging import configure_logging
@@ -104,6 +104,24 @@ def skills_dir() -> Optional[Path]:
         if cand.is_dir() and any(cand.glob("*/SKILL.md")):
             return cand
     return None
+
+
+def skills_dirs(argv: Optional[Sequence[str]] = None) -> Optional[List[Path]]:
+    """The folders the kernel serves skills from, as it launched this agent: one
+    ``--skills-dir <folder>`` per folder, its own ``skills/`` first, then the folders
+    plugins contribute (ADR-0075 Amendment A3). Given, they are exactly the local skill
+    index, so this runtime judges a profile against the skills the kernel serves; the
+    ancestor walk of :func:`skills_dir` is skipped. None when none was given (a manual
+    run): then :func:`skills_dir` applies, as before."""
+    argv = sys.argv if argv is None else argv
+    dirs = _flags(argv, "--skills-dir")
+    return [Path(d) for d in dirs] if dirs else None
+
+
+def _flags(argv: Sequence[str], name: str) -> List[str]:
+    """Every value of a repeatable flag, in order."""
+    a = list(argv)
+    return [a[i + 1] for i in range(len(a) - 1) if a[i] == name]
 
 
 def _flag(argv: Sequence[str], name: str) -> str:
@@ -364,7 +382,15 @@ def build_agent(argv: Optional[Sequence[str]] = None) -> CognitiveAgent:
         return ComposedWorkerAgent(_flag(a, "--agent-id") or os.environ.get("CAMBRIAN_AGENT_ID", "").strip()
                                    or COMPOSED_AGENT_ID)
     name = resolve_profile_name(argv)
-    sdir = skills_dir()
+    # The kernel launches a plugin's profile by its absolute path (ADR-0075 A2);
+    # load_profile reads a .yaml path as the file itself.
+    told = skills_dirs(argv)
+    sdir: Optional[Union[Path, List[Path]]]
+    if told:
+        # One folder stays a plain path, which every SDK release reads.
+        sdir = told[0] if len(told) == 1 else told
+    else:
+        sdir = skills_dir()
     if sdir is None:
         _log.warning("worker_skills_dir_not_found",
                      extra={"profile": name, "detail": "skipping the local skill check; "

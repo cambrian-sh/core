@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cambrian-sh/core/internal/backup"
@@ -76,6 +77,19 @@ func anchorAgentSandboxPaths(cfg *config.Config, configPath, baseDir string) {
 		}
 	}
 	cfg.Execution.Agents.ModelCache = anchorModelCache(cfg.Execution.Agents, absOr(baseDir), sb.KernelStatePaths)
+}
+
+// addPluginAgentReadPaths shows confined agents the plugins' profile and skill
+// folders, read-only (ADR-0075 Amendment A4): a plugin profile's worker reads its
+// profile file and the skill folders it is told with `--skills-dir`. Run after
+// the plugins are composed; the paths are already absolute (Registry checks).
+func addPluginAgentReadPaths(cfg *config.Config, composed composedPlugins) {
+	sb := &cfg.Execution.Agents.Sandbox
+	for _, p := range append(append([]string(nil), composed.profileDirs...), composed.skillDirs...) {
+		if !slices.Contains(sb.RuntimeReadPaths, p) {
+			sb.RuntimeReadPaths = append(sb.RuntimeReadPaths, p)
+		}
+	}
 }
 
 // anchorModelCache resolves and creates the agents' shared model cache

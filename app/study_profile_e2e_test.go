@@ -18,9 +18,10 @@ import (
 // study-designer profile puts the study tools a premium plugin offers to
 // internal agents (ADR-0126 D14) and the study-design skill into the request
 // worker's composition, and the composed runtime's design_study call reaches
-// the plugin's handler through the tool executor's lease ceiling. The shipped
-// study-reviewer profile is another agent (ADR-0167 D10) whose allowlist is
-// the two read-only study tools. Real: the shipped agents/ and skills/
+// the plugin's handler through the tool executor's lease ceiling. The study
+// reviewer (ADR-0167 D10) is not shipped by core: its profile and skill ship
+// with the premium plugin through Registry.AddAgentProfileDir / AddSkillDir
+// (ADR-0075 Amendment A, ENG-2832). Real: the shipped agents/ and skills/
 // directories, applyPlugins, registerPublishedAgentTools, the composer and
 // the executor. Fake: the plugin's handlers and the agent registry's storage.
 
@@ -77,13 +78,11 @@ func TestE2E_DefaultLaneComposesAndCallsDesignStudy(t *testing.T) {
 			fleet.manifests[da.Definition.ID] = da.Manifest
 		}
 	}
-	for _, id := range []string{"study-designer", "study-reviewer"} {
-		if _, ok := fleet.defs[id]; !ok {
-			t.Fatalf("the shipped %s profile was not discovered", id)
-		}
+	if _, ok := fleet.defs["study-designer"]; !ok {
+		t.Fatal("the shipped study-designer profile was not discovered")
 	}
-	if allow := fleet.manifests["study-reviewer"].ToolAllowlist; !slices.Equal(allow, []string{"get_study_record", "get_study_run"}) {
-		t.Fatalf("the reviewer's allowlist is %v, want the two read-only study tools", allow)
+	if _, ok := fleet.defs["study-reviewer"]; ok {
+		t.Fatal("plain core ships a study-reviewer profile; it ships with its plugin (ADR-0075 A5)")
 	}
 	skills := domain.NewInMemorySkillRegistry()
 	if _, err := skilldiscovery.LoadRegistry(skillsDir, skills); err != nil {

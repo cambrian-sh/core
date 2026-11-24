@@ -42,19 +42,40 @@ type profileAgent struct {
 }
 
 // profileSkillIndex is the skill index profiles are validated against: the
-// skills this kernel serves (name → the tools each grants). A missing or
-// unreadable directory yields an empty index, which makes every profile that
-// lists a skill invalid — loudly, at boot — rather than registering agents whose
-// skills the kernel cannot serve.
-func profileSkillIndex(dir string) map[string][]string {
-	skills, err := skilldiscovery.Discover(dir)
+// skills this kernel serves (name → the tools each grants), read from its skill
+// folders in order — its own skills/ first, then the plugins' (ADR-0075 A3). A
+// missing or unreadable folder leaves its skills out, which makes every profile
+// that lists one invalid — loudly, at boot — rather than registering agents
+// whose skills the kernel cannot serve.
+func profileSkillIndex(dirs ...string) map[string][]string {
+	skills, err := skilldiscovery.DiscoverDirs(dirs)
 	if err != nil {
-		slog.Error("agent profiles: skills directory unreadable; profiles that list skills will be refused",
-			"dir", dir, "err", err)
+		slog.Error("agent profiles: a skills directory is unreadable; profiles that list its skills will be refused",
+			"dirs", dirs, "err", err)
 	}
 	out := make(map[string][]string, len(skills))
 	for _, s := range skills {
 		out[s.Name] = append([]string{}, s.ToolGrants...)
+	}
+	return out
+}
+
+// kernelSkillDirs is the kernel's whole skill set as folders: its own "skills"
+// (relative to the working directory, as the skill registry always read it)
+// and then each plugin's (Registry.AddSkillDir), in registration order
+// (ADR-0075 A3). The skill registry, the ADR-0046 index and the profile skill
+// check read this one list; every profile agent is told it as absolute
+// `--skills-dir` arguments (absSkillDirs).
+func kernelSkillDirs(plugin []string) []string {
+	return append([]string{"skills"}, plugin...)
+}
+
+// absSkillDirs resolves the skill folders for an agent process, whose working
+// directory is not the kernel's.
+func absSkillDirs(dirs []string) []string {
+	out := make([]string, len(dirs))
+	for i, d := range dirs {
+		out[i] = absOr(d)
 	}
 	return out
 }

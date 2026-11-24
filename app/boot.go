@@ -210,6 +210,8 @@ func bootstrapKernel(ctx context.Context, cfg *config.Config, lis net.Listener, 
 		return nil, err
 	}
 	opts = composed.opts
+	// ADR-0075 A4: confined agents read the plugins' profile and skill folders.
+	addPluginAgentReadPaths(cfg, composed)
 	lifecycles := composed.lifecycles
 	b := &kernelBuild{ctx: ctx, cfg: cfg, opts: opts, cfgStore: cfgStore, composed: composed, lifecycles: lifecycles, serving: newServingSignal()}
 

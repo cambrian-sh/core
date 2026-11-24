@@ -215,7 +215,13 @@ func (b *kernelBuild) registerAgents() {
 	// Agent stack v2: the built-in source also registers one agent per declarative
 	// profile (agents/profiles/*.yaml), validated against the skills this kernel
 	// serves (the same "skills" directory LoadRegistry reads below).
-	builtinSource := newBuiltinFilesystemAgentSource(cfg.Metabolism.AgentsDir).withSkillTools(profileSkillIndex("skills")).
+	//
+	// ADR-0075 Amendment A: the plugins' profile folders are discovered by the
+	// same source after agents/profiles and run on the same runtime; every
+	// profile is validated against, and its worker told, the whole skill set.
+	skillDirs := kernelSkillDirs(composed.skillDirs)
+	builtinSource := newBuiltinFilesystemAgentSource(cfg.Metabolism.AgentsDir).withSkillTools(profileSkillIndex(skillDirs...)).
+		withPluginProfiles(composed.profileDirs, absSkillDirs(skillDirs)).
 		withComposedRuntime(composedRuntimeID(cfg.Execution.Workers), composedThirdPartyRuntimeID(cfg.Execution.Workers)) // ADR-0145 D12, "" when off
 	registeredAgents := registerAgentSources(ctx, reg, append([]AgentSource{builtinSource}, composed.agentSources...))
 	profiles := collectProfileAgents(registeredAgents)

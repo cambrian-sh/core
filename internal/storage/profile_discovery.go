@@ -23,6 +23,11 @@ import (
 // itself is never an agent: it would run the default profile a second time under
 // another id.
 //
+// A plugin ships its own profiles as a folder (ADR-0075 Amendment A,
+// DiscoverOptions.ProfileDirs): they run on the same runtime, launched
+// `--profile <absolute path>`, and every profile agent is told the kernel's
+// skill folders (`--skills-dir`, DiscoverOptions.SkillDirs).
+//
 // Validation is the SDK's (internal/agentprofile is its parity-tested port), so
 // the kernel registers exactly the profiles the runtime accepts. An invalid
 // profile is a loud boot ERROR and is skipped; it never stops the kernel or hides
@@ -61,6 +66,17 @@ type DiscoverOptions struct {
 	// as written, ENG-2085), so the registrar can drop an earlier registration
 	// of it — otherwise the stale record would stay launchable at its old tier.
 	OnRefused func(id string)
+	// ProfileDirs are plugin-contributed profile folders (absolute paths,
+	// Registry.AddAgentProfileDir, ADR-0075 Amendment A2), read after
+	// <agentsDir>/profiles in this order. Their profiles run on the same runtime,
+	// <agentsDir>/worker_agent.py, launched `--profile <absolute path>`.
+	ProfileDirs []string
+	// SkillDirs are the absolute folders of the kernel's whole skill set, its own
+	// skills/ first (ADR-0075 A3). Every profile agent is launched with one
+	// `--skills-dir <folder>` per entry, so the runtime's local skill check reads
+	// exactly the skills the kernel serves. nil adds no argument (the runtime
+	// then walks up to the nearest skills/ folder).
+	SkillDirs []string
 }
 
 // IsProfileRuntime reports whether an agent record runs the profile runtime —
@@ -81,17 +97,36 @@ func ComputeProfileSourceHash(version string, runtime, profile []byte) string {
 }
 
 // profileAgentRecords builds one DiscoveredAgent per valid profile under
-// <agentsDir>/profiles. taken holds the ids the file scan already produced; a
-// profile whose name collides with one is refused (two agents, one id).
+// <agentsDir>/profiles, then under each of opt.ProfileDirs (ADR-0075 A2). taken
+// holds the ids the file scan already produced; a profile whose name collides
+// with one, or with an earlier profile, is refused (two agents, one id).
 func profileAgentRecords(agentsDir string, isSystemAgent func(string) bool, opt DiscoverOptions, taken map[string]bool) []DiscoveredAgent {
-	dir := filepath.Join(agentsDir, ProfilesDirName)
-	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		return nil
+	type profileFolder struct {
+		dir    string
+		plugin bool // launched by absolute path, not by name
 	}
-	loaded, err := agentprofile.LoadDir(dir, opt.SkillTools)
-	if err != nil {
-		slog.Error("agent profiles: profiles directory unreadable; no profile agents registered", "dir", dir, "err", err)
-		return nil
+	folders := []profileFolder{{dir: filepath.Join(agentsDir, ProfilesDirName)}}
+	for _, d := range opt.ProfileDirs {
+		folders = append(folders, profileFolder{dir: d, plugin: true})
+	}
+	var loaded []agentprofile.Loaded
+	plugin := map[string]bool{} // profile file path -> contributed by a plugin
+	for _, f := range folders {
+		if st, err := os.Stat(f.dir); err != nil || !st.IsDir() {
+			if f.plugin {
+				slog.Error("agent profiles: a contributed profile folder is missing; its profiles are not registered", "dir", f.dir)
+			}
+			continue
+		}
+		l, err := agentprofile.LoadDir(f.dir, opt.SkillTools)
+		if err != nil {
+			slog.Error("agent profiles: profiles directory unreadable; its profiles are not registered", "dir", f.dir, "err", err)
+			continue
+		}
+		for _, x := range l {
+			plugin[x.Path] = f.plugin
+		}
+		loaded = append(loaded, l...)
 	}
 	if len(loaded) == 0 {
 		return nil
@@ -103,6 +138,11 @@ func profileAgentRecords(agentsDir string, isSystemAgent func(string) bool, opt 
 			"runtime", filepath.Join(agentsDir, ProfileRuntimeFile), "profiles", len(loaded), "err", rerr)
 		return nil
 	}
+	var skillArgs []string
+	for _, d := range opt.SkillDirs {
+		skillArgs = append(skillArgs, "--skills-dir", d)
+	}
+	profileFile := map[string]string{} // id -> the profile file that registered it
 	var out []DiscoveredAgent
 	for _, l := range loaded {
 		if l.Err != nil {
@@ -116,15 +156,25 @@ func profileAgentRecords(agentsDir string, isSystemAgent func(string) bool, opt 
 		}
 		id := p.Name
 		if taken[id] {
-			slog.Error("agent profile INVALID: its name is already an agent id; skipped", "path", l.Path, "id", id)
+			slog.Error("agent profile INVALID: its name is already an agent id; skipped",
+				"path", l.Path, "id", id, "registered_by", profileFile[id])
 			continue
 		}
 		taken[id] = true
-		system := isSystemAgent(id)
+		profileFile[id] = l.Path
+		// A plugin's profile never confers system status (ADR-0075 A2), even
+		// under an id the kernel's predicate names: that grant is the explicit
+		// AddSystemAgent / NewSystemFilesystemAgentSource, never a folder.
+		system := !plugin[l.Path] && isSystemAgent(id)
 		if p.TrustTier == "system" && !system {
 			slog.Warn("agent profile declares trust_tier system but the composition root does not grant "+
 				"system status; registered as a regular agent", "profile", id)
 		}
+		profileArg := p.Name
+		if plugin[l.Path] {
+			profileArg = l.Path
+		}
+		launch := append([]string{"--profile", profileArg, "--agent-id", id}, skillArgs...)
 		out = append(out, DiscoveredAgent{
 			Agent: AgentRecord{
 				ID:              id,
@@ -137,7 +187,7 @@ func profileAgentRecords(agentsDir string, isSystemAgent func(string) bool, opt 
 				ManifestVersion: p.Version,
 				Provisional:     true,
 				System:          system,
-				LaunchArgs:      []string{"--profile", p.Name, "--agent-id", id},
+				LaunchArgs:      launch,
 				Profile:         p.Name,
 				TrustTier:       p.TrustTier,
 				ModelPreference: p.Model,

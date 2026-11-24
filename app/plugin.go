@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -257,6 +258,8 @@ type Registry struct {
 	laneDigests      map[string]string
 	methodRoles      map[string]OperatorMethodRole // full method -> declared class
 	modulePaths      []string                      // AddSandboxModulePath, in order
+	profileDirs      []string                      // AddAgentProfileDir, in order (ADR-0075 A1)
+	skillDirs        []string                      // AddSkillDir, in order (ADR-0075 A1)
 	approvalClasses  []domain.ApprovalClassRule    // plugin-declared approval routing rows
 }
 
@@ -354,6 +357,71 @@ func (r *Registry) AddSandboxModulePath(dir string) error {
 	}
 	r.modulePaths = append(r.modulePaths, dir)
 	return nil
+}
+
+// AddAgentProfileDir registers a folder of declarative agent profiles
+// (<name>.yaml in the agents/profiles/README.md format) that a plugin ships
+// beside the tools they use (ADR-0075 Amendment A, A1). The kernel discovers
+// them after its own agents/profiles, with the same validator, and runs each on
+// its own profile runtime, agents/worker_agent.py, launched with
+// `--profile <absolute path>`. These profiles never confer system status.
+//
+// Tier-2 add-many. Refused: an empty or relative path, or a path that is not a
+// folder. A repeat of the same path is a no-op.
+func (r *Registry) AddAgentProfileDir(dir string) error {
+	dir, err := pluginAssetDir("agent profile", dir)
+	if err != nil {
+		return err
+	}
+	r.profileDirs = appendUniquePath(r.profileDirs, dir)
+	return nil
+}
+
+// AddSkillDir registers a folder of skills (<name>/SKILL.md, ADR-0139 C3) a
+// plugin ships (ADR-0075 Amendment A, A1, A3). The kernel serves them after its
+// own skills/ folder: the skill registry, the ADR-0046 skill index and the
+// profile skill check read the same set, and every profile agent is told every
+// folder of it (`--skills-dir`). A skill name already served is skipped with an
+// ERROR at boot.
+//
+// Tier-2 add-many. Refused: an empty or relative path, or a path that is not a
+// folder. A repeat of the same path is a no-op.
+func (r *Registry) AddSkillDir(dir string) error {
+	dir, err := pluginAssetDir("skill", dir)
+	if err != nil {
+		return err
+	}
+	r.skillDirs = appendUniquePath(r.skillDirs, dir)
+	return nil
+}
+
+// pluginAssetDir checks a plugin-contributed folder: absolute, and an existing
+// folder. The plugin decides whether a refusal stops it or is only logged.
+func pluginAssetDir(kind, dir string) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return "", fmt.Errorf("%s folder: empty path", kind)
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%s folder %q must be absolute", kind, dir)
+	}
+	dir = filepath.Clean(dir)
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Errorf("%s folder %q: %w", kind, dir, err)
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("%s folder %q is not a folder", kind, dir)
+	}
+	return dir, nil
+}
+
+func appendUniquePath(paths []string, dir string) []string {
+	for _, p := range paths {
+		if p == dir {
+			return paths
+		}
+	}
+	return append(paths, dir)
 }
 
 // AddMigrations registers a plugin's schema migrations: NNNN_name.sql files at the
@@ -886,6 +954,11 @@ type composedPlugins struct {
 	// modulePaths are the plugins' read-only Python package folders for the
 	// sandboxed Python run (Registry.AddSandboxModulePath), in registration order.
 	modulePaths []string
+	// profileDirs and skillDirs are the plugins' agent-profile and skill folders
+	// (Registry.AddAgentProfileDir / AddSkillDir, ADR-0075 Amendment A), in
+	// registration order.
+	profileDirs []string
+	skillDirs   []string
 }
 
 // PluginStatus pairs a plugin's declaration with what actually happened to it at boot.
@@ -1303,6 +1376,8 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 		built:          ordered,
 		migrations:     reg.migrations,
 		modulePaths:    reg.modulePaths,
+		profileDirs:    reg.profileDirs,
+		skillDirs:      reg.skillDirs,
 	}, nil
 }
 

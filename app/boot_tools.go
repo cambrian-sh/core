@@ -630,10 +630,13 @@ func (b *kernelBuild) buildCatalogs() {
 	// "skills" is resolved against the process working directory: running from cambrian-core finds cambrian-core/skills (the shipped
 	// system skills, ADR-0139 D13). skills/README.md says how other deployments
 	// point at it. A missing directory means zero system skills, not an error.
+	//
+	// ADR-0075 Amendment A3: plugins' skill folders (Registry.AddSkillDir) follow
+	// it, in registration order; a name already served is skipped with an ERROR.
 	skillReg := domain.NewInMemorySkillRegistry()
-	discoveredSkills, skerr := skilldiscovery.LoadRegistry("skills", skillReg)
+	discoveredSkills, skerr := skilldiscovery.LoadRegistryDirs(kernelSkillDirs(b.composed.skillDirs), skillReg)
 	if skerr != nil {
-		slog.Warn("ADR-0046: skill discovery failed; system skills disabled", "err", skerr)
+		slog.Warn("ADR-0046: skill discovery failed for a folder; its skills are not served", "err", skerr)
 	}
 	// AGENTS.md §2.2: tier 0, a kernel-authored artifact writer. The skill index
 	// docs are written by the kernel from operator-authored SKILL.md files at boot,

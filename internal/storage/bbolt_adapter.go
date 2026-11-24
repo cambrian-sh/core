@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -433,6 +434,23 @@ func upsertDiscovered(tx *bbolt.Tx, da DiscoveredAgent) error {
 	if existing.TrustTier != da.Agent.TrustTier {
 		slog.Info("DB (BBOLT): agent trust tier changed", "id", id, "trust_tier", da.Agent.TrustTier, "was", existing.TrustTier)
 		existing.TrustTier = da.Agent.TrustTier
+		data, err := json.Marshal(existing)
+		if err != nil {
+			return fmt.Errorf("marshal updated agent %s: %w", id, err)
+		}
+		if err := agentsBucket.Put([]byte(id), data); err != nil {
+			return fmt.Errorf("put agent %s: %w", id, err)
+		}
+	}
+	// Launch arguments are reconciled before the short-circuit too (ADR-0075
+	// A2/A3, ENG-2832): a profile agent's arguments carry the kernel's skill
+	// folders and a plugin profile's absolute path, which change with the
+	// deployment and not with the profile's text. Skipping them would launch a
+	// worker against stale folders. A change does not make the agent
+	// provisional: what it can do is unchanged.
+	if !slices.Equal(existing.LaunchArgs, da.Agent.LaunchArgs) {
+		slog.Info("DB (BBOLT): agent launch arguments changed", "id", id)
+		existing.LaunchArgs = da.Agent.LaunchArgs
 		data, err := json.Marshal(existing)
 		if err != nil {
 			return fmt.Errorf("marshal updated agent %s: %w", id, err)

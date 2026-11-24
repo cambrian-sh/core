@@ -34,6 +34,11 @@ type FilesystemAgentSource struct {
 	// composedThirdPartyRuntimeID registers the third-party composed runtime
 	// (storage.DiscoverOptions.ComposedThirdPartyRuntimeID, ENG-2083); "" ⇒ not.
 	composedThirdPartyRuntimeID string
+	// profileDirs and skillDirs are the plugin profile folders and the whole
+	// skill set's folders (storage.DiscoverOptions.ProfileDirs / SkillDirs,
+	// ADR-0075 Amendment A). Only the kernel's own source sets them.
+	profileDirs []string
+	skillDirs   []string
 	// refused holds the ids the last DiscoverAgents refused to register
 	// (storage.DiscoverOptions.OnRefused, ENG-2085); RefusedAgentIDs reads it.
 	refused []string
@@ -58,6 +63,15 @@ func (s *FilesystemAgentSource) withComposedRuntime(id, thirdPartyID string) *Fi
 // it grants must sit inside the profile's allowlist.
 func (s *FilesystemAgentSource) withSkillTools(skillTools map[string][]string) *FilesystemAgentSource {
 	s.skillTools = skillTools
+	return s
+}
+
+// withPluginProfiles adds the plugins' profile folders (Registry.AddAgentProfileDir)
+// to the profiles this source discovers, and launches every profile agent with
+// the skill set's folders (ADR-0075 A2, A3). Only the kernel's own source calls it:
+// a plugin profile runs on the kernel's runtime, which lives in its agents folder.
+func (s *FilesystemAgentSource) withPluginProfiles(profileDirs, skillDirs []string) *FilesystemAgentSource {
+	s.profileDirs, s.skillDirs = profileDirs, skillDirs
 	return s
 }
 
@@ -105,7 +119,8 @@ func (s *FilesystemAgentSource) DiscoverAgents(_ context.Context) ([]DiscoveredA
 	discovered, err := storage.DiscoverFilesystemAgentsWith(s.dir, s.isSystemAgent, storage.DiscoverOptions{
 		SkillTools: s.skillTools, ComposedRuntimeID: s.composedRuntimeID,
 		ComposedThirdPartyRuntimeID: s.composedThirdPartyRuntimeID,
-		OnRefused:                   func(id string) { s.refused = append(s.refused, id) }})
+		OnRefused:                   func(id string) { s.refused = append(s.refused, id) },
+		ProfileDirs:                 s.profileDirs, SkillDirs: s.skillDirs})
 	if err != nil {
 		return nil, err
 	}

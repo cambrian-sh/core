@@ -200,6 +200,54 @@ def test_invalid_profile_fails_boot(tmp_path, monkeypatch, capsys):
     assert wa.main(["w", "--profile", "missing"]) == 2
 
 
+_PLUGIN_PROFILE = """\
+name: inspector
+description: Inspects records with the two read tools.
+role: "You inspect records."
+capabilities:
+  - analysis
+skills:
+  - inspect
+tools:
+  - read_one
+  - read_two
+trust_tier: first-party
+"""
+
+_PLUGIN_SKILL = "---\nname: inspect\ndescription: d\ntools:\n  - read_one\n  - read_two\n---\nRead, then report.\n"
+
+
+def _plugin_folders(tmp_path):
+    profiles, skills = tmp_path / "profiles", tmp_path / "skills"
+    (skills / "inspect").mkdir(parents=True)
+    profiles.mkdir()
+    (profiles / "inspector.yaml").write_text(_PLUGIN_PROFILE, encoding="utf-8")
+    (skills / "inspect" / "SKILL.md").write_text(_PLUGIN_SKILL, encoding="utf-8")
+    return profiles / "inspector.yaml", skills
+
+
+def test_skills_dirs_are_the_repeated_flag():
+    assert wa.skills_dirs(["w", "--profile", "x"]) is None
+    assert wa.skills_dirs(["w", "--skills-dir", "/a", "--agent-id", "i", "--skills-dir", "/b"]) == \
+        [Path("/a"), Path("/b")]
+
+
+def test_plugin_profile_boots_by_path_with_the_kernels_skill_folders(tmp_path):
+    """ADR-0075 Amendment A2/A3 (ENG-2832): the kernel launches a plugin's profile by its
+    absolute path and tells the runtime every skill folder it serves. The profile's skill
+    lives only in the plugin's folder: it loads with both folders, and is refused with
+    the core folder alone (the local check reads exactly what it was told)."""
+    path, plugin_skills = _plugin_folders(tmp_path)
+    argv = ["w", "--profile", str(path), "--agent-id", "inspector",
+            "--skills-dir", str(_SKILLS), "--skills-dir", str(plugin_skills)]
+    agent = wa.build_agent(argv)
+    assert agent.profile.name == "inspector"
+    assert agent.profile.skills == ("inspect",)
+    assert wa.resolve_agent_id(agent.profile, argv) == "inspector"
+    assert wa.main(["w", "--profile", str(path), "--agent-id", "inspector",
+                    "--skills-dir", str(_SKILLS)]) == 2
+
+
 def test_runtime_file_carries_no_registration_literals():
     """Part B: the kernel registers one agent per profile and never this file, so the
     profile is the only source of the description and manifest. A literal here would be

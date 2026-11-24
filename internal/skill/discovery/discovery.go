@@ -138,3 +138,46 @@ func LoadRegistry(dir string, reg domain.SkillRegistry) ([]domain.Skill, error) 
 	}
 	return skills, nil
 }
+
+// DiscoverDirs scans several skill folders in order and returns their skills as
+// one set: the kernel's own skills/ first, then the folders plugins contribute
+// (Registry.AddSkillDir, ADR-0075 Amendment A3). A skill whose name an earlier
+// folder already serves is skipped with an ERROR naming both files: two skills
+// under one name would make a profile's skill list mean two things. A folder
+// that cannot be read is reported in the joined error; the other folders'
+// skills are still returned.
+func DiscoverDirs(dirs []string) ([]domain.Skill, error) {
+	var (
+		out  []domain.Skill
+		errs []error
+	)
+	seen := map[string]string{} // name -> the SKILL.md that serves it
+	for _, dir := range dirs {
+		skills, err := Discover(dir)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", dir, err))
+			continue
+		}
+		for _, sk := range skills {
+			if first, dup := seen[sk.Name]; dup {
+				slog.Error("skill discovery: a skill with this name is already served; skipped",
+					"skill", sk.Name, "file", sk.SourcePath, "served_from", first)
+				continue
+			}
+			seen[sk.Name] = sk.SourcePath
+			out = append(out, sk)
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+// LoadRegistryDirs is LoadRegistry over the folders of DiscoverDirs. It
+// registers every skill it found, even when one folder could not be read, and
+// returns that folder's error beside them.
+func LoadRegistryDirs(dirs []string, reg domain.SkillRegistry) ([]domain.Skill, error) {
+	skills, err := DiscoverDirs(dirs)
+	for _, s := range skills {
+		reg.Register(s)
+	}
+	return skills, err
+}

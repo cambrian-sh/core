@@ -25,7 +25,6 @@ covers its procedure, a skill. Do not write an agent.
 | [`data-analyst`](data-analyst.yaml) | Data analysis and charts in a sandbox | `exploratory-analysis`, `chart-report` | `run_python` (kernel tool), filesystem reads + `write_file`, sqlite |
 | [`operations`](operations.yaml) | Operational objects now or as of a past date; propose rules, monitors and actions for a person to approve | `operations-proposals` | `list_objects`, `get_object`, `evaluate_rule`, `propose_rule`, `propose_monitor`, `propose_action`, `get_action`, `cancel_action` (premium plugin tools offered to internal agents, ADR-0126 D14; on a deployment without them the entries grant nothing) |
 | [`study-designer`](study-designer.yaml) | Answer a question with a study designed from the fixed blocks (ADR-0167 D1): pick blocks, a declared method and a fitting validation, start it, fill its contract, hypotheses and result draft | `study-design` | `study_blocks`, `check_study_design`, `design_study`, `get_study_record`, `get_study_run`, `get_proposals`, `list_objects`, `get_object` (premium plugin tools, ADR-0126 D14) |
-| [`study-reviewer`](study-reviewer.yaml) | The independent reviewer of a study's records (ADR-0167 D10); another agent than the study designer | `study-review` | `get_study_record`, `get_study_run` (premium plugin tools) |
 
 File organising is part of `assistant`, not a separate agent (decision 2026-11-06,
 `T-20261106-no-shipped-agent-profile-can-organise-files-or`): under the agent-stack-v2
@@ -142,7 +141,12 @@ and the skill's procedure would break at that step.
 - Profile: `--profile <name>`, then `$CAMBRIAN_AGENT_PROFILE` (manual runs only; the
   kernel's agent environment does not pass `CAMBRIAN_*`), then `assistant`.
   `$CAMBRIAN_PROFILES_DIR` and `$CAMBRIAN_SKILLS_DIR` override the directories (defaults:
-  this directory, and the nearest ancestor `skills/`).
+  this directory, and the nearest ancestor `skills/`). `--profile` may also be a path to a
+  `.yaml` file: the kernel launches a plugin's profile that way.
+- Skill folders: one `--skills-dir <folder>` per folder the kernel serves skills from, its
+  own `skills/` first (ADR-0075 Amendment A3). Given, they replace the ancestor walk, so the
+  local skill check reads exactly the kernel's skill set. The kernel passes them to every
+  profile agent.
 - Agent id: `--agent-id`, then `$CAMBRIAN_AGENT_ID` (both set by the kernel), then `name`.
 - An invalid profile exits with status 2 at boot, before serving.
 - Role, `max_tool_rounds` and `max_tokens` come from the profile.
@@ -177,6 +181,14 @@ Ticket `T-20261105-agent-stack-v2-worker-agent-runtime-plus`, part B.
      already a file agent's id.
    - `System` is never conferred by a profile: `trust_tier: system` without the
      composition root's grant registers a regular agent, with a WARN.
+   - Plugin profiles (ADR-0075 Amendment A): a plugin ships a folder of profiles with
+     `Registry.AddAgentProfileDir` and a folder of skills with `Registry.AddSkillDir`. The
+     same discovery reads them after `agents/profiles/`, validated against the kernel's
+     whole skill set (`skills/`, then the plugins' folders). They run on this runtime,
+     launched `--profile <absolute path>`, and never get system status. A name already
+     taken is skipped with an ERROR naming the file that holds it. Without the plugin
+     neither the profile nor its skills exist. Core ships no profile whose tools exist only
+     in a plugin; the study reviewer ships with the premium plugin that publishes its tools.
 2. **Tools are enforced as grants plus a ceiling** (`app/profile_agents.go`,
    `domain/tool_ceiling.go`).
    - Grants: each profile's globs are expanded against the tool registry into its
