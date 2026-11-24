@@ -221,8 +221,10 @@ def score(rows):
 // lifelines import and fit inside the sandboxed run, offline, from wheels the
 // lock pins by hash; duckdb (ADR-0165 D2, ENG-2378) writes and reads a Parquet
 // file in the run's own folders; OR-Tools CP-SAT and HiGHS (ADR-0170 D3,
-// ENG-2540) each solve a two-variable problem to its known optimum. Run on demand (it installs the packages into the copied
-// interpreter, from the network or uv's cache):
+// ENG-2540) each solve a two-variable problem to its known optimum; SimPy
+// (ADR-0170 D8, ENG-2546) runs a two-customer queue to its known end time. Run on
+// demand (it installs the packages into the copied interpreter, from the network
+// or uv's cache):
 //
 //	CAMBRIAN_PYRUN_PYTHON_HOME=<CPython 3.12 prefix> CAMBRIAN_PYRUN_METHOD_LOCK=<hashed requirements> \
 //	  go test -run RealCPythonMethodPackages ./internal/pyrun/
@@ -259,6 +261,7 @@ import duckdb
 import ortools
 from ortools.sat.python import cp_model
 import highspy
+import simpy
 m = cp_model.CpModel()
 a, b = m.new_int_var(0, 10, "a"), m.new_int_var(0, 10, "b")
 m.add(a + 2 * b <= 14)
@@ -274,6 +277,18 @@ x, y_ = h.addVariable(0, 4), h.addVariable(1, 7)
 h.addConstr(x + y_ <= 7)
 h.maximize(x + y_ * 2)
 lp_obj = h.getInfo().objective_function_value
+sim = simpy.Environment()
+desk = simpy.Resource(sim, capacity=1)
+done = []
+def customer(arrive, service):
+    yield sim.timeout(arrive)
+    with desk.request() as req:
+        yield req
+        yield sim.timeout(service)
+    done.append(sim.now)
+sim.process(customer(0, 3))
+sim.process(customer(1, 2))
+sim.run()
 rng = np.random.default_rng(7)
 x = np.arange(50, dtype=float)
 y = 2.0 * x + 1.0 + rng.normal(0, 0.1, 50)
@@ -287,6 +302,7 @@ con.close()
 os.remove(part)
 out = {"statsmodels": statsmodels.__version__, "lifelines": lifelines.__version__, "duckdb": duckdb.__version__,
        "ortools": ortools.__version__, "highspy_obj": float(lp_obj),
+       "simpy": simpy.__version__, "simpy_end": float(max(done)),
        "cpsat_obj": float(solver.objective_value) if cp_status == cp_model.OPTIMAL else -1.0,
        "slope": float(ols.params[1]), "median": float(km.median_survival_time_), "parquet_sum": float(total)}
 with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", encoding="utf-8") as f:
@@ -297,22 +313,25 @@ with open(os.path.join(os.environ["CAMBRIAN_OUTPUTS"], "outputs.json"), "w", enc
 		Outputs: []domain.SandboxedOutputField{{Name: "statsmodels", Type: "string"}, {Name: "lifelines", Type: "string"},
 			{Name: "duckdb", Type: "string"}, {Name: "slope", Type: "number"}, {Name: "median", Type: "number"},
 			{Name: "parquet_sum", Type: "number"}, {Name: "ortools", Type: "string"}, {Name: "cpsat_obj", Type: "number"},
-			{Name: "highspy_obj", Type: "number"}}})
+			{Name: "highspy_obj", Type: "number"}, {Name: "simpy", Type: "string"}, {Name: "simpy_end", Type: "number"}}})
 	if !enforceable(t, res, err) {
 		return
 	}
 	mustSucceed(t, res, err)
 	assertKernelOnlyMechanism(t, res.Containment)
-	var slope, parquetSum, cpsat, lp float64
+	var slope, parquetSum, cpsat, lp, simEnd float64
 	_ = json.Unmarshal(res.Outputs["slope"], &slope)
 	_ = json.Unmarshal(res.Outputs["parquet_sum"], &parquetSum)
 	_ = json.Unmarshal(res.Outputs["cpsat_obj"], &cpsat)
 	_ = json.Unmarshal(res.Outputs["highspy_obj"], &lp)
+	_ = json.Unmarshal(res.Outputs["simpy_end"], &simEnd)
 	// CP-SAT: max 3a + 4b s.t. a + 2b <= 14, 3a - b >= 0, a - b <= 2 is 34 at
 	// (6, 4); HiGHS: max x + 2y s.t. x + y <= 7, 0 <= x <= 4, 1 <= y <= 7 is 14.
+	// SimPy: one desk, customers at 0 (3 min) and 1 (2 min): the second leaves at 5.
 	if string(res.Outputs["statsmodels"]) != `"0.15.0"` || string(res.Outputs["lifelines"]) != `"0.30.3"` ||
 		string(res.Outputs["duckdb"]) != `"1.5.6"` || parquetSum != 9900 || slope < 1.99 || slope > 2.01 ||
-		string(res.Outputs["ortools"]) != `"9.15.6755"` || cpsat != 34 || lp != 14 {
+		string(res.Outputs["ortools"]) != `"9.15.6755"` || cpsat != 34 || lp != 14 ||
+		string(res.Outputs["simpy"]) != `"4.1.2"` || simEnd != 5 {
 		t.Fatalf("outputs %v", res.Outputs)
 	}
 	t.Logf("method packages in the sandbox: %v (%s)", res.Outputs, res.Containment)
