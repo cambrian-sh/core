@@ -465,6 +465,10 @@ func readBenchSeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ns str
 		   '00000000-0000-4000-8000-000000000002'::uuid, 'rbs:' || k, k::text,
 		   $2::timestamptz + make_interval(secs => k * 60 + 30), $2::timestamptz + make_interval(secs => k * 60 + 60), false
 		 FROM generate_series(0, $6 - 1) k`,
+		// Every typed-row writer records the evidence's source on the row
+		// (logical_source, migration 0092); the as-of reads group by it.
+		`UPDATE observations o SET logical_source = e.source_id FROM evidence e
+		 WHERE o.namespace_id = $1 AND e.id = o.evidence_id`,
 	}
 	tomb := p.End.Add(-90 * 24 * time.Hour)
 	// One parameter list for every statement: $1 ns, $2 start, $3 objects,

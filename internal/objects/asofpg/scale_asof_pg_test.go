@@ -95,6 +95,11 @@ func TestPgScale_A1_S1S2S4_AsOfReads(t *testing.T) {
 		 SELECT 'bsl-' || i, $1, 'relation', 'entity:bsorder/O-' || i, 'entity:bscust/C-' || (i % 100), 'bs_rel', 'confirmed', 'record',
 		   '00000000-0000-4000-8000-000000000000'::uuid, 'bench', $2, $2, 'bsl-' || i
 		 FROM generate_series(0, $3 - 1) i`,
+		// Every typed-row writer records the evidence's source on the row
+		// (logical_source, migration 0092); the as-of reads group by it. ($2
+		// only uses the argument every seed statement is given.)
+		`UPDATE observations o SET logical_source = e.source_id FROM evidence e
+		 WHERE o.namespace_id = $1 AND e.id = o.evidence_id AND $2::timestamptz IS NOT NULL`,
 	} {
 		args := []any{ns, base}
 		if containsParam3(q) {

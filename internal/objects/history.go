@@ -534,6 +534,14 @@ func b2i(b bool) int {
 	return 0
 }
 
+// rowSource renders the source of the observation aliased a as the as-of
+// candidate reads group and rank it: the row's logical_source, "" when it
+// has none. Every typed-row writer copies it from the evidence's source_id
+// inside the insert (migration 0092, postgres.logicalSourceExpr) and 0092
+// filled it for older rows, so it equals the evidence's source_id (empty
+// without evidence) with no per-row join with evidence (ENG-2723).
+func rowSource(a string) string { return "COALESCE(" + a + ".logical_source, '')" }
+
 // historyChunk is how many pairs one history statement binds.
 const historyChunk = 100
 
@@ -566,6 +574,16 @@ const historyChunk = 100
 // statement at 260 rows per entity.
 func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string,
 	pairs []histPair, o histOpts, out []histRaw) error {
+	sql, args := observationCandsSQL(scope, ns, pairs, o)
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	return scanObservationCands(rows, out)
+}
+
+// observationCandsSQL is readObservationCands's statement and its arguments.
+func observationCandsSQL(scope *domain.TagPredicate, ns string, pairs []histPair, o histOpts) (string, []any) {
 	b := &sqlb{scope: scope}
 	nsArg := b.arg(ns)
 	// filters renders the conditions both reads share on alias a: entity,
@@ -580,41 +598,48 @@ func readObservationCands(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 		}
 		return f + b.typedRowVisible(a+".evidence_id", a+".classification")
 	}
-	// cols is the candidate as the scan below reads it, from observation a
-	// and its evidence ev; identity adds the parts viewRetirement probes.
-	cols := func(a, ev string) string {
+	// cols is the candidate as the scans below read it from observation a
+	// alone; identity adds the parts viewRetirement probes. The source is the
+	// row's own logical_source (ENG-2723), not its evidence's source_id.
+	cols := func(a string) string {
 		return `p.ord, ` + a + `.id, ` + a + `.predicate, ` + a + `.value_type, ` + a + `.value_date, ` + a + `.value_number, ` +
 			a + `.value_text, ` + a + `.value_entity_id, ` + a + `.value_decimal::text AS value_decimal, ` + a + `.occurred_at, ` +
-			`COALESCE(` + ev + `.source_id, '') AS src, ` + ev + `.classification AS ev_classification, ` + ev + `.parties AS ev_parties, ` +
-			`COALESCE('ev_' || ` + a + `.evidence_id::text, '') AS ev_ref, ` + a + `.classification, ` + a + `.learned_at, ` + a + `.created_at, ` +
+			rowSource(a) + ` AS src, ` + a + `.evidence_id, ` + a + `.classification, ` + a + `.learned_at, ` + a + `.created_at, ` +
 			`COALESCE(` + a + `.mapping_revision, 0) AS mrev, ` + a + `.measurement, COALESCE(` + a + `.unit, '') AS unit, ` +
 			a + `.source_recorded_at, COALESCE(` + a + `.source_revision, '') AS srev`
 	}
 	const out1 = `w.ord, w.id, w.predicate, w.value_type, w.value_date, w.value_number, w.value_text, w.value_entity_id, w.value_decimal,
-			w.occurred_at, w.src, w.ev_classification, w.ev_parties, w.ev_ref, w.classification, w.learned_at, w.created_at, w.mrev,
+			w.occurred_at, w.src, w.evidence_id, w.classification, w.learned_at, w.created_at, w.mrev,
 			w.measurement, w.unit, w.source_recorded_at, w.srev`
+	// The evidence row is joined once per chosen candidate, after the
+	// winner (or the fallback's row) is picked, for the tags and parties the
+	// candidate carries — never once per observation row ranked.
 	sql := b.pairsCTE(pairs) + `
-		SELECT c.* FROM p CROSS JOIN LATERAL (
-		SELECT DISTINCT ON (o.predicate, COALESCE(e.source_id, ''), o.value_type) ` + cols("o", "e") + `,
+		SELECT c.ord, c.id, c.predicate, c.value_type, c.value_date, c.value_number, c.value_text, c.value_entity_id, c.value_decimal,
+			c.occurred_at, c.src, e.classification AS ev_classification, e.parties AS ev_parties,
+			COALESCE('ev_' || c.evidence_id::text, '') AS ev_ref, c.classification, c.learned_at, c.created_at, c.mrev,
+			c.measurement, c.unit, c.source_recorded_at, c.srev
+		FROM p CROSS JOIN LATERAL (
+		SELECT DISTINCT ON (o.predicate, ` + rowSource("o") + `, o.value_type) ` + cols("o") + `,
 			o.namespace_id, o.base_ref, o.mapping_revision, o.source_revision_key, o.source_revision
 		FROM observations o
-		LEFT JOIN evidence e ON e.id = o.evidence_id
 		WHERE ` + filters("o") + viewAdmission("o", "p.t", o.View) + `
-		ORDER BY o.predicate, COALESCE(e.source_id, ''), o.value_type, ` + LatestRowOrder("o") + `) w
+		ORDER BY o.predicate, ` + rowSource("o") + `, o.value_type, ` + LatestRowOrder("o") + `) w
 		CROSS JOIN LATERAL (SELECT TRUE` + viewRetirement("w", "p.t", o.View) + ` AS kept OFFSET 0) r
 		CROSS JOIN LATERAL (
 		SELECT ` + out1 + ` WHERE r.kept
 		UNION ALL
-		SELECT f.* FROM (SELECT ` + cols("o2", "e2") + `
+		SELECT f.* FROM (SELECT ` + cols("o2") + `
 			FROM observations o2
-			LEFT JOIN evidence e2 ON e2.id = o2.evidence_id
 			WHERE ` + filters("o2") + ` AND o2.predicate = w.predicate AND o2.value_type = w.value_type
-			  AND COALESCE(e2.source_id, '') = w.src` + viewPredicate("o2", "p.t", o.View) + `
-			ORDER BY ` + LatestRowOrder("o2") + ` LIMIT 1) f WHERE NOT r.kept) c`
-	rows, err := tx.Query(ctx, sql, b.args...)
-	if err != nil {
-		return err
-	}
+			  AND ` + rowSource("o2") + ` = w.src` + viewPredicate("o2", "p.t", o.View) + `
+			ORDER BY ` + LatestRowOrder("o2") + ` LIMIT 1) f WHERE NOT r.kept) c
+		LEFT JOIN evidence e ON e.id = c.evidence_id`
+	return sql, b.args
+}
+
+// scanObservationCands reads observationCandsSQL's rows into out, by pair.
+func scanObservationCands(rows pgx.Rows, out []histRaw) error {
 	defer rows.Close()
 	for rows.Next() {
 		var c Candidate
