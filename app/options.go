@@ -313,6 +313,12 @@ type KernelServices struct {
 	// (ADR-0139 D8, T-20261104-leases-minted-with-no-agentid-are-usable-by-any). An empty
 	// agentID is an error. Nil gateway ⇒ ("", no-op, nil), as for AcquireLLMToken.
 	AcquireAgentLLMToken func(ctx context.Context, agentID string, tokenLimit int, ttl time.Duration) (tokenID string, release func(), err error)
+	// LLMLeaseUsage reports the tokens the model calls under a lease minted by
+	// AcquireLLMToken / AcquireAgentLLMToken used so far (ENG-2760; ADR-0167 D14
+	// study cost budgets). Read it BEFORE calling the lease's release: a
+	// released lease is gone and reports ok=false, as does an unknown lease or
+	// a kernel with no gateway. Never nil in a running kernel.
+	LLMLeaseUsage func(tokenID string) (usage domain.LeaseTokenUsage, ok bool)
 
 	// StepToolScope bounds one agent step's lease to that step's tools
 	// (ADR-0167 agent_form, test I1; owner decision 2026-11-22, ENG-2498): a

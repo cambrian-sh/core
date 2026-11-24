@@ -62,3 +62,30 @@ func TestAcquireKernelLLMToken_ReleaseOutlivesTheCallerContext(t *testing.T) {
 		t.Fatal("release after the caller's ctx is cancelled must still complete the lease")
 	}
 }
+
+// ENG-2760: a plugin reads a lease's token usage before releasing it; a
+// released or unknown lease, or no gateway, reports ok=false.
+func TestKernelLeaseUsage_ReadsTheLiveLease(t *testing.T) {
+	gw := subnetwork.NewLLMGateway(config.DefaultConfig().Execution, llm.NewSpendMeter(0, nil, nil))
+	tok, release, err := acquireKernelLLMToken(context.Background(), gw, "study-designer", 1024, time.Minute)
+	if err != nil || tok == "" {
+		t.Fatalf("acquire: tok=%q err=%v", tok, err)
+	}
+	ss := gw.GetBudgetLeaseState(domain.LeaseID(tok))
+	ss.ActualTokensUsed, ss.PromptTokensUsed, ss.CacheReadTokensUsed, ss.UsageEstimated = 900, 600, 100, true
+	gw.AddSession(domain.LeaseID(tok), ss)
+	u, ok := kernelLeaseUsage(gw, tok)
+	if !ok || u.TotalTokens != 900 || u.InputTokens != 600 || u.OutputTokens != 300 || u.CacheReadTokens != 100 || !u.Estimated {
+		t.Fatalf("usage = %+v ok=%v", u, ok)
+	}
+	release()
+	if _, ok := kernelLeaseUsage(gw, tok); ok {
+		t.Fatal("a released lease must report ok=false")
+	}
+	if _, ok := kernelLeaseUsage(nil, tok); ok {
+		t.Fatal("no gateway must report ok=false")
+	}
+	if _, ok := kernelLeaseUsage(gw, ""); ok {
+		t.Fatal("an empty id must report ok=false")
+	}
+}

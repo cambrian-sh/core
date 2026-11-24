@@ -452,6 +452,11 @@ func (b *kernelBuild) buildKernelServices() {
 			}
 			return acquireKernelLLMToken(ctx, llmGateway, agentID, tokenLimit, ttl)
 		},
+		// ENG-2760: a plugin reads what a lease used before it releases it (the
+		// study layer's cost budgets, ADR-0167 D14).
+		LLMLeaseUsage: func(tokenID string) (domain.LeaseTokenUsage, bool) {
+			return kernelLeaseUsage(llmGateway, tokenID)
+		},
 	}
 	// ADR-0167 agent_form (ENG-2498): the step tool scope, built here because
 	// plugins bind into it at Build and the tool executor (built later) takes
@@ -556,6 +561,27 @@ func acquireKernelLLMToken(ctx context.Context, gw *subnetwork.SubstrateLLMGatew
 	}
 	// chat.TokenAcquirer speaks the wire type; the lease is cast at this seam.
 	return string(tok), release, nil
+}
+
+// kernelLeaseUsage reads a live lease's accumulated token counters (ENG-2760).
+// ok=false for no gateway, an empty id or a lease that is gone (released or
+// expired).
+func kernelLeaseUsage(gw *subnetwork.SubstrateLLMGateway, tokenID string) (domain.LeaseTokenUsage, bool) {
+	if gw == nil || tokenID == "" {
+		return domain.LeaseTokenUsage{}, false
+	}
+	ss := gw.GetBudgetLeaseState(domain.LeaseID(tokenID))
+	if ss == nil {
+		return domain.LeaseTokenUsage{}, false
+	}
+	return domain.LeaseTokenUsage{
+		InputTokens:      ss.PromptTokensUsed,
+		OutputTokens:     ss.ActualTokensUsed - ss.PromptTokensUsed,
+		TotalTokens:      ss.ActualTokensUsed,
+		CacheReadTokens:  ss.CacheReadTokensUsed,
+		CacheWriteTokens: ss.CacheWriteTokensUsed,
+		Estimated:        ss.UsageEstimated,
+	}, true
 }
 
 // ruleBudgets is execution.rules with its defaults, for KernelServices.

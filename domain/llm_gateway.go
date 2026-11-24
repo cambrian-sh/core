@@ -44,6 +44,20 @@ const (
 	HandoffKeyStepUsageEstimated = "_step_usage_estimated"
 )
 
+// LeaseTokenUsage is what the model calls made under one lease used so far
+// (ENG-2760): the lease's accumulated counters, read before it is released.
+// Token counts are provider-reported where the provider returned usage;
+// Estimated is true when at least one call was counted by the len/4 fallback
+// (ADR-0131 D2).
+type LeaseTokenUsage struct {
+	InputTokens      int  `json:"input_tokens"`
+	OutputTokens     int  `json:"output_tokens"`
+	TotalTokens      int  `json:"total_tokens"`
+	CacheReadTokens  int  `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int  `json:"cache_write_tokens,omitempty"`
+	Estimated        bool `json:"estimated,omitempty"`
+}
+
 // BudgetLeaseState holds the server-side mutable accounting state for a single BudgetLease.
 // Keyed by the lease's opaque UUID in a server-side map.
 type BudgetLeaseState struct {

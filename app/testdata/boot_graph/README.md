@@ -107,3 +107,5 @@ History of golden updates:
 - ENG-2822: `+ UnknownToolCalls: *domain.UnknownToolCalls` (Kernel, both goldens) — lists and
   resolves tool calls whose outcome is unknown over the durable action record, for the operator
   plane (ListUnknownToolCalls / ResolveUnknownToolCall).
+- ENG-2760: `+ LLMLeaseUsage: func(string) (domain.LeaseTokenUsage, bool)` (KernelServices, both
+  goldens) — a plugin reads what a lease used before it releases it (study cost budgets).

@@ -287,6 +287,7 @@ EventBus: *domain.InMemoryEventBus
 Journal: *kernel.AgentRepoDecorator
 AcquireLLMToken: func(context.Context, int, time.Duration) (string, func(), error)
 AcquireAgentLLMToken: func(context.Context, string, int, time.Duration) (string, func(), error)
+LLMLeaseUsage: func(string) (domain.LeaseTokenUsage, bool)
 StepToolScope: *domain.StepToolLeases
 Agents: *kernel.AgentRepoDecorator
 RegisterAgent: func(domain.AgentDefinition) error
