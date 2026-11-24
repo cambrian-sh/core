@@ -616,7 +616,16 @@ func (s *PgErasureStore) eraseDocuments(ctx context.Context, run *erasureRun, do
 // cascade), observations by evidence_id, links by evidence_id or supporting evidence,
 // the outbox rows, then the evidence.
 // entities.first_seen_evidence and evidence.revises_id become NULL by FK action (0051).
+// It also runs the ledger step with the erased evidence ids: run-ledger entries built
+// from those rows name them in source_refs (a dataset snapshot's Parquet parts,
+// ADR-0165 D8), and so does everything derived from such an entry.
 func (s *PgErasureStore) eraseEvidence(ctx context.Context, run *erasureRun, evidenceIDs []string) error {
+	// ADR-0165 D8 (ENG-2829, owner decision 2026-11-24 option a): the parts of a
+	// dataset snapshot built from an erased row, its manifest and the models trained
+	// on it are deleted through the ledger's one erasure path, in this transaction.
+	if err := s.eraseLedger(ctx, run, evidenceIDs); err != nil {
+		return err
+	}
 	// ENG-1858: the entities the erased observations describe, read before they go, so
 	// their ADR-0149 object rows are recomputed from what survives (an object row must
 	// never keep a property value whose only source was erased — the query plane serves
@@ -925,7 +934,8 @@ func (s *PgErasureStore) redactReplies(ctx context.Context, run *erasureRun, ref
 }
 
 // eraseLedger deletes the run-ledger entries whose source_refs meet refs (memory
-// record ids: chunks, documents, experiences) — ADR-0157 D5.6, the ADR-0137
+// record ids: chunks, documents, experiences; evidence ids "ev_<uuid>" for entries
+// built from typed rows, ADR-0165 D8) — ADR-0157 D5.6, the ADR-0137
 // cascade's ledger step. source_refs is transitive (the writer carries a source's
 // refs into every entry derived from it: a step output, an artifact built from a
 // recall), so one indexed match (GIN, ?|) reaches the whole derivation chain. Each

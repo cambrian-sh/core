@@ -196,8 +196,9 @@ type LedgerEntry struct {
 	// DerivedFrom plus, for a derived kind, the step's or turn's tool results the
 	// writer inherited) — the provenance an artifact carries (ADR-0157 D5.2).
 	DerivedFrom []string `json:"derived_from,omitempty"`
-	// SourceRefs are the memory records (chunk, document, experience ids) the
-	// content was built from, transitively through DerivedFrom. The ADR-0137
+	// SourceRefs are the memory records (chunk, document, experience ids, or
+	// evidence ids "ev_<uuid>" for content built from typed rows, ADR-0165 D8)
+	// the content was built from, transitively through DerivedFrom. The ADR-0137
 	// erase deletes every entry whose SourceRefs meet what it erases.
 	SourceRefs []string `json:"-"`
 	// Tags are the kernel-derived classification (ADR-0034/0035); the read gate.
@@ -269,7 +270,8 @@ type LedgerRecord struct {
 	// restrictive chunk in it.
 	SourceClassifications [][]string
 	// SourceRefs are the memory records (chunk / document / experience ids) the
-	// content quotes (a recall's hits). They join LedgerEntry.SourceRefs, with
+	// content quotes (a recall's hits), or the evidence ids "ev_<uuid>" of the
+	// typed rows it was built from (a dataset part, ADR-0165 D8). They join LedgerEntry.SourceRefs, with
 	// those of every entry it was derived from, so an ADR-0137 erase of the
 	// records reaches the entry and everything built from it.
 	SourceRefs []string

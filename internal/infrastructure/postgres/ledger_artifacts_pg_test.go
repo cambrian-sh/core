@@ -152,3 +152,61 @@ func TestPg_Erase_ReachesLedgerEntries(t *testing.T) {
 		}
 	}
 }
+
+// ADR-0165 D8 (ENG-2829): erasing a record's evidence reaches the run-ledger
+// entries built from its typed rows — a dataset part names the evidence ids of
+// its rows in source_refs, and the manifest and a model artifact derived from
+// the part inherit them — and queues their vault bodies; an entry built from
+// other evidence is kept.
+func TestPg_Erase_ReachesLedgerEntriesBuiltFromEvidence(t *testing.T) {
+	a, ks, er, ctx := newErasureStore(t)
+	led := NewPgLedgerStore(a.pool, vault.NewArtifactVault(t.TempDir()))
+	if !led.Ready(ctx) {
+		t.Skip("ledger_entries 0053 columns missing (run `orchestrator migrate up` first)")
+	}
+	t.Cleanup(func() {
+		_, _ = a.pool.Exec(context.Background(), `DELETE FROM ledger_entries WHERE run_id = 'lctest-evledger-run'`)
+	})
+	seedLifecycleDoc(t, a, ks, ctx, "lctest-evdoc", "agent:a", erasureSecret, "dg-ev", 1)
+	seedErasureEvidence(t, a, ctx, "lctest-evdoc")
+	erased := string(fixtureEvidenceID("lctest-evdoc-ev"))
+	other := string(fixtureEvidenceID("lctest-evdoc-other"))
+	later := time.Now().Add(time.Hour)
+	put := func(id string, kind domain.LedgerKind, body string, refs ...string) {
+		t.Helper()
+		e := pgEntry(id, kind, "lctest-evledger-run", "lctest-evturn", -1, "", body, later)
+		e.SourceRefs = refs
+		if err := led.Put(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("led_lctest_ev_part", domain.LedgerDatasetPart, "parquet rows", erased, other)
+	put("led_lctest_ev_manifest", domain.LedgerDatasetManifest, "manifest", erased, other)
+	put("led_lctest_ev_model", domain.LedgerArtifact, "fitted pipeline", erased, other)
+	put("led_lctest_ev_keep", domain.LedgerDatasetPart, "other rows", other)
+
+	rec, err := er.Erase(ctx, erasureReq("lctest-op", domain.ErasureSelector{DocumentIDs: []string{"lctest-evdoc"}}))
+	if err != nil {
+		t.Fatalf("Erase: %v", err)
+	}
+	if rec.Counts["ledger_entries"] != 3 {
+		t.Fatalf("ledger_entries erased = %d, want 3 (counts %v)", rec.Counts["ledger_entries"], rec.Counts)
+	}
+	var left []string
+	rows, err := a.pool.Query(ctx, `SELECT id FROM ledger_entries WHERE run_id = 'lctest-evledger-run'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		_ = rows.Scan(&id)
+		left = append(left, id)
+	}
+	rows.Close()
+	if strings.Join(left, ",") != "led_lctest_ev_keep" {
+		t.Fatalf("ledger entries left after the erase = %v", left)
+	}
+	if n := countRows(t, a, ctx, `SELECT count(*) FROM memory_erasure_outbox WHERE request_id = '`+rec.RequestID+`' AND step = 'vault_delete'`); n != 3 {
+		t.Fatalf("vault_delete steps = %d, want 3", n)
+	}
+}
