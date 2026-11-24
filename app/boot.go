@@ -125,6 +125,7 @@ type kernelBuild struct {
 	outboundGuard      *domain.OutboundIdentifierGuard // ENG-917/ENG-2757: built in buildPluginSeams; nil when off
 	methodsLedger      *ledgerReaderHolder
 	sandboxedRun       sandboxedRun
+	platformScoring    domain.PlatformScoringRun
 	ownedTurns         *ownedTurnRunner
 	credSeams          *credentialSeams
 	memIngestor        *kernelMemoryIngestor

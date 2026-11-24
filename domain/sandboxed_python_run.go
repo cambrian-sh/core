@@ -76,6 +76,11 @@ const (
 	// SandboxedRunExploratory is agent-written analysis code: the third-party
 	// tier, in its own launch; its outputs are never decision-grade.
 	SandboxedRunExploratory SandboxedRunKind = "exploratory"
+	// SandboxedRunPlatform is the platform scoring run (ADR-0165 D5): the
+	// first-party tier, the only run that stages platform-only entries. It
+	// runs only through PlatformScoringRun; Run and RunBatch refuse a
+	// request that names it (ENG-2708).
+	SandboxedRunPlatform SandboxedRunKind = "platform"
 )
 
 // SandboxedRunRequest is one run.

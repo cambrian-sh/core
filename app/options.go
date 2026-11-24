@@ -693,6 +693,15 @@ type KernelServices struct {
 	// refuses every run with the reason.
 	SandboxedPythonRun domain.SandboxedPythonRun
 
+	// PlatformScoringRun is the platform scoring run (ADR-0165 D5, I3;
+	// ADR-0157 D6.3; owner decision 2026-11-24, ENG-2708 option A): the same
+	// contained run at the first-party tier, and the only run that stages
+	// held-back evaluation data (platform-only ledger entries). It is for the
+	// platform's own scoring run only — never handed to an agent tool or a
+	// method — and a call-site test in premium keeps it there. Never nil: a
+	// kernel without the sandboxed run refuses every score with the reason.
+	PlatformScoringRun domain.PlatformScoringRun
+
 	// Datasets are the execution.datasets values a plugin's dataset builder and
 	// model lifecycle apply (ADR-0165 D2, D5): the per-call cap on dataset parts
 	// staged by read-only link and the events-per-parameter threshold that

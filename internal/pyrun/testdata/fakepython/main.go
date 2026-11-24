@@ -51,6 +51,11 @@ func run() int {
 		return 2
 	}
 	script := "#fixture: module " + meta.Module
+	if meta.Module == "fixture.inputs" {
+		// A module run that lists its staged inputs (the platform scoring
+		// run's e2e, ENG-2708: it has no script form).
+		script += "\n#fixture: inputs"
+	}
 	if meta.Module == "" {
 		b, err := os.ReadFile(filepath.Join(dir, "main.py"))
 		if err != nil {

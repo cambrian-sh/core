@@ -262,9 +262,20 @@ var moduleName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0
 
 // validate refuses a malformed request before anything is queued.
 func validate(req domain.SandboxedRunRequest) error {
+	if req.Kind == domain.SandboxedRunPlatform {
+		// ADR-0165 D5 (ENG-2708): the platform run has its own port; a request
+		// through the general run never becomes one.
+		return fmt.Errorf("kind %q runs only through the platform scoring run (domain.PlatformScoringRun)", req.Kind)
+	}
 	if req.Kind != domain.SandboxedRunMethod && req.Kind != domain.SandboxedRunExploratory {
 		return fmt.Errorf("kind %q is neither %q nor %q", req.Kind, domain.SandboxedRunMethod, domain.SandboxedRunExploratory)
 	}
+	return validateBody(req)
+}
+
+// validateBody checks everything but the kind (shared with the platform
+// scoring run, platform.go).
+func validateBody(req domain.SandboxedRunRequest) error {
 	if (req.Module == "") == (req.Script == "") {
 		return errors.New("exactly one of module and script must be set")
 	}
@@ -342,7 +353,7 @@ func (r *Runner) Run(ctx context.Context, req domain.SandboxedRunRequest) (domai
 	res.QueueWait = time.Since(queued)
 	defer r.release()
 	start := time.Now()
-	res, err := r.run(ctx, req, res)
+	res, err := r.run(ctx, req, res, r.o.Stager.StageSnapshot)
 	res.Duration = time.Since(start)
 	if err != nil {
 		slog.Info("sandboxed Python run did not succeed", "label", req.Label, "kind", req.Kind,
@@ -383,8 +394,12 @@ func (r *Runner) release() {
 	<-r.slots
 }
 
-// run is one run holding a slot.
-func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res domain.SandboxedRunResult) (domain.SandboxedRunResult, error) {
+// stageFunc writes a run's input snapshot: the general runner's Stager, or the
+// platform scoring run's PlatformStager with its held-back ids bound.
+type stageFunc func(ctx context.Context, files []domain.SandboxedRunFile, ledgerIDs []string) (domain.StagedCall, error)
+
+// run is one run holding a slot; stage writes its input snapshot.
+func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res domain.SandboxedRunResult, stage stageFunc) (domain.SandboxedRunResult, error) {
 	interp, err := r.o.Python.Interpreter()
 	if err != nil {
 		return refused(res, domain.SandboxedCauseUnavailable, err)
@@ -394,7 +409,7 @@ func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res do
 		params = json.RawMessage("{}")
 	}
 	files := append(append([]domain.SandboxedRunFile(nil), req.Files...), domain.SandboxedRunFile{Name: ParametersFile, Data: params})
-	staged, err := r.o.Stager.StageSnapshot(ctx, files, req.LedgerInputs)
+	staged, err := stage(ctx, files, req.LedgerInputs)
 	if err != nil {
 		return refused(res, domain.SandboxedCauseInputs, err)
 	}

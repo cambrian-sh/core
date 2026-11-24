@@ -18,8 +18,10 @@
 //
 //   - an entry carrying the platform-only mark (domain.LedgerTagPlatformOnly:
 //     held-back evaluation parts and labels, D5) is never staged — every call
-//     through the stager is one an agent can parameterise; the refusal is logged
-//     and nothing reaches the disk;
+//     through the Stager is one an agent can parameterise; the refusal is logged
+//     and nothing reaches the disk. The one exception is a PlatformStager
+//     (platform.go), the platform scoring run's own stager, which admits the
+//     ids it is handed as held-back data and nothing else (ENG-2708);
 //   - a dataset part (kind dataset_part) is staged by a read-only LINK to its
 //     stored body (domain.LedgerBodyLinker), never read into memory (D2). Linked
 //     parts count toward Config.MaxDatasetBytes (execution.datasets.
@@ -191,7 +193,7 @@ func (s *Stager) Stage(ctx context.Context, in domain.StageRequest) (domain.Stag
 			err error
 		)
 		if domain.IsLedgerID(ref) {
-			r, err = s.fromLedger(ctx, ref)
+			r, err = s.fromLedger(ctx, ref, false)
 		} else {
 			r, err = s.fromPath(ctx, in, ref)
 		}
@@ -216,7 +218,10 @@ func (s *Stager) Stage(ctx context.Context, in domain.StageRequest) (domain.Stag
 }
 
 // fromLedger reads a ledger entry under the caller's predicate (on ctx).
-func (s *Stager) fromLedger(ctx context.Context, id string) (resolved, error) {
+// admitPlatformOnly is true only for the held-back ids of a PlatformStager
+// snapshot (the platform scoring run, ADR-0165 D5); every other path passes
+// false and a platform-only entry is refused.
+func (s *Stager) fromLedger(ctx context.Context, id string, admitPlatformOnly bool) (resolved, error) {
 	if s.ledger == nil {
 		return resolved{}, fmt.Errorf("%s: ledger ids cannot be staged, the run ledger is off", id)
 	}
@@ -238,7 +243,10 @@ func (s *Stager) fromLedger(ctx context.Context, id string) (resolved, error) {
 		// Absent and forbidden are the same answer by design (EnforcingLedger).
 		return resolved{}, fmt.Errorf("%s: no such ledger entry readable by this caller", id)
 	}
-	if domain.LedgerEntryPlatformOnly(*ent) {
+	if domain.LedgerEntryPlatformOnly(*ent) && admitPlatformOnly {
+		slog.InfoContext(ctx, "staged inputs: platform-only ledger entry staged for the platform scoring run",
+			"event", "staging_platform_only_admitted", "entry", id, "kind", string(ent.Kind))
+	} else if domain.LedgerEntryPlatformOnly(*ent) {
 		// ADR-0165 D5 (X2's staging case): held-back evaluation data reaches only
 		// the platform scoring run. Refused and logged; nothing is written.
 		slog.WarnContext(ctx, "staged inputs: platform-only ledger entry refused for an agent run",

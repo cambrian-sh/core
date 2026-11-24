@@ -333,6 +333,7 @@ RuleBudgets: app.RuleBudgets
 RuleEvaluator: domain.FailClosedRuleEvaluator
 RunLedger: *app.runLedgerHolder
 SandboxedPythonRun: *pyrun.Runner
+PlatformScoringRun: *pyrun.PlatformRunner
 Datasets: app.DatasetsSettings
 Events: *postgres.PgEventStore
 Entities: *postgres.PgEntityStore

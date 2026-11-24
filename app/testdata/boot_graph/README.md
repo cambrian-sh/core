@@ -14,6 +14,9 @@ to a landed change is a wiring regression, not a golden to regenerate.
 
 History of golden updates:
 
+- ENG-2708: `+ PlatformScoringRun: *pyrun.PlatformRunner` (KernelServices, both goldens): the
+  platform scoring run, the only run that stages held-back data (ADR-0165 D5), handed to premium's
+  platform scorer.
 - ENG-2609: `+ ActionTypes: *postgres.PgActionTypeStore` (KernelServices, both goldens): the
   store of declared action types (migration 0091) premium's action executor reads (ADR-0169 D1).
 - ENG-2525: `+ ActionRecords: *postgres.PgActionRecordStore` (KernelServices, both goldens):

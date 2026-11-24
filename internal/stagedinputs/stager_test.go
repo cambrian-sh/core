@@ -295,7 +295,12 @@ func TestStagedCall_BinaryPathUsesTheMediaReader(t *testing.T) {
 func TestStagedCall_NoInputsRunsUnstaged_AndNoStagerRefusesInputs(t *testing.T) {
 	f := newFixture(t, true)
 	resp := f.run(t)
-	if resp.Denied || f.handler.sawRunDir || f.handler.meta != nil {
+	// The executor keys every call (its action key rides in meta); a call
+	// without inputs carries none of the staged-inputs keys.
+	_, hasDir := f.handler.meta[domain.StagedInputsMetaDir]
+	_, hasOut := f.handler.meta[domain.StagedInputsMetaOutputs]
+	_, hasFiles := f.handler.meta[domain.StagedInputsMetaFiles]
+	if resp.Denied || f.handler.sawRunDir || hasDir || hasOut || hasFiles {
 		t.Fatalf("a call without inputs was staged or refused: %+v meta=%v", resp, f.handler.meta)
 	}
 	f = newFixture(t, true)

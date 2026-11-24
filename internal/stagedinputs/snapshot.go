@@ -25,7 +25,14 @@ import (
 // a tool that declares staged_inputs): same folder layout, caps, ledger read
 // and cleanup, no second stager.
 func (s *Stager) StageSnapshot(ctx context.Context, files []domain.SandboxedRunFile, ledgerIDs []string) (domain.StagedCall, error) {
-	if n := len(files) + len(ledgerIDs); n > s.cfg.MaxFiles {
+	return s.snapshot(ctx, files, ledgerIDs, nil)
+}
+
+// snapshot is StageSnapshot with the held-back ids a PlatformStager admits
+// although they carry the platform-only mark (nil for every other caller: no
+// entry is admitted then).
+func (s *Stager) snapshot(ctx context.Context, files []domain.SandboxedRunFile, ledgerIDs, heldBack []string) (domain.StagedCall, error) {
+	if n := len(files) + len(ledgerIDs) + len(heldBack); n > s.cfg.MaxFiles {
 		return nil, fmt.Errorf("%d inputs requested; at most %d per run", n, s.cfg.MaxFiles)
 	}
 	var (
@@ -63,19 +70,35 @@ func (s *Stager) StageSnapshot(ctx context.Context, files []domain.SandboxedRunF
 		}
 	}
 	seen := map[string]bool{}
-	for _, id := range ledgerIDs {
+	stage := func(id string, admitPlatformOnly bool) error {
 		if seen[id] {
-			continue
+			return nil
 		}
 		seen[id] = true
 		if !domain.IsLedgerID(id) {
-			return nil, fmt.Errorf("%q is not a run-ledger id", id)
+			return fmt.Errorf("%q is not a run-ledger id", id)
 		}
-		r, err := s.fromLedger(ctx, id)
+		r, err := s.fromLedger(ctx, id, admitPlatformOnly)
 		if err != nil {
+			return err
+		}
+		return add(r)
+	}
+	// Held-back ids first: an id named both as held back and as an ordinary
+	// input must not be admitted through the ordinary list, so a repeat in
+	// ledgerIDs is refused below instead of skipped.
+	held := map[string]bool{}
+	for _, id := range heldBack {
+		held[id] = true
+		if err := stage(id, true); err != nil {
 			return nil, err
 		}
-		if err := add(r); err != nil {
+	}
+	for _, id := range ledgerIDs {
+		if held[id] {
+			return nil, fmt.Errorf("%s: named both as held-back data and as an ordinary input", id)
+		}
+		if err := stage(id, false); err != nil {
 			return nil, err
 		}
 	}

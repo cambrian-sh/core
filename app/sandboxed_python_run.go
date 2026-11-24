@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -47,12 +48,7 @@ func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.
 	m := cfg.Execution.Methods.WithDefaults()
 	limits := domain.SandboxedRunLimits{CPUTime: m.CPUTime(), WallClock: m.WallClock(), MemoryMB: m.MemoryMB}
 	policy := methodsSandboxPolicy(cfg, m)
-	stager := stagedinputs.New(stagedinputs.Config{
-		Root: filepath.Join(m.WorkRoot, "staged"), MaxFiles: m.MaxInputFiles, MaxTotalBytes: m.MaxInputBytes,
-		// ADR-0165 D2: dataset parts are staged into the run by read-only link,
-		// up to execution.datasets.max_staged_bytes.
-		MaxDatasetBytes: cfg.Execution.Datasets.StagedCap(),
-	}, ledger)
+	stager := stagedinputs.New(methodsStagerConfig(cfg, m), ledger)
 	var python pyrun.InterpreterSource
 	if env != nil {
 		python = env
@@ -73,6 +69,48 @@ func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.
 		"memory_mb", m.MemoryMB, "max_concurrent", m.MaxConcurrent, "max_queued", m.MaxQueued,
 		"module_paths", modulePaths(m.ModulePaths, pluginModules))
 	return r
+}
+
+// methodsStagerConfig is the sandboxed run's staging configuration (m has its
+// defaults), shared by the general stager and the platform scoring run's.
+func methodsStagerConfig(cfg *config.Config, m config.MethodsConfig) stagedinputs.Config {
+	return stagedinputs.Config{
+		Root: filepath.Join(m.WorkRoot, "staged"), MaxFiles: m.MaxInputFiles, MaxTotalBytes: m.MaxInputBytes,
+		// ADR-0165 D2: dataset parts are staged into the run by read-only link,
+		// up to execution.datasets.max_staged_bytes.
+		MaxDatasetBytes: cfg.Execution.Datasets.StagedCap(),
+	}
+}
+
+// newPlatformScoringRun composes the platform scoring run (ADR-0165 D5, I3;
+// ADR-0157 D6.3; owner decision 2026-11-24, ENG-2708 option A) —
+// KernelServices.PlatformScoringRun — over the sandboxed run's runner, with
+// its own stager: the only one that stages platform-only entries, and only
+// the held-back ids of a platform request. ledger is the same late-bound
+// ENFORCED reader the general stager reads through. Never nil: when the
+// sandboxed run could not be composed, every request is refused with the
+// reason.
+//
+// This is the one place the platform stager and the platform runner are
+// built; TestPlatformScoringRunCallSites keeps it that way.
+func newPlatformScoringRun(cfg *config.Config, run sandboxedRun, ledger domain.LedgerReader) domain.PlatformScoringRun {
+	r, ok := run.(*pyrun.Runner)
+	if !ok {
+		return pyrun.UnavailablePlatform(errors.New("the sandboxed Python run is unavailable on this kernel"))
+	}
+	m := cfg.Execution.Methods.WithDefaults()
+	stager, err := stagedinputs.NewPlatform(methodsStagerConfig(cfg, m), ledger)
+	if err != nil {
+		slog.Error("ADR-0165 D5: platform scoring run unavailable; every score is refused", "err", err)
+		return pyrun.UnavailablePlatform(err)
+	}
+	p, err := pyrun.NewPlatform(r, stager)
+	if err != nil {
+		slog.Error("ADR-0165 D5: platform scoring run unavailable; every score is refused", "err", err)
+		return pyrun.UnavailablePlatform(err)
+	}
+	slog.Info("ADR-0165 D5: platform scoring run composed (the only run that stages held-back data; first-party tier)")
+	return p
 }
 
 // modulePaths is the configured module folders, then the plugins', cleaned and
