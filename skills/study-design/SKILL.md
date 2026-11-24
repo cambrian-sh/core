@@ -46,16 +46,29 @@ method, checks, review and result. Add a hypothesis block before the data in
 confirmatory mode. Add a validation block fitting the claim type after the
 method; without it no claim is confirmed or causal.
 
-- `by: "agent"` for the blocks you fill: question, contract, hypothesis,
-  the result draft. The review step is filled by another agent, the
-  independent reviewer; you never fill it.
-- `by: "platform"` for the blocks the platform runs: answerability, data,
-  method, checks, validation, and the result itself (`write_evidence`).
+- `by: "agent"` for the blocks you fill: question, the answerability request,
+  contract, hypothesis, the result draft. The review step is filled by another
+  agent, the independent reviewer; you never fill it.
+- `by: "platform"` for the blocks the platform runs: the answerability check,
+  data, method, checks, validation, and the result itself (`write_evidence`).
+- Answerability is two steps: first an agent answerability step, where you
+  fill the answerability request, then a platform answerability step, which
+  checks that request against the data. Without the agent step the check has
+  nothing to assess.
+- A data step builds the study's dataset from a `dataset`: the namespace, the
+  anchor kind, the anchors (`entity_id` and `cutoff`), the features (`name`,
+  `op`, `property`), the view, and optionally a `split` whose `evaluation`
+  fold is held back for validation.
 - A method step names a declared method as `id@version` with its `params`
-  (the method's design facts). Pick the method whose intended use fits the
-  question, for example a queueing method for "how many servers do we need".
+  (the method's design facts), and `inputs` mapping each method input to a
+  dataset column when the names differ. Pick the method whose intended use
+  fits the question, for example a queueing method for "how many servers do we
+  need".
+- The checks step needs no action: the platform lists the method runs' checks.
 - A validation step runs a method on data the analysis did not use, such as
-  a backtest on past periods, and names the claim type it fits.
+  a backtest on past periods, and names the claim type it fits. A validation
+  step with no method re-runs the method step on the held-back fold
+  (`run_validation`); it fits description, association and prediction claims.
 
 Call `check_study_design` first. Fix every refusal it returns and check again.
 Then call `design_study` with the same design. Nobody approves a new study.
@@ -73,6 +86,14 @@ randomised rollout or comparison-line design) and name the proposal in
 
 When a step asks you for its form, fill exactly that form:
 
+- answerability request: the estimand in plain words; each property needed
+  (`kind`, `property`, `role` outcome, factor or covariate, and the `sources`
+  that record it); the period `from` and `to`; and the `unit`, the object kind
+  evidence is counted in (lots, machines, lines; never rows). For example:
+  `{"estimand": "scrap rate per lot on line 3", "unit": "lot", "from":
+  "2026-01-01T00:00:00Z", "to": "2026-10-31T00:00:00Z", "needs": [{"kind":
+  "lot", "property": "scrap_rate", "role": "outcome", "sources":
+  ["ingress:mes"]}]}`;
 - contract: population, unit of analysis, outcome and denominator, the moment,
   exclusions, label maturity, and a reasonable alternative when one exists;
 - hypotheses: families and hypotheses, before any confirmatory data;
