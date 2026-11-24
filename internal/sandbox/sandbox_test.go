@@ -43,6 +43,18 @@ func runFixture(mode string, args []string) int {
 		}
 		wd, _ := os.Getwd()
 		fmt.Println("CWD=" + wd)
+	case "limits": // ENG-2279: its own RLIMIT_NPROC soft limit (Linux /proc)
+		b, _ := os.ReadFile("/proc/self/limits")
+		soft := "unknown"
+		for _, line := range strings.Split(string(b), "\n") {
+			if rest, ok := strings.CutPrefix(line, "Max processes"); ok {
+				if f := strings.Fields(rest); len(f) > 0 {
+					soft = f[0]
+				}
+			}
+		}
+		fmt.Printf("nproc=%s\n", soft)
+		_, _ = io.Copy(io.Discard, os.Stdin)
 	case "uid": // the uid it runs as
 		fmt.Printf("uid=%d\n", os.Getuid())
 	case "stall": // reads requests, never answers

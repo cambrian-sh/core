@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -273,21 +272,11 @@ func startNative(p *Policy, spec Spec, tp TierPolicy, c Command, workdir string,
 		}
 	}
 
-	// sh -c 'ulimit …; exec "$@"' sh <path> <args…>
-	var lim []string
-	if tp.MemoryMB > 0 {
-		lim = append(lim, "ulimit -d "+strconv.Itoa(tp.MemoryMB*1024))
-	}
-	if tp.CPUTimeSec > 0 {
-		lim = append(lim, "ulimit -t "+strconv.Itoa(tp.CPUTimeSec))
-	}
-	// In bwrap's fresh user namespace RLIMIT_NPROC counts only the sandbox's
-	// own processes; outside one it would count every process of the uid.
+	// sh -c 'ulimit …; exec "$@"' sh <path> <args…> (limitScript). In bwrap's
+	// fresh user namespace RLIMIT_NPROC counts only the sandbox's own
+	// processes; outside one it would count every process of the uid.
 	unprivNS := useBwrap && (!root || dropUID)
-	if n := tp.taskCeiling(); n > 0 && unprivNS {
-		lim = append(lim, "ulimit -u "+strconv.Itoa(n))
-	}
-	script := strings.Join(append(lim, `exec "$@"`), "; ")
+	script := limitScript(tp, unprivNS)
 	// ENG-688: an enforced egress allowlist. The server runs as the
 	// forwarder's child, inside the sandbox's own network namespace; the
 	// forwarder speaks the multiplex on fd 3 to this launch's proxy session.
