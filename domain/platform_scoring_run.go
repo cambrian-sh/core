@@ -57,6 +57,14 @@ type PlatformScoringRequest struct {
 	// They are staged under ctx's read predicate, and they are the only
 	// inputs anywhere in the kernel that may carry the platform-only mark.
 	HeldBack []string
+	// TrainingParts (optional) are the run-ledger entries of the snapshot's
+	// open parts: the rows the platform fits the task's baselines on before
+	// scoring them beside the model on the held-back rows (ADR-0165 U8, D6
+	// revision 7; ENG-2859). They are ordinary ledger inputs, staged under
+	// ctx's read predicate, and a platform-only entry among them is refused
+	// like a model artifact. Each input is staged as <ledger id>.<ext>, so
+	// the run tells them from the held-back parts by id.
+	TrainingParts []string
 	// Parameters are written as parameters.json beside the inputs: the
 	// scoring definition the platform took from the study, never from the
 	// agent.

@@ -61,6 +61,7 @@ func validatePlatform(req domain.PlatformScoringRequest) (domain.SandboxedRunReq
 		}
 		held[id] = true
 	}
+	named := map[string]bool{}
 	for _, id := range req.ModelArtifacts {
 		if !domain.IsLedgerID(id) {
 			return domain.SandboxedRunRequest{}, fmt.Errorf("model artifact %q is not a run-ledger id", id)
@@ -68,10 +69,22 @@ func validatePlatform(req domain.PlatformScoringRequest) (domain.SandboxedRunReq
 		if held[id] {
 			return domain.SandboxedRunRequest{}, fmt.Errorf("%s is named both as a model artifact and as held-back data", id)
 		}
+		named[id] = true
+	}
+	// Training parts are ordinary ledger inputs: the stager refuses a
+	// platform-only one, so held-back data never passes as training rows.
+	for _, id := range req.TrainingParts {
+		if !domain.IsLedgerID(id) {
+			return domain.SandboxedRunRequest{}, fmt.Errorf("training part %q is not a run-ledger id", id)
+		}
+		if held[id] || named[id] {
+			return domain.SandboxedRunRequest{}, fmt.Errorf("%s is named as a training part and as a model artifact or held-back data", id)
+		}
+		named[id] = true
 	}
 	run := domain.SandboxedRunRequest{
 		Kind: domain.SandboxedRunPlatform, Label: req.Label, Module: req.Module,
-		LedgerInputs: append([]string(nil), req.ModelArtifacts...), Parameters: req.Parameters,
+		LedgerInputs: append(append([]string(nil), req.ModelArtifacts...), req.TrainingParts...), Parameters: req.Parameters,
 		Outputs: req.Outputs, Limits: req.Limits,
 	}
 	if err := validateBody(run); err != nil {

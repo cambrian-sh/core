@@ -36,6 +36,12 @@ func heldBackLedger() domain.LedgerReader {
 			Args: json.RawMessage(`{"name":"pipeline.joblib"}`), Body: []byte("JOBLIB")},
 		"led_held": {ID: "led_held", Kind: domain.LedgerDatasetPart, Tags: []string{"ops", domain.LedgerTagPlatformOnly},
 			Body: []byte("PAR1-held"), SizeBytes: 9},
+		// An open part (training rows) and a second held-back part
+		// (ENG-2859: training parts are ordinary inputs).
+		"led_open": {ID: "led_open", Kind: domain.LedgerDatasetPart, Tags: []string{"ops"},
+			Body: []byte("PAR1-open"), SizeBytes: 9},
+		"led_held2": {ID: "led_held2", Kind: domain.LedgerDatasetPart, Tags: []string{"ops", domain.LedgerTagPlatformOnly},
+			Body: []byte("PAR1-hel2"), SizeBytes: 9},
 	}, nil)
 }
 
@@ -109,6 +115,9 @@ func TestPlatform_ConstructionAndValidation(t *testing.T) {
 		"model is held back":  func(q *domain.PlatformScoringRequest) { q.ModelArtifacts = []string{"led_held"} },
 		"held back not an id": func(q *domain.PlatformScoringRequest) { q.HeldBack = []string{"/data/x.parquet"} },
 		"model not an id":     func(q *domain.PlatformScoringRequest) { q.ModelArtifacts = []string{"model.pkl"} },
+		"training not an id":  func(q *domain.PlatformScoringRequest) { q.TrainingParts = []string{"open.parquet"} },
+		"training is held":    func(q *domain.PlatformScoringRequest) { q.TrainingParts = []string{"led_held"} },
+		"training is model":   func(q *domain.PlatformScoringRequest) { q.TrainingParts = []string{"led_model"} },
 		"bad parameters":      func(q *domain.PlatformScoringRequest) { q.Parameters = json.RawMessage(`{`) },
 		"bad output type": func(q *domain.PlatformScoringRequest) {
 			q.Outputs = []domain.SandboxedOutputField{{Name: "v", Type: "blob"}}
@@ -172,6 +181,24 @@ func TestE2E_PlatformScoringRunStagesHeldBackData(t *testing.T) {
 	}
 	if left := stagedDirsUnder(t, root); len(left) != 0 {
 		t.Fatalf("the platform run left staged folders: %v", left)
+	}
+
+	// Training parts (ENG-2859) are staged beside them, named by id; a
+	// platform-only entry passed as a training part is refused.
+	outs := []domain.SandboxedOutputField{{Name: "module", Type: "string"}, {Name: "files", Type: "array"},
+		{Name: "parameters", Type: "object"}, {Name: "inputs_dir", Type: "string"}}
+	tres, terr := p.Score(ctx, domain.PlatformScoringRequest{Module: "fixture.inputs", ModelArtifacts: []string{"led_model"},
+		HeldBack: []string{"led_held"}, TrainingParts: []string{"led_open"}, Outputs: outs})
+	mustSucceed(t, tres, terr)
+	files = nil
+	_ = json.Unmarshal(tres.Outputs["files"], &files)
+	if strings.Join(files, ",") != "led_held.parquet,led_open.parquet,parameters.json,pipeline.joblib" {
+		t.Fatalf("with training parts the platform run saw %v", files)
+	}
+	xres, xerr := p.Score(ctx, domain.PlatformScoringRequest{Module: "fixture.inputs", ModelArtifacts: []string{"led_model"},
+		HeldBack: []string{"led_held"}, TrainingParts: []string{"led_held2"}, Outputs: outs})
+	if xres.Status != domain.SandboxedRunRefused || !errors.Is(xerr, domain.ErrSandboxedRunRefused) || !strings.Contains(xerr.Error(), "platform-only") {
+		t.Fatalf("a platform-only training part was staged: status %s err %v", xres.Status, xerr)
 	}
 
 	// The general run refuses the held-back part: an agent-parameterisable run
