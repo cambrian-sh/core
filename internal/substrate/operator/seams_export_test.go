@@ -188,6 +188,9 @@ func (s *Service) SetDeadLetterRetrier(r DeadLetterRetrier) { s.deadletterRetry 
 // SetDeliveryIntents sets the delivery-intent source (ENG-1657).
 func (s *Service) SetDeliveryIntents(d DeliveryIntentSource) { s.deliveryIntents = d }
 
+// SetUnknownToolCalls sets the unknown-outcome tool call source (ENG-2822).
+func (s *Service) SetUnknownToolCalls(u UnknownToolCallSource) { s.unknownToolCalls = u }
+
 // SetPythonPackages sets the sandbox Python lifecycle seam (ENG-2012).
 func (s *Service) SetPythonPackages(p PythonPackageAdmin) { s.pythonPackages = p }
 

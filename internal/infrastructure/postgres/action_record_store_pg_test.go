@@ -116,3 +116,78 @@ func TestPg_DurableIdempotency_FailedCallRetriesThroughReconciling(t *testing.T)
 		t.Fatalf("%d change events for the action; want 6, one per state entered", events)
 	}
 }
+
+// ENG-2822: the unknown-outcome listing and a person's resolution over the
+// real table. Listed: ambiguous / reconciling with an outcome-unknown error,
+// and dispatched before the kernel started. Not listed: a known failure, a
+// dispatched record written since (may be in flight), a declared action, a
+// subtask result.
+func TestPg_UnknownOutcomesListedAndResolved(t *testing.T) {
+	st, ctx := newActionRecordStore(t)
+	unknown := domain.OutcomeUnknownPrefix + "mcp:erp/post was sent but no answer came back"
+	put := func(key, tool string, to ...domain.ActionState) {
+		t.Helper()
+		if _, _, err := st.Record(ctx, domain.DurableAction{Key: key, Tool: tool, State: domain.ActionStateApproved, ArgsHash: "h"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range to {
+			msg := ""
+			if s == domain.ActionStateAmbiguous {
+				msg = unknown
+				if key == "pgact-known" {
+					msg = "invalid params"
+				}
+			}
+			if _, err := st.Advance(ctx, key, s, domain.ActionUpdate{Error: msg}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	put("pgact-amb", "mcp:erp/post", domain.ActionStateDispatched, domain.ActionStateAmbiguous)
+	put("pgact-crash", "mcp:erp/post", domain.ActionStateDispatched)
+	put("pgact-known", "mcp:erp/post", domain.ActionStateDispatched, domain.ActionStateAmbiguous)
+	put("pgact-l4", domain.DeclaredActionToolPrefix+"erp.expedite/write", domain.ActionStateDispatched)
+	put("pgact-sub", domain.SubtaskToolName, domain.ActionStateDispatched)
+	// The database clock decides updated_at; take "kernel start" from it.
+	var since time.Time
+	if err := st.pool.QueryRow(ctx, `SELECT now() + interval '1 second'`).Scan(&since); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	put("pgact-live", "mcp:erp/post", domain.ActionStateDispatched)
+
+	got, err := st.ListUnknownOutcomes(ctx, since, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, r := range got {
+		if len(r.Key) > 6 && r.Key[:6] == "pgact-" {
+			keys = append(keys, r.Key)
+		}
+	}
+	if len(keys) != 2 || keys[0] != "pgact-amb" || keys[1] != "pgact-crash" {
+		t.Fatalf("listed %v", keys)
+	}
+
+	u := domain.NewUnknownToolCalls(st, since)
+	if rec, err := u.Resolve(ctx, "pgact-amb", domain.ActionResolveRetry, "nothing in the ERP"); err != nil || rec.State != domain.ActionStateReconciling {
+		t.Fatalf("retry: %+v %v", rec, err)
+	}
+	if rec, err := u.Resolve(ctx, "pgact-crash", domain.ActionResolveTookEffect, "the order is there"); err != nil || rec.State != domain.ActionStateAccepted || rec.Result == nil {
+		t.Fatalf("took_effect: %+v %v", rec, err)
+	}
+	if _, err := u.Resolve(ctx, "pgact-live", domain.ActionResolveTookEffect, "x"); !errors.Is(err, domain.ErrActionMaybeInFlight) {
+		t.Fatalf("live: %v", err)
+	}
+	if left, _ := st.ListUnknownOutcomes(ctx, since, 0); func() bool {
+		for _, r := range left {
+			if len(r.Key) > 6 && r.Key[:6] == "pgact-" {
+				return true
+			}
+		}
+		return false
+	}() {
+		t.Fatalf("left after resolving: %+v", left)
+	}
+}

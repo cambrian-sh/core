@@ -193,3 +193,47 @@ func (s *PgActionRecordStore) Get(ctx context.Context, key string) (domain.Durab
 	}
 	return r, nil
 }
+
+var (
+	_ domain.UnknownOutcomeStore = (*PgActionRecordStore)(nil)
+	_ domain.ActionRecordClock   = (*PgActionRecordStore)(nil)
+)
+
+// Now is the database's clock, which stamps updated_at (ENG-2822).
+func (s *PgActionRecordStore) Now(ctx context.Context) (time.Time, error) {
+	var t time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT now()`).Scan(&t); err != nil {
+		return time.Time{}, fmt.Errorf("action records: read the database clock: %w", err)
+	}
+	return t, nil
+}
+
+// ListUnknownOutcomes lists the generic tool calls whose outcome is unknown
+// (domain.UnknownOutcome; ENG-2822): ambiguous or reconciling with an
+// outcome-unknown error, or dispatched and last written before since. Declared
+// actions and subtask results are left out. Least recently updated first.
+func (s *PgActionRecordStore) ListUnknownOutcomes(ctx context.Context, since time.Time, limit int) ([]domain.DurableAction, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+actionRecordCols+` FROM action_records
+		WHERE tool NOT LIKE $1 AND tool <> $2
+		  AND ((state IN ('ambiguous','reconciling') AND starts_with(error, $3))
+		       OR (state = 'dispatched' AND updated_at < $4))
+		ORDER BY updated_at, key
+		LIMIT $5`,
+		domain.DeclaredActionToolPrefix+"%", domain.SubtaskToolName, domain.OutcomeUnknownPrefix, since, limit)
+	if err != nil {
+		return nil, fmt.Errorf("action records: list unknown outcomes: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.DurableAction
+	for rows.Next() {
+		r, err := scanActionRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

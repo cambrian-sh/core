@@ -144,7 +144,10 @@ type kernelBuild struct {
 	chatTurns       *corechat.TurnService
 	turnDelegations *subnetwork.TurnDelegations
 	deliveryIntents *ingress.DeliveryService
-	consentBridge   *ingress.ConsentBridge
+	// unknownToolCalls lists and resolves unknown-outcome tool calls over the
+	// durable action record (ENG-2822); nil without one.
+	unknownToolCalls *domain.UnknownToolCalls
+	consentBridge    *ingress.ConsentBridge
 	// agent-plane server
 	cambrianServer     *subnetwork.Server
 	watchMetricsReader domain.WatchMetricsReader
@@ -319,6 +322,7 @@ func (b *kernelBuild) kernel(lis net.Listener) *Kernel {
 		StreamRegistry:      streamRegistry,
 		DeadLetterRetrier:   b.deadLetterRetrier,
 		DeliveryIntents:     b.deliveryIntents,
+		UnknownToolCalls:    b.unknownToolCalls,
 		PythonPackages:      pythonPackageAdminOrNil(b.pyAdmin),
 		Principals:          idStores.registry,
 		Authenticator:       authenticator,

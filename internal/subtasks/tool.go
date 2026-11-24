@@ -52,7 +52,7 @@ import (
 
 // ToolName is the kernel tool's name (reserved: a registry tool of the same name
 // is never reached).
-const ToolName = "run_subtasks"
+const ToolName = domain.SubtaskToolName
 
 // Statuses (ADR-0150 D2 result shape).
 const (

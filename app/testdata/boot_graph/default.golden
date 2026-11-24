@@ -41,6 +41,7 @@ PrincipalSchedules: nil
 StreamRegistry: *app.streamRegistryHolder
 DeadLetterRetrier: *app.deadLetterRetrierHolder
 DeliveryIntents: *ingress.DeliveryService
+UnknownToolCalls: *domain.UnknownToolCalls
 PythonPackages: *pypackages.Admin
 Principals: *identity.PgRegistry
 Authenticator: *identity.Chain

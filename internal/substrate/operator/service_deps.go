@@ -115,6 +115,9 @@ type Options struct {
 	// DeliveryIntents lists and resolves the two-phase delivery journal's intents
 	// (ENG-1657; ingress.DeliveryService with a journal). nil ⇒ Unimplemented.
 	DeliveryIntents DeliveryIntentSource
+	// UnknownToolCalls lists and resolves tool calls whose outcome is unknown
+	// (ENG-2822; domain.UnknownToolCalls). nil ⇒ Unimplemented.
+	UnknownToolCalls UnknownToolCallSource
 	// PythonPackages is the sandbox Python lifecycle: list, remove, retry,
 	// prune (contract 0119, ENG-2012; pypackages.Admin). nil ⇒ Unimplemented.
 	PythonPackages PythonPackageAdmin
@@ -231,6 +234,7 @@ func New(d Deps, o Options) (*Service, error) {
 	s.deadletters = o.DeadLetters
 	s.deadletterRetry = o.DeadLetterRetrier
 	s.deliveryIntents = o.DeliveryIntents
+	s.unknownToolCalls = o.UnknownToolCalls
 	s.pythonPackages = o.PythonPackages
 	s.watchMetrics, s.watchBacktest = o.WatchMetrics, o.WatchBacktester
 	s.streams, s.watchFires, s.planeBudget = o.Streams, o.WatchFires, o.PlaneBudget

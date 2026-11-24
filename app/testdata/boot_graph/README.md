@@ -104,3 +104,6 @@ History of golden updates:
   goldens) — the kernel's configured outbound identifier guard (nil when off), now built before
   plugin Build so a plugin's own outbound path (a study's data request) and the tool executor run
   the same guard.
+- ENG-2822: `+ UnknownToolCalls: *domain.UnknownToolCalls` (Kernel, both goldens) — lists and
+  resolves tool calls whose outcome is unknown over the durable action record, for the operator
+  plane (ListUnknownToolCalls / ResolveUnknownToolCall).

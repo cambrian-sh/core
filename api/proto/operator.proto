@@ -786,6 +786,13 @@ service OperatorConsole {
   // ("confirm" it arrived, or "resend" once). Capability "delivery-intents".
   rpc ListDeliveryIntents(ListDeliveryIntentsOpRequest) returns (ListDeliveryIntentsOpResponse);
   rpc ResolveDeliveryIntent(ResolveDeliveryIntentOpRequest) returns (CommandAck);
+  // Contract 0121 (ENG-2822): tool calls whose outcome is unknown (sent with no
+  // answer, or left dispatched by a stopped kernel; ENG-812, ADR-0169 D5/D10)
+  // — list them and resolve one: "took_effect", "no_effect" (closed, never
+  // sent) or "retry" (sent once more under the same action key). Capability
+  // "unknown-tool-calls".
+  rpc ListUnknownToolCalls(ListUnknownToolCallsOpRequest) returns (ListUnknownToolCallsOpResponse);
+  rpc ResolveUnknownToolCall(ResolveUnknownToolCallOpRequest) returns (CommandAck);
   // Contract 0119 (ENG-2012, ADR-0157 D7.10/D7.12 stage P5): the sandbox Python
   // lifecycle. ListPythonPackages lists the per-agent package records with their
   // audit trail, the env's generations with sizes and the last GC run
@@ -2837,6 +2844,45 @@ message ResolveDeliveryIntentOpRequest {
   // "confirm" (it arrived: ambiguous → confirmed) or "resend" (send once more,
   // same txn id; sent → confirmed, a permanent refusal → failed, else it stays
   // ambiguous and the error is returned).
+  string action = 4;
+}
+
+// Contract 0121 (ENG-2822): one tool call whose outcome is unknown. The
+// action record's identifiers, state and error — never the arguments, only
+// their hash.
+message UnknownToolCallOp {
+  string key = 1;
+  string tool = 2;
+  string run_id = 3;
+  int32 step_index = 4;
+  string principal = 5;
+  string session_id = 6;
+  string args_hash = 7;
+  // dispatched (left by a stopped kernel) | ambiguous | reconciling
+  string state = 8;
+  string error = 9;
+  int64 created_at_unix_ms = 10;
+  int64 updated_at_unix_ms = 11;
+}
+
+message ListUnknownToolCallsOpRequest {
+  // 0 = 100; capped at 1000.
+  int32 limit = 1;
+}
+
+message ListUnknownToolCallsOpResponse {
+  repeated UnknownToolCallOp calls = 1;
+}
+
+message ResolveUnknownToolCallOpRequest {
+  string command_id = 1;
+  // Required: what the person checked. Kept on the action record.
+  string reason = 2;
+  string key = 3;
+  // "took_effect" (it happened: accepted; a retry is answered with this),
+  // "no_effect" (it did not and must not be sent: failed; a retry is
+  // refused) or "retry" (it did not: the next identical call is sent once
+  // more under the same action key).
   string action = 4;
 }
 

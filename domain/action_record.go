@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 )
@@ -272,3 +273,28 @@ func cloneResponse(r *ToolCallResponse) *ToolCallResponse {
 	c.ResultJSON = append([]byte(nil), r.ResultJSON...)
 	return &c
 }
+
+// ListUnknownOutcomes lists the generic tool calls whose outcome is unknown
+// (UnknownOutcome; ENG-2822), least recently updated first.
+func (m *MemActionRecordStore) ListUnknownOutcomes(_ context.Context, since time.Time, limit int) ([]DurableAction, error) {
+	m.mu.Lock()
+	var out []DurableAction
+	for _, r := range m.recs {
+		if UnknownOutcome(r, since) {
+			out = append(out, cloneActionRecord(r))
+		}
+	}
+	m.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].UpdatedAt.Before(out[j].UpdatedAt)
+		}
+		return out[i].Key < out[j].Key
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+var _ UnknownOutcomeStore = (*MemActionRecordStore)(nil)

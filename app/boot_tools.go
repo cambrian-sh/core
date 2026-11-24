@@ -341,6 +341,14 @@ func (b *kernelBuild) buildToolExecutor() error {
 	// by the plan-step idempotency cache and the subtask registry (ENG-1428). Built
 	// before the executor: the idempotency cache is one of its constructor controls.
 	actionRecords := buildActionRecordStore(ctx, vec.Pool())
+	// ENG-2822: a person resolves the calls whose outcome is unknown. Built
+	// before the executor, so "now" is earlier than any call this kernel sends:
+	// a record left dispatched before it was left by a stopped kernel.
+	kernelStart, err := domain.KernelStartFor(ctx, actionRecords, time.Now())
+	if err != nil {
+		slog.WarnContext(ctx, "ENG-2822: the action record's clock is unreadable; the kernel start is taken from the local clock", "err", err)
+	}
+	b.unknownToolCalls = domain.NewUnknownToolCalls(actionRecords, kernelStart)
 	// AGENTS.md §2.3 (T-20261113-domain-toolexecutor-has-no-constructor-its): the
 	// tool reference monitor's security controls are constructor-injected —
 	// Registry, Grants and Authz are required (authorizer is AllowAllAuthorizer{}

@@ -184,6 +184,10 @@ type Kernel struct {
 	// DeliveryIntents is the ADR-0090 D8.1 delivery service with its journal, which
 	// the operator plane lists and resolves (ENG-1657); nil without the chat lane.
 	DeliveryIntents *ingress.DeliveryService
+	// UnknownToolCalls lists and resolves the tool calls whose outcome is
+	// unknown (ENG-2822) on the operator plane; nil without a durable action
+	// record.
+	UnknownToolCalls *domain.UnknownToolCalls
 	// PythonPackages is the operator seam of the sandbox Python lifecycle
 	// (ADR-0157 D7.10/D7.12, P5): list packages and generations, remove a
 	// runtime package, retry an agent's install, prune the env; nil when the

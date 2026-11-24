@@ -707,6 +707,12 @@ func composeOperator(ctx context.Context, k *Kernel, operatorFeed *operator.Spoo
 		o.DeliveryIntents = k.DeliveryIntents
 		operatorCaps = append(operatorCaps, "delivery-intents")
 	}
+	// ENG-2822: tool calls whose outcome is unknown are listed and resolved
+	// (took_effect / no_effect / retry) where the durable action record runs.
+	if k.UnknownToolCalls != nil {
+		o.UnknownToolCalls = k.UnknownToolCalls
+		operatorCaps = append(operatorCaps, "unknown-tool-calls")
+	}
 	// ENG-2012 (ADR-0157 D7.10/D7.12, P5): the sandbox Python lifecycle where the
 	// managed env and the package service run.
 	if k.PythonPackages != nil {
@@ -962,7 +968,12 @@ func composeOperator(ctx context.Context, k *Kernel, operatorFeed *operator.Spoo
 	// (+ ActionMandateOp, MandateParameterOp) - a person grants or changes a
 	// bounded standing authorization; an agent is refused. StandingApprovalOp
 	// carries the mandate (field 16). Capability "standing-mandates".
-	d.KernelVersion, d.ContractVersion, d.Capabilities = KernelVersion, "0120", operatorCaps
+	// 0121 (2026-11-24, additive; ENG-2822): ListUnknownToolCalls (+
+	// UnknownToolCallOp) - tool calls whose outcome is unknown, identifiers,
+	// state and error, never the arguments - and ResolveUnknownToolCall
+	// (command_id + reason; "took_effect", "no_effect" or "retry"), capability
+	// "unknown-tool-calls".
+	d.KernelVersion, d.ContractVersion, d.Capabilities = KernelVersion, "0121", operatorCaps
 	// ADR-0089: plugin identity rides the same handshake. Reported for EVERY
 	// declared plugin, registered or not — the console needs to distinguish "this
 	// deployment has no such plugin" from "it declined to register".

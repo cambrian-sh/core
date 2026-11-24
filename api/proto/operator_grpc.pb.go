@@ -130,6 +130,8 @@ const (
 	OperatorConsole_RetryWatchDeadLetter_FullMethodName      = "/cambrian.OperatorConsole/RetryWatchDeadLetter"
 	OperatorConsole_ListDeliveryIntents_FullMethodName       = "/cambrian.OperatorConsole/ListDeliveryIntents"
 	OperatorConsole_ResolveDeliveryIntent_FullMethodName     = "/cambrian.OperatorConsole/ResolveDeliveryIntent"
+	OperatorConsole_ListUnknownToolCalls_FullMethodName      = "/cambrian.OperatorConsole/ListUnknownToolCalls"
+	OperatorConsole_ResolveUnknownToolCall_FullMethodName    = "/cambrian.OperatorConsole/ResolveUnknownToolCall"
 	OperatorConsole_ListPythonPackages_FullMethodName        = "/cambrian.OperatorConsole/ListPythonPackages"
 	OperatorConsole_RemovePythonPackage_FullMethodName       = "/cambrian.OperatorConsole/RemovePythonPackage"
 	OperatorConsole_RetryPythonPackageInstall_FullMethodName = "/cambrian.OperatorConsole/RetryPythonPackageInstall"
@@ -872,6 +874,13 @@ type OperatorConsoleClient interface {
 	// ("confirm" it arrived, or "resend" once). Capability "delivery-intents".
 	ListDeliveryIntents(ctx context.Context, in *ListDeliveryIntentsOpRequest, opts ...grpc.CallOption) (*ListDeliveryIntentsOpResponse, error)
 	ResolveDeliveryIntent(ctx context.Context, in *ResolveDeliveryIntentOpRequest, opts ...grpc.CallOption) (*CommandAck, error)
+	// Contract 0121 (ENG-2822): tool calls whose outcome is unknown (sent with no
+	// answer, or left dispatched by a stopped kernel; ENG-812, ADR-0169 D5/D10)
+	// — list them and resolve one: "took_effect", "no_effect" (closed, never
+	// sent) or "retry" (sent once more under the same action key). Capability
+	// "unknown-tool-calls".
+	ListUnknownToolCalls(ctx context.Context, in *ListUnknownToolCallsOpRequest, opts ...grpc.CallOption) (*ListUnknownToolCallsOpResponse, error)
+	ResolveUnknownToolCall(ctx context.Context, in *ResolveUnknownToolCallOpRequest, opts ...grpc.CallOption) (*CommandAck, error)
 	// Contract 0119 (ENG-2012, ADR-0157 D7.10/D7.12 stage P5): the sandbox Python
 	// lifecycle. ListPythonPackages lists the per-agent package records with their
 	// audit trail, the env's generations with sizes and the last GC run
@@ -2167,6 +2176,26 @@ func (c *operatorConsoleClient) ResolveDeliveryIntent(ctx context.Context, in *R
 	return out, nil
 }
 
+func (c *operatorConsoleClient) ListUnknownToolCalls(ctx context.Context, in *ListUnknownToolCallsOpRequest, opts ...grpc.CallOption) (*ListUnknownToolCallsOpResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListUnknownToolCallsOpResponse)
+	err := c.cc.Invoke(ctx, OperatorConsole_ListUnknownToolCalls_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *operatorConsoleClient) ResolveUnknownToolCall(ctx context.Context, in *ResolveUnknownToolCallOpRequest, opts ...grpc.CallOption) (*CommandAck, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CommandAck)
+	err := c.cc.Invoke(ctx, OperatorConsole_ResolveUnknownToolCall_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *operatorConsoleClient) ListPythonPackages(ctx context.Context, in *ListPythonPackagesOpRequest, opts ...grpc.CallOption) (*ListPythonPackagesOpResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListPythonPackagesOpResponse)
@@ -3168,6 +3197,13 @@ type OperatorConsoleServer interface {
 	// ("confirm" it arrived, or "resend" once). Capability "delivery-intents".
 	ListDeliveryIntents(context.Context, *ListDeliveryIntentsOpRequest) (*ListDeliveryIntentsOpResponse, error)
 	ResolveDeliveryIntent(context.Context, *ResolveDeliveryIntentOpRequest) (*CommandAck, error)
+	// Contract 0121 (ENG-2822): tool calls whose outcome is unknown (sent with no
+	// answer, or left dispatched by a stopped kernel; ENG-812, ADR-0169 D5/D10)
+	// — list them and resolve one: "took_effect", "no_effect" (closed, never
+	// sent) or "retry" (sent once more under the same action key). Capability
+	// "unknown-tool-calls".
+	ListUnknownToolCalls(context.Context, *ListUnknownToolCallsOpRequest) (*ListUnknownToolCallsOpResponse, error)
+	ResolveUnknownToolCall(context.Context, *ResolveUnknownToolCallOpRequest) (*CommandAck, error)
 	// Contract 0119 (ENG-2012, ADR-0157 D7.10/D7.12 stage P5): the sandbox Python
 	// lifecycle. ListPythonPackages lists the per-agent package records with their
 	// audit trail, the env's generations with sizes and the last GC run
@@ -3649,6 +3685,12 @@ func (UnimplementedOperatorConsoleServer) ListDeliveryIntents(context.Context, *
 }
 func (UnimplementedOperatorConsoleServer) ResolveDeliveryIntent(context.Context, *ResolveDeliveryIntentOpRequest) (*CommandAck, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveDeliveryIntent not implemented")
+}
+func (UnimplementedOperatorConsoleServer) ListUnknownToolCalls(context.Context, *ListUnknownToolCallsOpRequest) (*ListUnknownToolCallsOpResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListUnknownToolCalls not implemented")
+}
+func (UnimplementedOperatorConsoleServer) ResolveUnknownToolCall(context.Context, *ResolveUnknownToolCallOpRequest) (*CommandAck, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveUnknownToolCall not implemented")
 }
 func (UnimplementedOperatorConsoleServer) ListPythonPackages(context.Context, *ListPythonPackagesOpRequest) (*ListPythonPackagesOpResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPythonPackages not implemented")
@@ -5728,6 +5770,42 @@ func _OperatorConsole_ResolveDeliveryIntent_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _OperatorConsole_ListUnknownToolCalls_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListUnknownToolCallsOpRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OperatorConsoleServer).ListUnknownToolCalls(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OperatorConsole_ListUnknownToolCalls_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OperatorConsoleServer).ListUnknownToolCalls(ctx, req.(*ListUnknownToolCallsOpRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _OperatorConsole_ResolveUnknownToolCall_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveUnknownToolCallOpRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OperatorConsoleServer).ResolveUnknownToolCall(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OperatorConsole_ResolveUnknownToolCall_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OperatorConsoleServer).ResolveUnknownToolCall(ctx, req.(*ResolveUnknownToolCallOpRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _OperatorConsole_ListPythonPackages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListPythonPackagesOpRequest)
 	if err := dec(in); err != nil {
@@ -6684,6 +6762,14 @@ var OperatorConsole_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveDeliveryIntent",
 			Handler:    _OperatorConsole_ResolveDeliveryIntent_Handler,
+		},
+		{
+			MethodName: "ListUnknownToolCalls",
+			Handler:    _OperatorConsole_ListUnknownToolCalls_Handler,
+		},
+		{
+			MethodName: "ResolveUnknownToolCall",
+			Handler:    _OperatorConsole_ResolveUnknownToolCall_Handler,
 		},
 		{
 			MethodName: "ListPythonPackages",

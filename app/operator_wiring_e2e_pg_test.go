@@ -128,7 +128,7 @@ func legacyOperatorWiring(k *Kernel, feed *operator.Spool, proj *operator.Projec
 	add("forget", k.Server.Forgetter)
 	add("logs", when(k.Logs != nil, k.Logs))
 	add("kernelVersion", KernelVersion)
-	add("contractVersion", "0120")
+	add("contractVersion", "0121")
 	add("plugins", pluginHandshake(k.PluginStatuses))
 	addType("sessionOps", operator.SessionOpsFuncs{})
 	addType("planSubmitter", when(k.SessionMgr != nil && k.Server != nil, planSubmitter{}))
@@ -139,6 +139,8 @@ func legacyOperatorWiring(k *Kernel, feed *operator.Spool, proj *operator.Projec
 	add("deliveryIntents", when(k.DeliveryIntents != nil, k.DeliveryIntents))
 	// ENG-2012: the sandbox Python lifecycle seam (nil without the managed env).
 	add("pythonPackages", when(k.PythonPackages != nil, k.PythonPackages))
+	// ENG-2822: the unknown-outcome tool call resolver (nil without the action record).
+	add("unknownToolCalls", when(k.UnknownToolCalls != nil, k.UnknownToolCalls))
 	return w
 }
 

@@ -113,7 +113,20 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 		}
 		if e, ok := c.unknown[key]; ok {
 			c.mu.Unlock()
-			return e.resp, true, nil
+			// ENG-2822: with a durable record, the record decides — a person
+			// may have resolved the call since (on the operator plane, which
+			// writes only the record). Without one, or when it cannot be read,
+			// the hold stands.
+			if c.durable == nil {
+				return e.resp, true, nil
+			}
+			if resp, held := c.heldByRecord(ctx, key, e.resp); held {
+				return resp, true, nil
+			}
+			c.mu.Lock()
+			delete(c.unknown, key)
+			c.mu.Unlock()
+			continue
 		}
 		wait, inFlight := c.busy[key]
 		if !inFlight {
@@ -142,12 +155,32 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 			if err == nil && rec.Result != nil && rec.State.ReusesResult() {
 				release(*rec.Result, true)
 				return *rec.Result, true, nil
-			} else if err == nil && (rec.State == ActionStateAmbiguous || rec.State == ActionStateReconciling) && outcomeUnknownText(rec.Error) {
+			} else if err == nil && rec.State == ActionStateDispatched && !resumableRecord(rec.Tool) {
+				// ENG-2822: dispatched with no outcome recorded, and this cache
+				// is not running it (it holds the key now): the kernel stopped
+				// while the call was in flight, or the outcome write failed. It
+				// may have taken effect, so it is outcome unknown — recorded as
+				// ambiguous and not sent again until a person resolves it.
+				msg := (&OutcomeUnknownError{Tool: rec.Tool, Cause: errDispatchedNoOutcome}).Error()
+				if _, aerr := c.durable.Advance(context.WithoutCancel(ctx), key, ActionStateAmbiguous, ActionUpdate{Error: msg}); aerr != nil {
+					slog.WarnContext(ctx, "ADR-0154: dispatched action record not marked ambiguous", "key", key, "err", aerr)
+				}
+				release(ToolCallResponse{Error: msg, OutcomeUnknown: true}, false)
+				return NotRunAgainResponse(msg), true, nil
+			} else if err == nil && heldRecord(rec) && outcomeUnknownText(rec.Error) {
 				// ENG-812: sent before with no answer (from before a restart):
 				// not sent again until someone reconciles it.
 				resp := ToolCallResponse{Error: rec.Error, OutcomeUnknown: true}
 				release(resp, false)
 				return NotRunAgainResponse(rec.Error), true, nil
+			} else if err == nil && heldRecord(rec) {
+				// ENG-2822: a person checked the target and closed it as not done.
+				resp := closedNotDoneResponse(rec.Error)
+				c.mu.Lock()
+				c.unknown[key] = idemEntry{resp: resp, at: c.now()}
+				c.mu.Unlock()
+				release(ToolCallResponse{}, false)
+				return resp, true, nil
 			} else if err != nil && !errors.Is(err, ErrActionRecordNotFound) {
 				slog.WarnContext(ctx, "ADR-0154: action record unreadable; the call runs without its durable record", "key", key, "err", err)
 			}
@@ -192,6 +225,26 @@ func (c *IdempotencyCache) BeginAction(ctx context.Context, meta DurableAction) 
 			return ToolCallResponse{Error: "cancelled while an identical call was in flight: " + ctx.Err().Error()}, true, nil
 		}
 	}
+}
+
+// errDispatchedNoOutcome is why a record found dispatched is outcome unknown.
+var errDispatchedNoOutcome = errors.New("it was dispatched and no outcome was recorded; the kernel may have stopped while it was in flight")
+
+// heldByRecord answers a call this cache holds from the durable record: still
+// held — outcome unknown (the in-memory answer), or closed as not done by a
+// person (their answer) — or released (held=false): a person said it took
+// effect or allowed a retry since. An unreadable record keeps the hold.
+func (c *IdempotencyCache) heldByRecord(ctx context.Context, key string, inMemory ToolCallResponse) (ToolCallResponse, bool) {
+	rec, err := c.durable.Get(ctx, key)
+	switch {
+	case err != nil:
+		return inMemory, true
+	case !heldRecord(rec):
+		return ToolCallResponse{}, false
+	case rec.State == ActionStateFailed:
+		return closedNotDoneResponse(rec.Error), true
+	}
+	return inMemory, true
 }
 
 // redispatch moves key's record to dispatched before the call runs. A record
