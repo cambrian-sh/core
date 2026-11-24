@@ -67,7 +67,7 @@ func TestAcquireKernelLLMToken_ReleaseOutlivesTheCallerContext(t *testing.T) {
 // released or unknown lease, or no gateway, reports ok=false.
 func TestKernelLeaseUsage_ReadsTheLiveLease(t *testing.T) {
 	gw := subnetwork.NewLLMGateway(config.DefaultConfig().Execution, llm.NewSpendMeter(0, nil, nil))
-	tok, release, err := acquireKernelLLMToken(context.Background(), gw, "study-designer", 1024, time.Minute)
+	tok, release, err := acquireKernelLLMToken(context.Background(), gw, "plugin-agent", 1024, time.Minute)
 	if err != nil || tok == "" {
 		t.Fatalf("acquire: tok=%q err=%v", tok, err)
 	}

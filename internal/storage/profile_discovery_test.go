@@ -147,8 +147,7 @@ func TestDiscover_ShippedProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"assistant": false, "researcher": false, "data-analyst": false, "operations": false,
-		"study-designer": false}
+	want := map[string]bool{"assistant": false, "researcher": false, "data-analyst": false, "operations": false}
 	for _, da := range got {
 		if da.Agent.ID == "worker_agent" {
 			t.Error("worker_agent.py registered as an agent")

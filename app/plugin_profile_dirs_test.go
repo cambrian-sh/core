@@ -131,6 +131,13 @@ func writePluginFolders(t *testing.T) (profiles, skills string) {
 // over a fresh store for a plugin set, as the kernel boot does.
 func bootAgents(t *testing.T, agentsDir string, plugins []Plugin) (*kernelBuild, *storage.BBoltAdapter) {
 	t.Helper()
+	return bootAgentsWith(t, agentsDir, plugins, nil)
+}
+
+// bootAgentsWith is bootAgents with a change to the kernel config first (nil:
+// none), e.g. the composed-worker runtime switched on.
+func bootAgentsWith(t *testing.T, agentsDir string, plugins []Plugin, mut func(*config.Config)) (*kernelBuild, *storage.BBoltAdapter) {
+	t.Helper()
 	composed, err := applyPlugins(Options{Plugins: plugins})
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +149,9 @@ func bootAgents(t *testing.T, agentsDir string, plugins []Plugin) (*kernelBuild,
 	t.Cleanup(func() { store.Close() })
 	cfg := &config.Config{}
 	cfg.Metabolism.AgentsDir = agentsDir
+	if mut != nil {
+		mut(cfg)
+	}
 	addPluginAgentReadPaths(cfg, composed)
 	b := &kernelBuild{ctx: context.Background(), cfg: cfg, composed: composed, reg: kernel.NewAgentRepoDecorator(store)}
 	b.registerAgents()

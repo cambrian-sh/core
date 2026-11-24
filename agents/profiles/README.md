@@ -24,7 +24,6 @@ covers its procedure, a skill. Do not write an agent.
 | [`researcher`](researcher.yaml) | Web research with citations | `web-research`, `summarise` | web-search, fetch, pdf-reader, markitdown, filesystem reads, time |
 | [`data-analyst`](data-analyst.yaml) | Data analysis and charts in a sandbox | `exploratory-analysis`, `chart-report` | `run_python` (kernel tool), filesystem reads + `write_file`, sqlite |
 | [`operations`](operations.yaml) | Operational objects now or as of a past date; propose rules, monitors and actions for a person to approve | `operations-proposals` | `list_objects`, `get_object`, `evaluate_rule`, `propose_rule`, `propose_monitor`, `propose_action`, `get_action`, `cancel_action` (premium plugin tools offered to internal agents, ADR-0126 D14; on a deployment without them the entries grant nothing) |
-| [`study-designer`](study-designer.yaml) | Answer a question with a study designed from the fixed blocks (ADR-0167 D1): pick blocks, a declared method and a fitting validation, start it, fill its contract, hypotheses and result draft | `study-design` | `study_blocks`, `check_study_design`, `design_study`, `get_study_record`, `get_study_run`, `get_proposals`, `list_objects`, `get_object` (premium plugin tools, ADR-0126 D14) |
 
 File organising is part of `assistant`, not a separate agent (decision 2026-11-06,
 `T-20261106-no-shipped-agent-profile-can-organise-files-or`): under the agent-stack-v2
@@ -188,7 +187,8 @@ Ticket `T-20261105-agent-stack-v2-worker-agent-runtime-plus`, part B.
      launched `--profile <absolute path>`, and never get system status. A name already
      taken is skipped with an ERROR naming the file that holds it. Without the plugin
      neither the profile nor its skills exist. Core ships no profile whose tools exist only
-     in a plugin; the study reviewer ships with the premium plugin that publishes its tools.
+     in a plugin; the study designer and the study reviewer ship with the premium plugin that
+     publishes their tools.
 2. **Tools are enforced as grants plus a ceiling** (`app/profile_agents.go`,
    `domain/tool_ceiling.go`).
    - Grants: each profile's globs are expanded against the tool registry into its
