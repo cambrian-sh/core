@@ -31,7 +31,8 @@ import (
 // `claude mcp add` against a booting kernel must reach a live endpoint, not a
 // timeout.
 func startMCPEndpoint(cfg *config.Config, surface domain.PublishedToolSurface,
-	authorizer domain.Authorizer, identity domain.IdentityResolver, principals domain.PrincipalRegistry) (*http.Server, error) {
+	authorizer domain.Authorizer, identity domain.IdentityResolver, principals domain.PrincipalRegistry,
+	ledger domain.LedgerWriter) (*http.Server, error) {
 	m := cfg.Server.MCP
 	if !m.Enabled {
 		return nil, nil
@@ -69,6 +70,12 @@ func startMCPEndpoint(cfg *config.Config, surface domain.PublishedToolSurface,
 		},
 		// ADR-0142 D3: lifecycle (suspension) of bound persons and worker owners.
 		Principals: principals,
+		// ENG-2714 (ADR-0161 D10, ADR-0165 D5): a call that read the object
+		// tables is recorded on the run ledger with its read citations, so the
+		// citation observers (premium's exposure watch) hear an external agent's
+		// reads too. Late-bound: the ledger is built with the tool plane, after
+		// this endpoint is already serving.
+		Ledger: ledger,
 		// D12: the server-instructions text every client receives at initialize.
 		Instructions: mcpserve.CoreInstructions,
 		// The same constant as the operator handshake (see Deps.KernelVersion in composeOperator), so the

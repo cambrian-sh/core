@@ -22,7 +22,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -133,6 +135,15 @@ type Options struct {
 	// initialize.
 	ServerName    string
 	ServerVersion string
+	// Ledger is the kernel's run-ledger writer (ADR-0145 D1). A call whose
+	// handler read the object tables is recorded on it with the reads it cited
+	// (ADR-0161 D10), so the ledger's citation observers — premium's exposure
+	// watch, ADR-0165 D5 — hear an external agent's reads of held-back data
+	// exactly as they hear an in-kernel agent's (ENG-2714). Calls that cited
+	// nothing are not recorded: the endpoint's own audit is the receipt
+	// (ADR-0126 D6). nil ⇒ nothing is recorded (ledger off or not wired);
+	// domain.ErrRunLedgerUnavailable from a late-bound writer means the same.
+	Ledger domain.LedgerWriter
 	// Instructions is the D12 server-instructions text returned at initialize —
 	// when to search vs ask, what the [n] markers mean. Tools that are listed
 	// but never called are the observed failure mode of memory MCP servers;
@@ -201,7 +212,7 @@ func newServer(opts Options) (*mcpsdk.Server, error) {
 		// carries a hand-authored JSON Schema rather than a Go input type, and
 		// the generic form infers the schema from a type parameter we do not
 		// have.
-		srv.AddTool(tool, invoke(entry))
+		srv.AddTool(tool, invoke(entry, opts.Ledger))
 		effects[entry.Tool.Name] = entry.Tool.Effects
 		machineOnly[entry.Tool.Name] = entry.Tool.MachineOnly
 	}
@@ -278,7 +289,7 @@ func sdkTool(t domain.PublishedTool) (*mcpsdk.Tool, error) {
 
 // invoke wraps one published handler as an SDK tool handler: authorize the
 // declared effects, then run, then map the result.
-func invoke(entry domain.PublishedToolEntry) mcpsdk.ToolHandler {
+func invoke(entry domain.PublishedToolEntry, ledger domain.LedgerWriter) mcpsdk.ToolHandler {
 	return func(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 		// ADR-0127 D3: a machine-only tool refuses every non-machine principal
 		// at the call side too — a client may call a tool it was never shown.
@@ -317,7 +328,13 @@ func invoke(entry domain.PublishedToolEntry) mcpsdk.ToolHandler {
 				})
 			}
 		}
-		res, err := entry.Handler.Invoke(ctx, args)
+		// ADR-0161 D10: the object read seam cites every answer into the
+		// collector on ctx — the same collector the ToolExecutor opens around an
+		// in-kernel call (dispatchStage). Without one here an external agent's
+		// reads were invisible to the ledger and to the exposure watch (ENG-2714).
+		callCtx, cites := domain.WithReadCitations(ctx)
+		res, err := entry.Handler.Invoke(callCtx, args)
+		recordCitedCall(ctx, ledger, entry.Tool.Name, args, res, err, cites.Citations())
 		if err != nil {
 			return toolError(err.Error()), nil
 		}
@@ -330,6 +347,55 @@ func invoke(entry domain.PublishedToolEntry) mcpsdk.ToolHandler {
 		}
 		return sdkResult(res), nil
 	}
+}
+
+// recordCitedCall writes one endpoint call that read the object tables to the
+// run ledger, with what it cited (ENG-2714). The Recorder classifies it by the
+// calling principal and hands it to the citation observers.
+//
+// Best-effort for the CALL, as the ToolExecutor's recordToLedger is: a failed
+// write never fails the answer; it is logged at WARN because a lost entry is a
+// read the exposure ledger never heard of. The write outlives the request
+// (context.WithoutCancel): a client that hangs up after its read must not
+// erase the record of it.
+func recordCitedCall(ctx context.Context, ledger domain.LedgerWriter, tool string, args json.RawMessage,
+	res domain.PublishedToolResult, callErr error, citations []domain.LedgerReadCitation) {
+	if ledger == nil || len(citations) == 0 {
+		return
+	}
+	body, ct := citedCallBody(res, callErr)
+	_, err := ledger.Record(context.WithoutCancel(ctx), domain.LedgerRecord{
+		Kind:        domain.LedgerToolResult,
+		Provenance:  domain.LedgerProvenanceFromContext(ctx),
+		ToolName:    tool,
+		ArgsJSON:    args,
+		Writer:      domain.PrincipalFromContext(ctx),
+		Citations:   citations,
+		ContentType: ct,
+		Body:        body,
+	})
+	switch {
+	case err == nil, errors.Is(err, domain.ErrRunLedgerUnavailable):
+		// Unavailable: the ledger is off in this deployment; nothing to hear it.
+	default:
+		slog.Warn("ADR-0161 D10: an mcp endpoint object read was not recorded to the ledger",
+			"tool", tool, "principal", domain.PrincipalFromContext(ctx).String(), "citations", len(citations), "err", err)
+	}
+}
+
+// citedCallBody is what the entry stores: the structured answer when there is
+// one, else the text, else the error the caller saw.
+func citedCallBody(res domain.PublishedToolResult, callErr error) ([]byte, string) {
+	if callErr != nil {
+		b, _ := json.Marshal(map[string]string{"error": callErr.Error()}) // a string map always marshals
+		return b, "application/json"
+	}
+	if res.Structured != nil {
+		if b, err := json.Marshal(res.Structured); err == nil {
+			return b, "application/json"
+		}
+	}
+	return []byte(res.Text), "text/plain"
 }
 
 // newCorrelationID mints one call's handle: 128 bits of randomness, hex.

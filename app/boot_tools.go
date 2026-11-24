@@ -152,7 +152,7 @@ func (b *kernelBuild) buildMCPEndpoint() error {
 	mcpEndpoint, err := startMCPEndpoint(cfg,
 		append(append(append(mcpserve.CoreTools(mcpCoreBackends), mcpserve.TaskTools(mcpTaskLane, mcpTaskOutput(cambrianServer.StepOutput, cfg.Execution.StepOutput))...),
 			domain.ContributionLaneTools(workerHub)...), composed.publishedTools...),
-		authorizer, opts.IdentityResolver, idStores.registry)
+		authorizer, opts.IdentityResolver, idStores.registry, b.runLedger)
 	if err != nil {
 		return err
 	}
