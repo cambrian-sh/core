@@ -108,6 +108,10 @@ func TestFailureReason_Table(t *testing.T) {
 		// The worker died mid-turn / was gone at dispatch.
 		{"worker killed", rawWorkerKill, "", domain.TurnInterruptAssistantRestarted},
 		{"worker lost", fmt.Errorf("%w: %v", agentpool.ErrWorkerLost, rawWorkerKill), "", domain.TurnInterruptAssistantRestarted},
+		// ENG-2275: every worker quarantined, or a lost one the pool may not
+		// respawn: nothing boots until an operator acts.
+		{"all workers quarantined", fmt.Errorf("agentpool: every worker of chat is quarantined: %w", agentpool.ErrWorkerQuarantined), "", domain.TurnInterruptAssistantUnavailable},
+		{"lost and quarantined", fmt.Errorf("%w: %w: %v", agentpool.ErrWorkerLost, agentpool.ErrWorkerQuarantined, rawWorkerKill), "", domain.TurnInterruptAssistantUnavailable},
 		{"pool busy", agentpool.ErrPoolBusy, "", domain.TurnInterruptAtCapacity},
 		// The kernel's own verdicts win over a stale lease fault.
 		{"stalled", ErrTurnStalled, domain.ProviderFaultRateLimited, domain.TurnInterruptStalled},

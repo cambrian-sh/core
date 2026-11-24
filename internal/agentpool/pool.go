@@ -248,14 +248,9 @@ func (p *Pool) Dispatch(ctx context.Context, h *domain.Handoff) (*domain.Handoff
 		defer cancel()
 	}
 
-	var stream string
-	select {
-	case stream = <-p.free:
-	case <-waitCtx.Done():
-		if ctx.Err() != nil {
-			return nil, ctx.Err() // the caller gave up, not a shed
-		}
-		return nil, ErrPoolBusy
+	stream, err := p.acquire(ctx, waitCtx)
+	if err != nil {
+		return nil, err
 	}
 	release := true
 	defer func() {
@@ -276,6 +271,15 @@ func (p *Pool) Dispatch(ctx context.Context, h *domain.Handoff) (*domain.Handoff
 			release = false
 			p.holdWorker(stream, instanceID, time.Now())
 		}
+		if !live && p.disp.DaemonQuarantined(stream) {
+			// The restart policy quarantined the stream as a crash-loop: auto-restart
+			// is withdrawn until an operator acts (ADR-0070), and the pool's self-heal
+			// is a restart too, so it does not respawn it (ENG-2275). The turn never
+			// ran; the caller's wait for a replacement ends at once as quarantined.
+			slog.Warn("agentpool: worker is quarantined; not respawning it", "stream", stream)
+			return nil, &WorkerFailure{Stream: stream, FailedAt: failedAt,
+				Err: fmt.Errorf("%w: %w: %w", ErrWorkerLost, ErrWorkerQuarantined, err)}
+		}
 		if !live {
 			// The worker was gone, so this turn never ran. Self-heal, then tell the
 			// caller precisely that — retry safety is theirs to judge.
@@ -292,6 +296,41 @@ func (p *Pool) Dispatch(ctx context.Context, h *domain.Handoff) (*domain.Handoff
 		return nil, &WorkerFailure{Stream: stream, InstanceID: instanceID, FailedAt: failedAt, Err: err}
 	}
 	return resp, nil
+}
+
+// acquire takes a free worker for one turn, passing over the streams the
+// restart policy quarantined (ENG-2275): a quarantined worker is not served a
+// turn, so turns go to its healthy siblings. When every worker of the pool is
+// quarantined the turn ends at once with ErrWorkerQuarantined. The streams
+// passed over go back to free when acquire returns: an operator's respawn
+// makes them serve again.
+func (p *Pool) acquire(ctx, waitCtx context.Context) (string, error) {
+	var skipped []string
+	defer func() {
+		for _, s := range skipped {
+			p.free <- s
+		}
+	}()
+	seen := map[string]bool{}
+	for {
+		var stream string
+		select {
+		case stream = <-p.free:
+		case <-waitCtx.Done():
+			if ctx.Err() != nil {
+				return "", ctx.Err() // the caller gave up, not a shed
+			}
+			return "", ErrPoolBusy
+		}
+		if !p.disp.DaemonQuarantined(stream) {
+			return stream, nil
+		}
+		skipped = append(skipped, stream)
+		seen[stream] = true
+		if len(seen) >= p.cfg.Size {
+			return "", fmt.Errorf("agentpool: every worker of %s is quarantined: %w", p.cfg.AgentID, ErrWorkerQuarantined)
+		}
+	}
 }
 
 // holdWorker keeps stream out of rotation on a pool-owned goroutine until its worker is

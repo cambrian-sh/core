@@ -118,6 +118,10 @@ func failureReason(err error, fault domain.ProviderFault) domain.TurnInterruptRe
 		return domain.TurnInterruptCancelled
 	case errors.Is(err, agentpool.ErrPoolBusy):
 		return domain.TurnInterruptAtCapacity
+	case errors.Is(err, agentpool.ErrWorkerQuarantined):
+		// Every worker is quarantined, or this one was: no worker will boot until
+		// an operator acts (ADR-0070; ENG-2275).
+		return domain.TurnInterruptAssistantUnavailable
 	case errors.Is(err, agentpool.ErrWorkerLost):
 		// The worker was gone when the turn reached it; the pool respawned it.
 		return domain.TurnInterruptAssistantRestarted
