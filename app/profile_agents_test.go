@@ -129,7 +129,7 @@ func TestBuiltinSource_RegistersShippedProfiles(t *testing.T) {
 			t.Errorf("%s: allowlist/trust tier not carried: %+v", p.ID, p)
 		}
 	}
-	if !slices.Equal(ids, []string{"assistant", "data-analyst", "operations", "researcher"}) {
+	if !slices.Equal(ids, []string{"assistant", "data-analyst", "researcher"}) {
 		t.Fatalf("profile agents = %v", ids)
 	}
 	for _, da := range got {
