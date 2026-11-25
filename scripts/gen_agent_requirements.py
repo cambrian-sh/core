@@ -42,9 +42,15 @@ It never asks the local Python what is installed, so it gives the same answer on
 every machine (``check_requirements``). Regeneration (no flag) still pins from the
 installed agent Python; run it from an env that matches base.lock.
 
+Licences (ADR-0175 D12, ENG-2879): --base-lock reads every pin's licence from the
+index and refuses a lock holding an AGPL or GPL package; the licences are recorded
+in ``agents/base.licences.json``, which --check reads offline. --licences re-reads
+them for the committed lock without resolving it again.
+
 Usage:
   python scripts/gen_agent_requirements.py [--check]   # --check = fail on drift
   python scripts/gen_agent_requirements.py --base-lock # regenerate agents/base.lock
+  python scripts/gen_agent_requirements.py --licences  # re-record base.lock's licences
 """
 from __future__ import annotations
 
@@ -508,6 +514,149 @@ def check_sdk_modules(base_text: str, fetch=_fetch) -> list[str]:
             for m in SDK_REQUIRED_MODULES if m not in names]
 
 
+# ---------------------------------------------------------------- licences
+#
+# ADR-0175 D12, ADR-0178 D8 (owner decision 2026-11-25, ENG-2879, the lock part
+# of ENG-2789): the sandbox base lock ships to customers, so no AGPL or GPL
+# package may enter it. --base-lock and --licences read every pinned package's
+# licence from the index and refuse a lock that holds a copyleft one; the
+# licences are recorded beside the lock (agents/base.licences.json), so --check
+# judges the committed lock offline. LGPL is not refused: it is a weak copyleft
+# that allows use from a program under another licence. A package whose index
+# metadata states no licence this code can classify needs a hand-checked entry
+# in LICENCE_OVERRIDES; without one the lock is refused (fail closed).
+
+BASE_LICENCES = AGENTS / "base.licences.json"
+
+# Hand-checked licences: normalized name -> (version, licence, where it was
+# checked). Only for pins whose index metadata names no licence this code can
+# classify. The version binds the check: a new version needs a new check.
+# Checked 2026-11-25 (ENG-2879): autograd-gamma's wheel says "License: UNKNOWN";
+# its repository's LICENSE is MIT. The NVIDIA wheels' own METADATA carries
+# License-Expression LicenseRef-NVIDIA-Proprietary, which the index JSON does
+# not show; cuda-toolkit is NVIDIA's metapackage with no licence file. They are
+# proprietary, not copyleft; whether their terms suit a customer release is a
+# separate question (T-20261125-nvidia-cuda-wheels-in-the-sandbox-lock-carry-a).
+_NVIDIA = "LicenseRef-NVIDIA-Proprietary"
+_NVIDIA_WHERE = "the wheel's METADATA License-Expression, read 2026-11-25"
+LICENCE_OVERRIDES: dict[str, tuple[str, str, str]] = {
+    "autograd-gamma": ("0.4.2", "MIT", "github.com/CamDavidsonPilon/autograd-gamma LICENSE, read 2026-11-25"),
+    "cuda-toolkit": ("13.0.2", _NVIDIA, "NVIDIA metapackage, no licence file; NVIDIA CUDA EULA, read 2026-11-25"),
+    "nvidia-cuda-runtime": ("13.0.96", _NVIDIA, _NVIDIA_WHERE),
+    "nvidia-cudnn-cu13": ("9.20.0.48", _NVIDIA, _NVIDIA_WHERE),
+    "nvidia-nccl-cu13": ("2.29.7", _NVIDIA, _NVIDIA_WHERE),
+    "nvidia-nvshmem-cu13": ("3.4.5", _NVIDIA, _NVIDIA_WHERE),
+}
+
+_WEAK_COPYLEFT = re.compile(r"\bLGPL|Lesser General Public|Library General Public", re.I)
+_COPYLEFT = re.compile(r"AGPL|Affero|\bGPL|General Public Licen[cs]e", re.I)
+_LICENCE_CLASSIFIER = "License :: "
+_VAGUE_CLASSIFIERS = {"License :: OSI Approved", "License :: Other/Proprietary License",
+                      "License :: Freely Distributable", "License :: Public Domain"}
+
+
+def is_copyleft(text: str) -> bool:
+    """True when text names an AGPL or GPL licence (LGPL does not count)."""
+    return bool(_COPYLEFT.search(_WEAK_COPYLEFT.sub(" ", text)))
+
+
+def expression_allowed(expr: str) -> bool:
+    """An SPDX expression is allowed when one of its OR alternatives is not
+    AGPL or GPL (a dual licence lets us take the permissive one)."""
+    alts = re.split(r"\s+OR\s+", expr.replace("(", " ").replace(")", " ").strip(), flags=re.I)
+    return any(a.strip() and not is_copyleft(a) for a in alts)
+
+
+def classify_licence(info: dict) -> tuple[str, str] | None:
+    """(licence, source) from a PyPI JSON `info` block, or None when nothing in
+    it can be classified. Order: the SPDX License-Expression, then the licence
+    classifiers, then a short License field (a long one is usually the whole
+    licence text, which may name bundled GPL runtime parts, so it is not read)."""
+    expr = (info.get("license_expression") or "").strip()
+    if expr:
+        return expr, "license_expression"
+    cls = sorted(c.strip() for c in info.get("classifiers") or [] if c.startswith(_LICENCE_CLASSIFIER))
+    specific = [c for c in cls if c not in _VAGUE_CLASSIFIERS]
+    if specific:
+        return " AND ".join(c[len(_LICENCE_CLASSIFIER):] for c in specific), "classifier"
+    short = (info.get("license") or "").strip()
+    if short and len(short) <= 100 and "\n" not in short and short.upper() not in {"UNKNOWN", "OTHER", "DUAL"}:
+        return short, "license"
+    return None
+
+
+def licence_allowed(licence: str, source: str) -> bool:
+    """Whether a recorded licence may enter the lock."""
+    if source == "license_expression":
+        return expression_allowed(licence)
+    return not is_copyleft(licence)
+
+
+def read_licences(base_text: str, fetch=None) -> tuple[dict[str, dict], list[str]]:
+    """Read every pin's licence from the index (fetch, default _fetch). Returns
+    the licence record and the problems: a copyleft licence, an unclassifiable
+    one without an override, or an index read that failed."""
+    fetch = fetch or _fetch
+    record: dict[str, dict] = {}
+    bad: list[str] = []
+    for name, ver in sorted(_pins(base_text).items()):
+        ov = LICENCE_OVERRIDES.get(name)
+        if ov is not None and ov[0] == ver:
+            lic, src = ov[1], "override: " + ov[2]
+        else:
+            try:
+                info = json.loads(fetch(f"{PYPI_JSON}/{name}/{ver}/json")).get("info", {})
+            except Exception as e:  # noqa: BLE001 - any failure refuses, with the reason
+                bad.append(f"{name}=={ver}: cannot read its licence from the index: {e}")
+                continue
+            got = classify_licence(info)
+            if got is None:
+                bad.append(f"{name}=={ver}: the index states no licence this generator can classify; "
+                           f"check it by hand and add it to LICENCE_OVERRIDES")
+                continue
+            lic, src = got
+        record[name] = {"version": ver, "licence": lic, "source": src}
+        if not licence_allowed(lic, src):
+            bad.append(f"{name}=={ver}: licence {lic!r} is AGPL or GPL; it cannot enter the sandbox lock "
+                       f"(ADR-0175 D12)")
+    return record, bad
+
+
+def licences_text(record: dict[str, dict]) -> str:
+    return json.dumps(record, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def check_licences(base_text: str, licences_json: str) -> list[str]:
+    """Offline check of the committed lock against its recorded licences: every
+    pin has a record at its version, and no recorded licence is AGPL or GPL."""
+    try:
+        record = json.loads(licences_json) if licences_json.strip() else {}
+    except ValueError as e:
+        return [f"agents/base.licences.json is not JSON: {e}"]
+    bad = []
+    for name, ver in sorted(_pins(base_text).items()):
+        r = record.get(name)
+        if r is None or r.get("version") != ver:
+            bad.append(f"{name}=={ver}: no recorded licence (run scripts/gen_agent_requirements.py --licences)")
+            continue
+        if not licence_allowed(r.get("licence", ""), r.get("source", "")):
+            bad.append(f"{name}=={ver}: licence {r.get('licence')!r} is AGPL or GPL (ADR-0175 D12)")
+    return bad
+
+
+def _write_licences(base_text: str) -> int:
+    """Read the lock's licences; write the record, or refuse with the problems."""
+    record, bad = read_licences(base_text)
+    if bad:
+        print("REFUSING the sandbox lock: licence check failed:", file=sys.stderr)
+        for b in bad:
+            print("  " + b, file=sys.stderr)
+        return 1
+    BASE_LICENCES.write_text(licences_text(record), encoding="utf-8", newline="\n")
+    print("wrote " + BASE_LICENCES.relative_to(CORE).as_posix())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="fail if committed files are stale")
@@ -515,6 +664,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="regenerate agents/base.lock from agents/requirements.lock (uv, network)")
     ap.add_argument("--dry-run-platforms", action="store_true",
                     help="resolve agents/base.lock for every target platform, wheels only (uv, network)")
+    ap.add_argument("--licences", action="store_true",
+                    help="re-read the licences of agents/base.lock's pins and record them (network)")
     args = ap.parse_args(argv)
 
     if args.dry_run_platforms:
@@ -523,17 +674,23 @@ def main(argv: list[str] | None = None) -> int:
             print("DOES NOT RESOLVE: " + b, file=sys.stderr)
         return 1 if bad else 0
 
+    if args.licences:
+        return _write_licences(BASE_LOCK.read_text(encoding="utf-8"))
+
     if args.base_lock:
         lock_text = (AGENTS / "requirements.lock").read_text(encoding="utf-8")
         base_text = compile_base_lock(lock_text)
         bad_sdk = check_sdk_modules(base_text)
-        if bad_sdk:
+        record, bad_lic = read_licences(base_text)
+        if bad_sdk or bad_lic:
             print("REFUSING to write agents/base.lock:", file=sys.stderr)
-            for b in bad_sdk:
+            for b in bad_sdk + bad_lic:
                 print("  " + b, file=sys.stderr)
             return 1
         BASE_LOCK.write_text(base_text, encoding="utf-8", newline="\n")
+        BASE_LICENCES.write_text(licences_text(record), encoding="utf-8", newline="\n")
         print("wrote " + BASE_LOCK.relative_to(CORE).as_posix())
+        print("wrote " + BASE_LICENCES.relative_to(CORE).as_posix())
         return 0
 
     if args.check:
@@ -543,6 +700,8 @@ def main(argv: list[str] | None = None) -> int:
         lock_text = lock_path.read_text(encoding="utf-8") if lock_path.exists() else ""
         stale_base = check_base_lock(lock_text, base_text)
         stale_base += check_sdk_modules(base_text)
+        lic_text = BASE_LICENCES.read_text(encoding="utf-8") if BASE_LICENCES.exists() else ""
+        stale_base += check_licences(base_text, lic_text)
         if stale_base:
             print("STALE agents/base.lock (run scripts/gen_agent_requirements.py --base-lock):", file=sys.stderr)
             for b in stale_base:

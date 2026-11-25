@@ -1,0 +1,677 @@
+{
+  "absl-py": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "2.5.1"
+  },
+  "annotated-doc": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "0.0.4"
+  },
+  "annotated-types": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "0.7.0"
+  },
+  "anyio": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "4.9.0"
+  },
+  "attrs": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "25.4.0"
+  },
+  "autograd": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "1.9.1"
+  },
+  "autograd-gamma": {
+    "licence": "MIT",
+    "source": "override: github.com/CamDavidsonPilon/autograd-gamma LICENSE, read 2026-11-25",
+    "version": "0.4.2"
+  },
+  "blis": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "1.3.3"
+  },
+  "cambrian-agent-sdk": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "0.1.8"
+  },
+  "catalogue": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "2.0.10"
+  },
+  "certifi": {
+    "licence": "OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+    "source": "classifier",
+    "version": "2025.11.12"
+  },
+  "charset-normalizer": {
+    "licence": "MIT",
+    "source": "license",
+    "version": "3.4.4"
+  },
+  "click": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "8.4.2"
+  },
+  "cloudpathlib": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "0.24.0"
+  },
+  "colorama": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "0.4.6"
+  },
+  "confection": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.3.3"
+  },
+  "contourpy": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "1.4.0"
+  },
+  "cuda-bindings": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "13.5.0"
+  },
+  "cuda-pathfinder": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "1.9.1"
+  },
+  "cuda-toolkit": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "override: NVIDIA metapackage, no licence file; NVIDIA CUDA EULA, read 2026-11-25",
+    "version": "13.0.2"
+  },
+  "cycler": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "0.12.1"
+  },
+  "cymem": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "2.0.13"
+  },
+  "defusedxml": {
+    "licence": "OSI Approved :: Python Software Foundation License",
+    "source": "classifier",
+    "version": "0.7.1"
+  },
+  "doclang": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "0.7.2"
+  },
+  "docling-core": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "2.86.0"
+  },
+  "docling-slim": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "2.110.0"
+  },
+  "duckdb": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.5.6"
+  },
+  "et-xmlfile": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "2.0.0"
+  },
+  "exceptiongroup": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.3.1"
+  },
+  "filelock": {
+    "licence": "Unlicense",
+    "source": "license_expression",
+    "version": "3.20.0"
+  },
+  "filetype": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.2.0"
+  },
+  "fonttools": {
+    "licence": "MIT",
+    "source": "license",
+    "version": "4.68.0"
+  },
+  "formulaic": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "1.2.2"
+  },
+  "fsspec": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "2026.6.0"
+  },
+  "grpcio": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "1.85.3"
+  },
+  "grpcio-health-checking": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "1.81.2"
+  },
+  "h11": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "0.16.0"
+  },
+  "hf-xet": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "1.5.1"
+  },
+  "highspy": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "1.15.1"
+  },
+  "httpcore": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "1.0.9"
+  },
+  "httpx": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "0.28.1"
+  },
+  "huggingface-hub": {
+    "licence": "OSI Approved :: Apache Software License",
+    "source": "classifier",
+    "version": "1.22.0"
+  },
+  "idna": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "3.11"
+  },
+  "immutabledict": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "4.3.1"
+  },
+  "interface-meta": {
+    "licence": "MIT",
+    "source": "license",
+    "version": "2.0.1"
+  },
+  "jinja2": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "3.1.6"
+  },
+  "joblib": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "1.5.3"
+  },
+  "jsonref": {
+    "licence": "MIT",
+    "source": "license",
+    "version": "1.1.0"
+  },
+  "jsonschema": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "4.23.0"
+  },
+  "jsonschema-specifications": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "2025.4.1"
+  },
+  "kiwisolver": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "1.5.1"
+  },
+  "latex2mathml": {
+    "licence": "MIT",
+    "source": "license",
+    "version": "3.81.0"
+  },
+  "lifelines": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "0.30.3"
+  },
+  "lxml": {
+    "licence": "BSD-3-Clause",
+    "source": "license",
+    "version": "6.0.2"
+  },
+  "markdown-it-py": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "4.0.0"
+  },
+  "markupsafe": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "3.0.3"
+  },
+  "matplotlib": {
+    "licence": "OSI Approved :: Python Software Foundation License",
+    "source": "classifier",
+    "version": "3.11.2"
+  },
+  "mdurl": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "0.1.2"
+  },
+  "mpmath": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "1.3.0"
+  },
+  "murmurhash": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.0.15"
+  },
+  "narwhals": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "2.23.0"
+  },
+  "networkx": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "3.6.1"
+  },
+  "numpy": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "2.3.5"
+  },
+  "nvidia-cublas": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "license_expression",
+    "version": "13.1.1.3"
+  },
+  "nvidia-cuda-cupti": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "license",
+    "version": "13.0.85"
+  },
+  "nvidia-cuda-nvrtc": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "license",
+    "version": "13.0.88"
+  },
+  "nvidia-cuda-runtime": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "override: the wheel's METADATA License-Expression, read 2026-11-25",
+    "version": "13.0.96"
+  },
+  "nvidia-cudnn-cu13": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "override: the wheel's METADATA License-Expression, read 2026-11-25",
+    "version": "9.20.0.48"
+  },
+  "nvidia-cufft": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "license",
+    "version": "12.0.0.61"
+  },
+  "nvidia-cufile": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "license",
+    "version": "1.15.1.6"
+  },
+  "nvidia-curand": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "license",
+    "version": "10.4.0.35"
+  },
+  "nvidia-cusolver": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "license",
+    "version": "12.0.4.66"
+  },
+  "nvidia-cusparse": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "license",
+    "version": "12.6.3.3"
+  },
+  "nvidia-cusparselt-cu13": {
+    "licence": "NVIDIA Proprietary Software",
+    "source": "license",
+    "version": "0.8.1"
+  },
+  "nvidia-nccl-cu13": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "override: the wheel's METADATA License-Expression, read 2026-11-25",
+    "version": "2.29.7"
+  },
+  "nvidia-nvjitlink": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "license",
+    "version": "13.0.88"
+  },
+  "nvidia-nvshmem-cu13": {
+    "licence": "LicenseRef-NVIDIA-Proprietary",
+    "source": "override: the wheel's METADATA License-Expression, read 2026-11-25",
+    "version": "3.4.5"
+  },
+  "nvidia-nvtx": {
+    "licence": "Apache 2.0",
+    "source": "license",
+    "version": "13.0.85"
+  },
+  "openpyxl": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "3.1.5"
+  },
+  "ortools": {
+    "licence": "OSI Approved :: Apache Software License",
+    "source": "classifier",
+    "version": "9.15.6755"
+  },
+  "packaging": {
+    "licence": "OSI Approved :: Apache Software License AND OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "25.0"
+  },
+  "pandas": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "2.3.3"
+  },
+  "patsy": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "1.0.3"
+  },
+  "pillow": {
+    "licence": "MIT-CMU",
+    "source": "license_expression",
+    "version": "12.0.0"
+  },
+  "pluggy": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.6.0"
+  },
+  "preshed": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "3.0.13"
+  },
+  "protobuf": {
+    "licence": "3-Clause BSD License",
+    "source": "license",
+    "version": "6.33.6"
+  },
+  "pydantic": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "2.13.4"
+  },
+  "pydantic-core": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "2.46.4"
+  },
+  "pydantic-settings": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "2.14.2"
+  },
+  "pygments": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "2.19.2"
+  },
+  "pyparsing": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "3.3.3"
+  },
+  "python-dateutil": {
+    "licence": "OSI Approved :: Apache Software License AND OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "2.9.0.post0"
+  },
+  "python-dotenv": {
+    "licence": "BSD-3-Clause",
+    "source": "license",
+    "version": "1.2.2"
+  },
+  "pytz": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "2025.2"
+  },
+  "pyyaml": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "6.0.3"
+  },
+  "referencing": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "0.36.2"
+  },
+  "regex": {
+    "licence": "Apache-2.0 AND CNRI-Python",
+    "source": "license_expression",
+    "version": "2026.6.28"
+  },
+  "requests": {
+    "licence": "OSI Approved :: Apache Software License",
+    "source": "classifier",
+    "version": "2.32.5"
+  },
+  "rich": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "14.2.0"
+  },
+  "rpds-py": {
+    "licence": "MIT",
+    "source": "license",
+    "version": "0.25.1"
+  },
+  "safetensors": {
+    "licence": "OSI Approved :: Apache Software License",
+    "source": "classifier",
+    "version": "0.8.0"
+  },
+  "scikit-learn": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "1.9.0"
+  },
+  "scipy": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "1.17.1"
+  },
+  "sentence-transformers": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "5.6.0"
+  },
+  "setuptools": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "80.9.0"
+  },
+  "shellingham": {
+    "licence": "OSI Approved :: ISC License (ISCL)",
+    "source": "classifier",
+    "version": "1.5.4"
+  },
+  "simpy": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "4.1.2"
+  },
+  "six": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.17.0"
+  },
+  "smart-open": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "8.0.0"
+  },
+  "sniffio": {
+    "licence": "OSI Approved :: Apache Software License AND OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.3.1"
+  },
+  "spacy": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "3.8.14"
+  },
+  "spacy-legacy": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "3.0.12"
+  },
+  "spacy-loggers": {
+    "licence": "MIT",
+    "source": "license",
+    "version": "1.0.5"
+  },
+  "srsly": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "2.5.3"
+  },
+  "statsmodels": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "0.15.0"
+  },
+  "sympy": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "1.14.0"
+  },
+  "tabulate": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "0.10.0"
+  },
+  "thinc": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "8.3.13"
+  },
+  "threadpoolctl": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "3.6.0"
+  },
+  "tokenizers": {
+    "licence": "OSI Approved :: Apache Software License",
+    "source": "classifier",
+    "version": "0.22.2"
+  },
+  "torch": {
+    "licence": "BSD-3-Clause",
+    "source": "license",
+    "version": "2.12.1"
+  },
+  "tqdm": {
+    "licence": "OSI Approved :: MIT License AND OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+    "source": "classifier",
+    "version": "4.67.1"
+  },
+  "transformers": {
+    "licence": "Apache 2.0 License",
+    "source": "license",
+    "version": "5.13.0"
+  },
+  "triton": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "3.7.1"
+  },
+  "typer": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "0.24.2"
+  },
+  "typing-extensions": {
+    "licence": "PSF-2.0",
+    "source": "license_expression",
+    "version": "4.15.0"
+  },
+  "typing-inspection": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "0.4.2"
+  },
+  "tzdata": {
+    "licence": "OSI Approved :: Apache Software License",
+    "source": "classifier",
+    "version": "2025.2"
+  },
+  "urllib3": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "2.6.1"
+  },
+  "wasabi": {
+    "licence": "MIT",
+    "source": "license",
+    "version": "1.1.3"
+  },
+  "weasel": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.0.0"
+  },
+  "wrapt": {
+    "licence": "BSD-2-Clause",
+    "source": "license_expression",
+    "version": "2.2.2"
+  },
+  "xgboost": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "3.4.1"
+  },
+  "xgboost-cpu": {
+    "licence": "Apache-2.0",
+    "source": "license_expression",
+    "version": "3.4.1"
+  }
+}
