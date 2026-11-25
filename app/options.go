@@ -104,6 +104,12 @@ type Options struct {
 	// default. Tier-1 replace-one (Registry.SetAuthenticator).
 	NewAuthenticator NewAuthenticatorFunc
 
+	// RoleMappingOwner names the plugin that maps identity-provider groups and
+	// roles to Cambrian roles (ADR-0142 D15; Registry.DeclareRoleMappingOwner).
+	// When set, a non-empty identity.oidc.role_map fails the boot. Empty in plain
+	// OSS core, which keeps the static role map.
+	RoleMappingOwner string
+
 	// PolicyAdmin is the policy ADMINISTRATION surface behind the operator plane's
 	// scope/vocabulary/explain RPCs. nil in OSS ⇒ those RPCs return Unimplemented,
 	// the same shape as WatchConfigHandler.

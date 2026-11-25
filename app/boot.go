@@ -211,6 +211,11 @@ func bootstrapKernel(ctx context.Context, cfg *config.Config, lis net.Listener, 
 		return nil, err
 	}
 	opts = composed.opts
+	// ADR-0142 D15: refuse the static role map before anything is opened, so a
+	// refused boot leaves no file or pool behind and the map never grants a role.
+	if err := refuseStaticRoleMap(cfg.Identity.OIDC, opts.RoleMappingOwner); err != nil {
+		return nil, err
+	}
 	// ADR-0075 A4: confined agents read the plugins' profile and skill folders.
 	addPluginAgentReadPaths(cfg, composed)
 	lifecycles := composed.lifecycles

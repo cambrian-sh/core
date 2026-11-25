@@ -233,6 +233,7 @@ type Registry struct {
 	modelValuesOwner string
 	authenticator    NewAuthenticatorFunc
 	authnOwner       string
+	roleMappingOwner string // ADR-0142 D15: DeclareRoleMappingOwner
 	ingressOwner     string
 	decisionObs      []domain.DecisionObserver
 	activityObs      []domain.AgentActivityObserver
@@ -1201,6 +1202,9 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 	}
 	if opts.NewAuthenticator == nil && reg.authenticator != nil {
 		opts.NewAuthenticator = reg.authenticator
+	}
+	if opts.RoleMappingOwner == "" {
+		opts.RoleMappingOwner = reg.roleMappingOwner
 	}
 	if opts.IngressResolver == nil && reg.ingressResolver != nil {
 		opts.IngressResolver = reg.ingressResolver
