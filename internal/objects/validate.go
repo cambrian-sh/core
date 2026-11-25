@@ -98,10 +98,12 @@ type checked struct {
 	Links       []linkFilter
 	OrderBy     []sortKey
 	GroupBy     []prop
-	Metrics     []metric
-	Fields      []prop
-	PageSize    int
-	Group       bool
+	// Classes: the request asked for the labels of what it counted (ENG-2892).
+	Classes  bool
+	Metrics  []metric
+	Fields   []prop
+	PageSize int
+	Group    bool
 	// AsOf is set for an as-of request (ADR-0161 D6); Entities is its
 	// entity-set bound and Bound names the bounds it carries.
 	AsOf     *asOfSpec
@@ -127,7 +129,10 @@ func invalid(format string, a ...any) error {
 // resolves every name. The page token is checked separately (decodeToken),
 // because it is bound to this request's canonical form.
 func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.RelationSource) (checked, error) {
-	c := checked{Namespace: orDefault(q.Namespace), Group: q.IsGroup()}
+	c := checked{Namespace: orDefault(q.Namespace), Group: q.IsGroup(), Classes: q.IncludeClasses}
+	if q.IncludeClasses && (len(q.GroupBy) > 0 || len(q.Metrics) == 0 || q.AsOf != nil) {
+		return c, invalid("include_classes is for an ungrouped metric request on current values")
+	}
 	reg := kinds.KindsFor(c.Namespace)
 	spec, ok := reg.Spec(q.Kind)
 	if q.Kind == "" || !ok || !spec.Table {

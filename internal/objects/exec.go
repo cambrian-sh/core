@@ -140,7 +140,13 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 			}
 			sql, args := planGroup(c, scope, vis, rt)
 			out.Groups, out.Truncated, err = scanGroups(ctx, tx, c, sql, args)
-			return err
+			if err != nil || !c.Classes {
+				return err
+			}
+			// ENG-2892: the labels of what the request counted, read in the
+			// same snapshot under the same fence.
+			csql, cargs := planClasses(c, scope, vis, rt)
+			return tx.QueryRow(ctx, csql, cargs...).Scan(&out.Classes)
 		})
 		return out, err
 	}

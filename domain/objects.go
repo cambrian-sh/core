@@ -121,6 +121,13 @@ type ObjectsQuery struct {
 	// ADR-0161 D9), so the totals are the groups' sum without returning more
 	// than ObjectsMaxGroups buckets. Only count and sum metrics take totals.
 	GroupTotals bool
+	// IncludeClasses asks an ungrouped metric request (a count over the
+	// kind) for the classification labels of the objects it counted
+	// (ObjectsResult.Classes): the union of the tags of every counted row's
+	// fence classes. A caller that records a number derived from the count
+	// (a study's answerability check) classifies it by what it counted
+	// (ENG-2892). Refused with GroupBy and with AsOf.
+	IncludeClasses bool
 }
 
 // IsGroup reports whether q asks for buckets rather than rows.
@@ -207,6 +214,9 @@ type ObjectsResult struct {
 	Truncated     bool
 	// AsOf states the view and bound of an as-of answer; nil for a current one.
 	AsOf *ObjectAsOfAnswer
+	// Classes are the classification labels of the objects an ungrouped
+	// metric request counted, sorted, when the query set IncludeClasses.
+	Classes []string
 }
 
 // ObjectProperty is one property on an object page (D7): the current value

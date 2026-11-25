@@ -436,6 +436,17 @@ func (b *sqlb) after(c checked, keys []string, cur *cursor) string {
 // planGroup renders a group request: one row per bucket (keys then metrics),
 // ordered by the keys, at most ObjectsMaxGroups+1 (to report truncation).
 // vis and rt as for planList.
+// planClasses is the union, sorted, of the tags of the fence classes of
+// every row an ungrouped metric request counts: the rows planGroup's WHERE
+// admits (ENG-2892).
+func planClasses(c checked, scope *domain.TagPredicate, vis []int32, rt rowTagged) (string, []any) {
+	b := &sqlb{scope: scope, vis: vis, rt: rt, fresh: c.Fresh, at: c.At}
+	sql := "SELECT coalesce(array_agg(DISTINCT t ORDER BY t), '{}') FROM object_fence_classes f, unnest(f.tags) t " +
+		"WHERE f.id IN (SELECT DISTINCT vc FROM " + ident(TableName(c.Spec.Kind)) + " o, unnest(o." + colVisClasses + ") vc WHERE " +
+		b.where(c) + ")"
+	return sql, b.args
+}
+
 func planGroup(c checked, scope *domain.TagPredicate, vis []int32, rt rowTagged) (string, []any) {
 	b := &sqlb{scope: scope, vis: vis, rt: rt, fresh: c.Fresh, at: c.At}
 	proven := filtered(c)
