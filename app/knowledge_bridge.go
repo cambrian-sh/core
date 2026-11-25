@@ -50,6 +50,10 @@ var ErrKnowledgeNotProposable = knowledgecommit.ErrNotProposable
 type KnowledgeBridge interface {
 	Propose(ctx context.Context, by, forPerson domain.PrincipalRef, p KnowledgeProposal, commit bool, reason string) (KnowledgeProposalResult, error)
 	RequestBatchCommit(ctx context.Context, by, forPerson domain.PrincipalRef, r KnowledgeBatchReview, reason string) (domain.ApprovalItem, error)
+	// Batch returns the batch a knowledge_commit approval names (its Object):
+	// which namespace and set it is about, for a plugin's area-owner resolver
+	// (ADR-0142 D18).
+	Batch(ctx context.Context, id string) (domain.KnowledgeCommitBatch, error)
 }
 
 // The boot-built service is the seam.

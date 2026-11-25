@@ -245,6 +245,23 @@ func (s *Service) reviewable(ctx context.Context, by, forPerson domain.Principal
 	return it, spec, nil
 }
 
+// Batch returns the knowledge batch id names: the Object of a batch's
+// knowledge_commit approval. A plugin reads it to learn which namespace and
+// set the approval is about (an area-owner resolver, ADR-0142 D18, ENG-2889).
+func (s *Service) Batch(ctx context.Context, id string) (domain.KnowledgeCommitBatch, error) {
+	if s.batches == nil {
+		return domain.KnowledgeCommitBatch{}, fmt.Errorf("knowledge batch %s: the knowledge store has no batch commit", id)
+	}
+	b, err := s.batches.GetBatch(ctx, id)
+	if err != nil {
+		return domain.KnowledgeCommitBatch{}, err
+	}
+	if b == nil {
+		return domain.KnowledgeCommitBatch{}, fmt.Errorf("knowledge batch %s: not found", id)
+	}
+	return *b, nil
+}
+
 // applyBatch is the knowledge_commit handler for a batch approval.
 func (s *Service) applyBatch(ctx context.Context, it domain.ApprovalItem) error {
 	if s.batches == nil {

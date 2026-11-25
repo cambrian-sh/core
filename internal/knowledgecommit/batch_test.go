@@ -414,3 +414,23 @@ func TestBatch_RefusedCommitIsVisibleInTheAnswer(t *testing.T) {
 		t.Fatalf("a refused batch committed %d items", n)
 	}
 }
+
+// ENG-2889: a plugin's area-owner resolver learns which namespace and set a
+// knowledge_commit approval is about from the batch its Object names.
+func TestBatch_ReadByTheApprovalsObject(t *testing.T) {
+	f := newBatchFixture(t)
+	ctx := context.Background()
+	ids := f.proposeSet(t, 1)
+	ap, err := f.svc.RequestBatchCommit(ctx, scout, alice, BatchReview{SetID: "fmea-s",
+		Decisions: []domain.KnowledgeCommitDecision{{Candidate: ids[0], Action: keep}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.svc.Batch(ctx, ap.Object)
+	if err != nil || b.SetID != "fmea-s" || b.NamespaceID == "" || b.ApprovalID != ap.ID {
+		t.Fatalf("batch: %+v %v", b, err)
+	}
+	if _, err := f.svc.Batch(ctx, "kbatch_unknown"); err == nil {
+		t.Fatal("an unknown batch must be an error")
+	}
+}
