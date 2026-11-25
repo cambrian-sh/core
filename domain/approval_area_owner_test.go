@@ -90,3 +90,54 @@ func TestAddressedHub_AreaOwnerRule(t *testing.T) {
 		t.Fatalf("the area owner approves: %+v %v", got, err)
 	}
 }
+
+// areaOwnerSet resolves an area to several people (ApprovalAreaOwnerSet).
+type areaOwnerSet struct {
+	owners []PrincipalRef
+	err    error
+}
+
+func (s *areaOwnerSet) AreaOwner(context.Context, ApprovalItem) (PrincipalRef, bool, error) {
+	return UserPrincipal("never-asked"), true, nil
+}
+
+func (s *areaOwnerSet) AreaOwners(context.Context, ApprovalItem) ([]PrincipalRef, error) {
+	return s.owners, s.err
+}
+
+// ADR-0179 D7: an area owned by a role is answered by any person who holds
+// it; the set form replaces AreaOwner, keeps non-persons out and fails
+// closed on an error or an empty set.
+func TestAddressedHub_AreaOwnerSet(t *testing.T) {
+	ctx := context.Background()
+	h := areaOwnerHub(t)
+	set := &areaOwnerSet{owners: []PrincipalRef{UserPrincipal("ana"), {Kind: PrincipalSystem, ID: "kernel"}, UserPrincipal("ben")}}
+	h.SetAreaOwners("area_test", set)
+	raise := func() ApprovalItem {
+		t.Helper()
+		it, err := h.Raise(ctx, ApprovalRequest{Kind: "area_test", ActionClass: "area_test", Object: "metric/m@1"})
+		if err != nil || it.State != ApprovalPending {
+			t.Fatalf("raise: %+v %v", it, err)
+		}
+		return it
+	}
+	it := raise()
+	for _, by := range []Approver{{Principal: UserPrincipal("never-asked")}, {Principal: PrincipalRef{Kind: PrincipalSystem, ID: "kernel"}}, OperatorApprover("op")} {
+		if _, err := h.Answer(ctx, it.ID, ApprovalAnswer{Approved: true, By: by}); !errors.Is(err, ErrApprovalNotAddressee) {
+			t.Fatalf("%s answered: %v", by.Principal, err)
+		}
+	}
+	set.err = errors.New("directory down")
+	if _, err := h.Answer(ctx, it.ID, ApprovalAnswer{Approved: true, By: Approver{Principal: UserPrincipal("ben")}}); !errors.Is(err, ErrApprovalNotAddressee) {
+		t.Fatalf("answered while the resolver errs: %v", err)
+	}
+	set.err = nil
+	if _, err := h.Answer(ctx, it.ID, ApprovalAnswer{Approved: true, By: Approver{Principal: UserPrincipal("ben")}}); err != nil {
+		t.Fatalf("a holder of the role answers: %v", err)
+	}
+	set.owners = nil
+	it = raise()
+	if _, err := h.Answer(ctx, it.ID, ApprovalAnswer{Approved: true, By: Approver{Principal: UserPrincipal("ana")}}); !errors.Is(err, ErrApprovalNotAddressee) {
+		t.Fatalf("answered with nobody holding the role: %v", err)
+	}
+}

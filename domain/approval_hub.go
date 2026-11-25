@@ -364,25 +364,47 @@ func (h *AddressedHub) SetAreaOwners(class string, r ApprovalAreaOwners) {
 	h.areaOwners[class] = r
 }
 
-// areaOwner resolves the owner of the item's area; ok=false when no resolver is
-// installed for its class, the resolver errs or names no person (fail closed).
-func (h *AddressedHub) areaOwner(ctx context.Context, it ApprovalItem) (PrincipalRef, bool) {
+// resolveAreaOwners resolves the people who own the item's area: the one
+// AreaOwner names, or every person an ApprovalAreaOwnerSet returns. Empty when
+// no resolver is installed for its class, the resolver errs or names no
+// person (fail closed).
+func (h *AddressedHub) resolveAreaOwners(ctx context.Context, it ApprovalItem) []PrincipalRef {
 	h.mu.Lock()
 	r := h.areaOwners[it.ActionClass]
 	h.mu.Unlock()
 	if r == nil {
-		return PrincipalRef{}, false
+		return nil
 	}
-	owner, ok, err := r.AreaOwner(ctx, it)
-	if err != nil {
+	warn := func(err error) {
 		h.logger.Warn("approvals: area owner not resolved; the area_owner rule addresses nobody", "event", "approval_area_owner_error",
 			"approval", it.ID, "class", it.ActionClass, "object", it.Object, "err", err)
-		return PrincipalRef{}, false
 	}
-	if !ok || owner.IsZero() || !personish(owner.Kind) {
-		return PrincipalRef{}, false
+	var cands []PrincipalRef
+	if set, ok := r.(ApprovalAreaOwnerSet); ok {
+		owners, err := set.AreaOwners(ctx, it)
+		if err != nil {
+			warn(err)
+			return nil
+		}
+		cands = owners
+	} else {
+		owner, ok, err := r.AreaOwner(ctx, it)
+		if err != nil {
+			warn(err)
+			return nil
+		}
+		if !ok {
+			return nil
+		}
+		cands = []PrincipalRef{owner}
 	}
-	return owner, true
+	out := cands[:0:0]
+	for _, o := range cands {
+		if !o.IsZero() && personish(o.Kind) {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // onlyUnresolvableAreaOwner reports whether every rule is area_owner and no
@@ -1217,8 +1239,10 @@ func (h *AddressedHub) answerable(ctx context.Context, it ApprovalItem, by Appro
 				return true, ""
 			}
 		case ApprovalRuleAreaOwner:
-			if owner, ok := h.areaOwner(ctx, it); ok && SamePerson(by.Principal, owner) {
-				return true, ""
+			for _, owner := range h.resolveAreaOwners(ctx, it) {
+				if SamePerson(by.Principal, owner) {
+					return true, ""
+				}
 			}
 		case ApprovalRuleRelationship:
 			h.mu.Lock()

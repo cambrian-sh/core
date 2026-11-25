@@ -278,6 +278,16 @@ type ApprovalAreaOwners interface {
 	AreaOwner(ctx context.Context, item ApprovalItem) (owner PrincipalRef, ok bool, err error)
 }
 
+// ApprovalAreaOwnerSet is an optional extension of ApprovalAreaOwners for an
+// area owned by several people, e.g. everyone who holds the role that owns it
+// (ADR-0179 D7: a metric's owner role in the org directory). When the
+// installed resolver implements it, the area_owner rule admits any person it
+// returns and AreaOwner is not asked. An empty set or an error addresses
+// nobody (fail closed). Resolvers that do not implement it are unchanged.
+type ApprovalAreaOwnerSet interface {
+	AreaOwners(ctx context.Context, item ApprovalItem) (owners []PrincipalRef, err error)
+}
+
 // ConfigApprovalPolicy is the OSS default ApprovalPolicy over ApprovalPolicyConfig.
 type ConfigApprovalPolicy struct {
 	byClass   map[string]ApprovalClassRule
