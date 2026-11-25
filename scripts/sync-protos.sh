@@ -73,6 +73,9 @@ mappings=(
     "$premium/api/proto/knowledge/knowledge_review.proto|$root/ui/proto/knowledge/knowledge_review.proto"
     "$premium/api/proto/planning/soft_costs.proto|$root/ui/proto/planning/soft_costs.proto"
     "$premium/api/proto/changelog/change_log_setup.proto|$root/ui/proto/changelog/change_log_setup.proto"
+    # The metrics setup procedure's plane (ADR-0179 D7, ADR-0172 D8; ENG-2907),
+    # vendored for the console's setup checklist, listed here from the start.
+    "$premium/api/proto/metrics/metrics_setup.proto|$root/ui/proto/metrics/metrics_setup.proto"
     # Not a proto, same problem. cambrian-benchmarks re-implements the Go chunkers
     # in Python; this fixture is what its differential test asserts the ports
     # against. Regenerate on the Go side with:
