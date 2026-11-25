@@ -59,6 +59,11 @@
     "source": "license",
     "version": "3.4.4"
   },
+  "citeproc-py": {
+    "licence": "BSD-2-Clause-Views",
+    "source": "license_expression",
+    "version": "0.12.1"
+  },
   "click": {
     "licence": "BSD-3-Clause",
     "source": "license_expression",
@@ -464,6 +469,11 @@
     "source": "classifier",
     "version": "2.9.0.post0"
   },
+  "python-docx": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "1.2.0"
+  },
   "python-dotenv": {
     "licence": "BSD-3-Clause",
     "source": "license",
@@ -638,6 +648,11 @@
     "licence": "MIT",
     "source": "license_expression",
     "version": "0.4.2"
+  },
+  "typst": {
+    "licence": "Apache-2.0",
+    "source": "override: github.com/messense/typst-py LICENSE, read 2026-11-25",
+    "version": "0.15.2"
   },
   "tzdata": {
     "licence": "OSI Approved :: Apache Software License",

@@ -53,6 +53,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # The fixture base.lock carries no method or analysis packages.
     monkeypatch.setattr(g, "METHOD_PACKAGES", ())
     monkeypatch.setattr(g, "ANALYSIS_PACKAGES", ())
+    monkeypatch.setattr(g, "PUBLISH_PACKAGES", ())
     return tmp_path
 
 
