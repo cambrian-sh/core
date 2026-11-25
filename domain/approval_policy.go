@@ -118,8 +118,10 @@ const (
 	ApprovalKindPublish = "publish"
 	// ApprovalKindRuleActivation: a person activates a proposed operations-brain
 	// rule version (ADR-0163 D6). The item's Object is "<rule id>@<version>#<content
-	// hash>", its Beneficiary the rule's owner (the owner of the rule's area); the
-	// premium rules plugin raises it and handles its approval. Never standing:
+	// hash>"; it goes to the area_owner rule: the rule's owner (the owner of the
+	// rule's area, a person or role:<name>), resolved by the resolver the premium
+	// rules plugin installs, which raises it and handles its approval; its
+	// Beneficiary is the owner when a person. Never standing:
 	// every version is approved on its own content.
 	ApprovalKindRuleActivation = "rule_activation"
 )
@@ -191,9 +193,12 @@ func DefaultApprovalPolicyConfig() ApprovalPolicyConfig {
 			// kind declares its row (Registry.DeclareApprovalClass) or the
 			// deployment names its approvers in the approvals config.
 			{Class: ApprovalKindKnowledgeCommit, Approvers: []string{"self"}},
-			// ADR-0163 D6: a rule activation goes to the owner of the rule's area
-			// (the item's beneficiary); no standing approval.
-			{Class: ApprovalKindRuleActivation, Approvers: []string{"self"}},
+			// ADR-0163 D6: a rule activation goes to the owner of the rule's area;
+			// no standing approval. ADR-0142 D18 (ENG-2915): the owner is a person
+			// or a role, resolved by the area_owner resolver the plugin that owns
+			// the rules installs (through the org directory), so a role's holders
+			// can answer; with no resolver nobody can (fail closed).
+			{Class: ApprovalKindRuleActivation, Approvers: []string{"area_owner"}},
 			{Class: "public_record_release", Approvers: []string{"role:compliance", "operator"}},
 			{Class: "payment", Approvers: []string{"operator"}},
 			{Class: "*", Approvers: []string{"operator"}},
