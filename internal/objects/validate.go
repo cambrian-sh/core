@@ -107,6 +107,11 @@ type checked struct {
 	AsOf     *asOfSpec
 	Entities []string
 	Bound    string
+	// Paged: an as-of list read over its event window in pages
+	// (ObjectAsOf.Paged). Totals: a group request answered as one bucket
+	// over its groups (ObjectsQuery.GroupTotals).
+	Paged  bool
+	Totals bool
 	// Fresh maps each root property that declares freshness to its limit
 	// (ADR-0161 D9) — empty when the request sets IncludeStale. At is the
 	// evaluation time the planner binds (the reader's clock, set by List).
@@ -157,7 +162,20 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 			bounds = append(bounds, domain.ObjectBoundEventWindow)
 		}
 		c.Bound = strings.Join(bounds, "+")
+		if q.AsOf.Paged {
+			if a.Window == nil {
+				return c, invalid("as_of.paged: a paged as-of list walks its event window; set as_of.event_window")
+			}
+			if len(q.OrderBy) > 0 {
+				return c, invalid("as_of.paged: a paged as-of list is read in entity-id order and takes no order_by")
+			}
+			c.Paged = true
+		}
 	}
+	if q.GroupTotals && !c.Group {
+		return c, invalid("group_totals: only a group request (group_by or metrics) takes totals")
+	}
+	c.Totals = q.GroupTotals
 	lookup := func(kind domain.KindSpec, name, what string) (prop, error) {
 		vs, ok := kind.Predicates[name]
 		if !ok {
@@ -235,8 +253,8 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 	}
 
 	if c.Group {
-		if len(q.OrderBy) > 0 || len(q.Fields) > 0 || q.PageToken != "" || q.PageSize != 0 {
-			return c, invalid("a group request (group_by or metrics) takes no order_by, fields, page_size or page_token")
+		if len(q.OrderBy) > 0 || len(q.Fields) > 0 || (q.PageToken != "" && !c.Paged) || q.PageSize != 0 {
+			return c, invalid("a group request (group_by or metrics) takes no order_by, fields, page_size or page_token (a paged as-of group request takes page_token)")
 		}
 		if len(q.GroupBy) > domain.ObjectsMaxGroupBy {
 			return c, invalid("group_by: %d properties, at most %d", len(q.GroupBy), domain.ObjectsMaxGroupBy)
@@ -265,7 +283,11 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 				}
 				c.Metrics = append(c.Metrics, metric{Fn: m.Fn})
 				continue
-			case domain.ObjectMetricSum, domain.ObjectMetricAvg, domain.ObjectMetricMin, domain.ObjectMetricMax:
+			case domain.ObjectMetricSum:
+			case domain.ObjectMetricAvg, domain.ObjectMetricMin, domain.ObjectMetricMax:
+				if c.Totals {
+					return c, invalid("%s: group_totals takes count and sum metrics only (adding groups up is exact only for them)", what)
+				}
 			default:
 				return c, invalid("%s: unknown metric %q (count, sum, avg, min, max)", what, m.Fn)
 			}

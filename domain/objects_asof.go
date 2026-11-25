@@ -125,6 +125,18 @@ type ObjectAsOf struct {
 	// Entities is the entity-set bound of an as-of list (full entity ids, at
 	// most ObjectsAsOfMaxEntities). Ignored by GetObject.
 	Entities []string
+	// Paged answers an as-of list over its event window in pages (ADR-0161
+	// D6 amendment, ENG-2877): instead of refusing a window that resolves to
+	// more than ObjectsAsOfMaxResolved objects, each request reads the next
+	// candidates in entity-id order — at most ObjectsAsOfMaxResolved of them
+	// for a group request, a page of rows for a list — and NextPageToken
+	// continues after the last one read. A group request's buckets (or
+	// totals) then cover only that page's objects; the caller adds the pages
+	// up, which is exact for sum and count because the pages are disjoint.
+	// Requires an EventWindow; a list takes no OrderBy (entity-id order). A
+	// page is read in its own transaction, so pages read at different moments
+	// (fix At to keep the answer stable). Ignored by GetObject.
+	Paged bool
 }
 
 // ObjectAsOfAnswer states the view and bound an as-of answer was computed

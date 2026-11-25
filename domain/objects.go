@@ -114,6 +114,13 @@ type ObjectsQuery struct {
 	// the evaluation time) take part in filters, sort, groups, metrics and the
 	// returned rows. By default a stale value counts as absent there.
 	IncludeStale bool
+	// GroupTotals asks a group request for one bucket: each metric over every
+	// object the groups hold, which equals adding the groups up (ENG-2877).
+	// GroupBy still names the grouping the declarations require (a
+	// semi_additive sum must be grouped by one of its summable dimensions,
+	// ADR-0161 D9), so the totals are the groups' sum without returning more
+	// than ObjectsMaxGroups buckets. Only count and sum metrics take totals.
+	GroupTotals bool
 }
 
 // IsGroup reports whether q asks for buckets rather than rows.

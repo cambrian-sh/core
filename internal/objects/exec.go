@@ -135,6 +135,9 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 			if err != nil {
 				return err
 			}
+			if c.Totals { // GroupTotals: the groups added up, one bucket
+				c.GroupBy = nil
+			}
 			sql, args := planGroup(c, scope, vis, rt)
 			out.Groups, out.Truncated, err = scanGroups(ctx, tx, c, sql, args)
 			return err

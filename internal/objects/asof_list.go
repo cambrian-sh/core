@@ -27,6 +27,9 @@ import (
 
 func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q domain.ObjectsQuery, c checked,
 	reg *domain.KindRegistry, rels *domain.RelationRegistry) (domain.ObjectsResult, error) {
+	if c.Paged {
+		return r.listAsOfPaged(ctx, scope, q, c, reg, rels)
+	}
 	out := domain.ObjectsResult{Kind: c.Spec.Kind, DeclVersion: c.DeclVersion, AsOf: c.AsOf.answer(c.Bound)}
 	var cur *cursor
 	if !c.Group {
@@ -42,33 +45,12 @@ func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q dom
 		if err != nil {
 			return err
 		}
-		states, err := r.statesAt(ctx, tx, scope, reg, rels, ns, set, a, listProps(c))
+		views, err := r.admittedViews(ctx, tx, scope, reg, rels, c, set)
 		if err != nil {
 			return err
 		}
-		var views []domain.ObjectView
-		for _, id := range set {
-			st, ok := states[id]
-			if !ok || !st.Exists || st.View.Kind != c.Spec.Kind {
-				continue
-			}
-			v := st.View
-			if len(c.Fresh) > 0 { // D9: a stale value is absent unless IncludeStale
-				kept := v.Properties[:0:0]
-				for _, p := range v.Properties {
-					if _, fresh := c.Fresh[p.Property]; !(fresh && p.Stale) {
-						kept = append(kept, p)
-					}
-				}
-				v.Properties = kept
-			}
-			if !condsHold(v, c.Where) {
-				continue
-			}
-			views = append(views, v)
-		}
 		if c.Group {
-			out.Groups, out.Truncated, err = groupViews(c, views)
+			out.Groups, out.Truncated, err = groupViews(totalsOf(c), views)
 			return err
 		}
 		sortViews(c, views)
@@ -89,35 +71,194 @@ func (r *Reader) listAsOf(ctx context.Context, scope *domain.TagPredicate, q dom
 				out.NextPageToken = encodeToken(q, c, viewKeys(c, last), last.EntityID)
 				break
 			}
-			row := domain.ObjectRow{EntityID: v.EntityID}
-			for _, f := range c.Fields {
-				if val, ok := propValue(v, f.Name); ok {
-					ov := domain.ObjectValue{Property: f.Name, Value: val, Unit: unitOr("", c.Spec, f.Name)}
-					if p, ok := propOf(v, f.Name); ok { // the known view's clocks (D6 revision 7)
-						ov.SourceRecordedAt, ov.KnownAt, ov.KnownBasis = p.SourceRecordedAt, p.KnownAt, p.KnownBasis
-					}
-					row.Values = append(row.Values, ov)
+			out.Rows = append(out.Rows, rowOf(c, v))
+		}
+		return withErasedInputs(ctx, tx, scope, ns, a, out.Rows)
+	})
+	if err != nil {
+		return domain.ObjectsResult{}, err
+	}
+	return out, nil
+}
+
+// admittedViews computes the as-of states of set and keeps the objects of the
+// list's kind that exist and satisfy its conditions, in set's order (a stale
+// value is absent unless IncludeStale, ADR-0161 D9).
+func (r *Reader) admittedViews(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg *domain.KindRegistry,
+	rels *domain.RelationRegistry, c checked, set []string) ([]domain.ObjectView, error) {
+	states, err := r.statesAt(ctx, tx, scope, reg, rels, c.Namespace, set, *c.AsOf, listProps(c))
+	if err != nil {
+		return nil, err
+	}
+	var views []domain.ObjectView
+	for _, id := range set {
+		st, ok := states[id]
+		if !ok || !st.Exists || st.View.Kind != c.Spec.Kind {
+			continue
+		}
+		v := st.View
+		if len(c.Fresh) > 0 {
+			kept := v.Properties[:0:0]
+			for _, p := range v.Properties {
+				if _, fresh := c.Fresh[p.Property]; !(fresh && p.Stale) {
+					kept = append(kept, p)
 				}
 			}
-			out.Rows = append(out.Rows, row)
+			v.Properties = kept
 		}
-		// ADR-0161 D12: each listed row's erased inputs, as GetObjectAsOf
-		// reports them (ENG-2438).
-		if len(out.Rows) == 0 {
-			return nil
+		if !condsHold(v, c.Where) {
+			continue
 		}
-		pairs := make([]histPair, len(out.Rows))
-		for i, row := range out.Rows {
-			pairs[i] = histPair{Entity: row.EntityID, At: a.At}
+		views = append(views, v)
+	}
+	return views, nil
+}
+
+// totalsOf is c as its groups are computed: with GroupTotals, one bucket over
+// every object (the groups added up).
+func totalsOf(c checked) checked {
+	if c.Totals {
+		c.GroupBy = nil
+	}
+	return c
+}
+
+// rowOf renders one listed object's requested fields.
+func rowOf(c checked, v domain.ObjectView) domain.ObjectRow {
+	row := domain.ObjectRow{EntityID: v.EntityID}
+	for _, f := range c.Fields {
+		if val, ok := propValue(v, f.Name); ok {
+			ov := domain.ObjectValue{Property: f.Name, Value: val, Unit: unitOr("", c.Spec, f.Name)}
+			if p, ok := propOf(v, f.Name); ok { // the known view's clocks (D6 revision 7)
+				ov.SourceRecordedAt, ov.KnownAt, ov.KnownBasis = p.SourceRecordedAt, p.KnownAt, p.KnownBasis
+			}
+			row.Values = append(row.Values, ov)
 		}
-		erased, err := readErasedInputsPairs(ctx, tx, scope, ns, pairs, a.View)
-		if err != nil {
-			return err
-		}
-		for i := range out.Rows {
-			out.Rows[i].ErasedInputs = erased[i]
-		}
+	}
+	return row
+}
+
+// withErasedInputs sets each listed row's erased inputs, as GetObjectAsOf
+// reports them (ADR-0161 D12, ENG-2438).
+func withErasedInputs(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, a asOfSpec, rows []domain.ObjectRow) error {
+	if len(rows) == 0 {
 		return nil
+	}
+	pairs := make([]histPair, len(rows))
+	for i, row := range rows {
+		pairs[i] = histPair{Entity: row.EntityID, At: a.At}
+	}
+	erased, err := readErasedInputsPairs(ctx, tx, scope, ns, pairs, a.View)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		rows[i].ErasedInputs = erased[i]
+	}
+	return nil
+}
+
+// listAsOfPaged answers a paged as-of list (ObjectAsOf.Paged, ADR-0161 D6
+// amendment, ENG-2877): the event window's candidates are read in entity-id
+// order after the token's position. A group request reads up to
+// ObjectsAsOfMaxResolved of them and answers their groups (or totals); a list
+// reads them in chunks of a page until the page is full or that many were
+// examined. The token names the last candidate read (or the last row
+// returned), so the next request starts after it; no token means the window
+// is exhausted. Entity-set and link-filter bounds still apply to every page,
+// each resolved within its own bound as on an unpaged list.
+func (r *Reader) listAsOfPaged(ctx context.Context, scope *domain.TagPredicate, q domain.ObjectsQuery, c checked,
+	reg *domain.KindRegistry, rels *domain.RelationRegistry) (domain.ObjectsResult, error) {
+	out := domain.ObjectsResult{Kind: c.Spec.Kind, DeclVersion: c.DeclVersion, AsOf: c.AsOf.answer(c.Bound)}
+	cur, err := decodeToken(q, c)
+	if err != nil {
+		return domain.ObjectsResult{}, err
+	}
+	after := ""
+	if cur != nil {
+		after = cur.ID
+	}
+	a := *c.AsOf
+	err = r.read(ctx, func(tx pgx.Tx) error {
+		var keep map[string]bool // the other bounds, resolved once
+		meet := func(ids []string) {
+			next := map[string]bool{}
+			for _, id := range ids {
+				if keep == nil || keep[id] {
+					next[id] = true
+				}
+			}
+			keep = next
+		}
+		if len(c.Entities) > 0 {
+			meet(c.Entities)
+		}
+		for i, lf := range c.Links {
+			ids, err := r.linkSources(ctx, tx, scope, reg, rels, c, a, lf)
+			if err != nil {
+				return fmt.Errorf("links[%d]: %w", i, err)
+			}
+			meet(ids)
+		}
+		chunk := domain.ObjectsAsOfMaxResolved
+		if !c.Group {
+			chunk = c.PageSize
+		}
+		var views []domain.ObjectView
+		for examined := 0; ; {
+			ids, last, scanned, err := windowEntitiesAfter(ctx, tx, scope, c, a, after, chunk)
+			if err != nil {
+				return err
+			}
+			examined += scanned
+			full := scanned == chunk
+			if scanned > 0 {
+				after = last
+			}
+			set := ids
+			if keep != nil {
+				set = make([]string, 0, len(ids))
+				for _, id := range ids {
+					if keep[id] {
+						set = append(set, id)
+					}
+				}
+			}
+			vs, err := r.admittedViews(ctx, tx, scope, reg, rels, c, set)
+			if err != nil {
+				return err
+			}
+			if c.Group {
+				out.Groups, out.Truncated, err = groupViews(totalsOf(c), vs)
+				if err != nil {
+					return err
+				}
+				if full {
+					out.NextPageToken = encodeToken(q, c, nil, after)
+				}
+				return nil
+			}
+			for i, v := range vs {
+				if len(views) == c.PageSize {
+					// The page filled inside this chunk: continue after the
+					// last row returned.
+					out.NextPageToken = encodeToken(q, c, nil, vs[i-1].EntityID)
+					break
+				}
+				views = append(views, v)
+			}
+			if out.NextPageToken != "" || !full {
+				break
+			}
+			if len(views) == c.PageSize || examined >= domain.ObjectsAsOfMaxResolved {
+				out.NextPageToken = encodeToken(q, c, nil, after)
+				break
+			}
+		}
+		for _, v := range views {
+			out.Rows = append(out.Rows, rowOf(c, v))
+		}
+		return withErasedInputs(ctx, tx, scope, c.Namespace, a, out.Rows)
 	})
 	if err != nil {
 		return domain.ObjectsResult{}, err
@@ -331,6 +472,97 @@ func windowEntities(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, 
 		return nil, tooBroad("event window")
 	}
 	return ids, nil
+}
+
+// windowEntitiesAfter is windowEntities for a paged list (ENG-2877): the
+// window's next candidates in entity-id order after `after` ("" = from the
+// first), never refused. It scans at most limit entities (the ones with a row
+// in the window, or a standing item value asserted in it) and returns those
+// admitted as windowEntities admits them, plus the last id scanned — the next
+// page's position, even when none of the scanned ids is admitted. The scan
+// walks the entity index (idx_observations_entity_time) from `after` and
+// stops after limit ids, so a page costs its own entities, not the window's.
+// The order is the database's (the column's collation); callers never
+// re-sort.
+func windowEntitiesAfter(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, c checked, a asOfSpec, after string, limit int) (ids []string, last string, scanned int, err error) {
+	b := &sqlb{scope: scope}
+	t := b.arg(a.At) + "::timestamptz"
+	prefix := c.Spec.ObjectPrefix()
+	nsArg, from, to := b.arg(c.Namespace), b.arg(a.Window.From), b.arg(a.Window.To)
+	pre, aft := b.arg(prefix+"/"), b.arg(after)
+	lim := fmt.Sprint(limit)
+	// Scanned: (id, admitted already). An observation-backed id is admitted
+	// below; an item value's id passed its fence here.
+	sql := `SELECT u.entity_id, bool_or(u.item) FROM (
+		(SELECT DISTINCT entity_id, false AS item FROM observations
+			WHERE namespace_id = ` + nsArg + ` AND entity_id > ` + aft + ` AND starts_with(entity_id, ` + pre + `)
+			AND occurred_at >= ` + from + ` AND occurred_at < ` + to + ` ORDER BY entity_id LIMIT ` + lim + `)
+		UNION ALL
+		(SELECT DISTINCT r.entity_id, true FROM resolutions r JOIN knowledge_items ki ON ki.id = r.item_id AND NOT ki.negation
+			WHERE r.namespace_id = ` + nsArg + ` AND r.entity_id > ` + aft + ` AND starts_with(r.entity_id, ` + pre + `) AND ` + ResolutionAsOf("r", t) +
+		` AND ki.asserted_at >= ` + from + ` AND ki.asserted_at < ` + to
+	fence, fargs := textArrayFence(scope, "ki.classification", len(b.args))
+	b.args = append(b.args, fargs...)
+	sql += fence + ` ORDER BY r.entity_id LIMIT ` + lim + `)) u GROUP BY u.entity_id ORDER BY u.entity_id LIMIT ` + lim
+	rows, err := tx.Query(ctx, sql, b.args...)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	type scanRow struct {
+		id   string
+		item bool
+	}
+	var all []scanRow
+	for rows.Next() {
+		var s scanRow
+		if err := rows.Scan(&s.id, &s.item); err != nil {
+			rows.Close()
+			return nil, "", 0, err
+		}
+		all = append(all, s)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, "", 0, err
+	}
+	if len(all) == 0 {
+		return nil, "", 0, nil
+	}
+	var check []string
+	for _, s := range all {
+		if !s.item {
+			check = append(check, s.id)
+		}
+	}
+	admitted := map[string]bool{}
+	if len(check) > 0 {
+		// windowEntities' admission, per scanned entity: a row in the window
+		// the view admits at T and the reader may see.
+		ab := &sqlb{scope: scope}
+		at := ab.arg(a.At) + "::timestamptz"
+		ans, af, atTo := ab.arg(c.Namespace), ab.arg(a.Window.From), ab.arg(a.Window.To)
+		q := `SELECT s.id FROM unnest(` + ab.arg(check) + `::text[]) AS s(id)
+			CROSS JOIN LATERAL (SELECT 1 FROM observations o WHERE o.namespace_id = ` + ans + ` AND o.entity_id = s.id
+			AND o.occurred_at >= ` + af + ` AND o.occurred_at < ` + atTo + viewPredicate("o", at, a.View) +
+			ab.typedRowVisible("o.evidence_id", "o.classification") + ` LIMIT 1) admitted`
+		arows, err := tx.Query(ctx, q, ab.args...)
+		if err != nil {
+			return nil, "", 0, err
+		}
+		got, err := pgx.CollectRows(arows, pgx.RowTo[string])
+		if err != nil {
+			return nil, "", 0, err
+		}
+		for _, id := range got {
+			admitted[id] = true
+		}
+	}
+	for _, s := range all {
+		if s.item || admitted[s.id] {
+			ids = append(ids, s.id)
+		}
+	}
+	return ids, all[len(all)-1].id, len(all), nil
 }
 
 // linkSources: the objects of the list's kind that reach, over links
