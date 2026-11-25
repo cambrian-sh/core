@@ -308,6 +308,39 @@ func (f ApprovalRoleHoldersFunc) RoleHolders(ctx context.Context, role string) (
 	return nil, nil
 }
 
+// ApprovalPeople answers whether a person is active in the organisation
+// (premium: the org directory). It is a required hub constructor argument
+// (AddressedHubConfig.People, AGENTS.md §2.3): a person:<id> rule addresses
+// the person only while active (ADR-0142 D18; owner decision 2026-11-25,
+// ENG-2916); a lookup error addresses nobody. Plain OSS core passes
+// AllPeopleActive explicitly; with none at all, a person rule addresses nobody.
+type ApprovalPeople interface {
+	PersonActive(ctx context.Context, id string) (bool, error)
+}
+
+// AllPeopleActive is the explicit OSS people source: every person a rule
+// names is active (a person:<id> rule matches the answerer's id alone).
+type AllPeopleActive struct{}
+
+// PersonActive implements ApprovalPeople.
+func (AllPeopleActive) PersonActive(context.Context, string) (bool, error) { return true, nil }
+
+// ApprovalPeopleFunc is a people source read at call time (the plugin's
+// directory exists only after its Build, the hub before). While the function
+// returns nil, a person rule addresses nobody (fail closed).
+type ApprovalPeopleFunc func() ApprovalPeople
+
+// PersonActive implements ApprovalPeople.
+func (f ApprovalPeopleFunc) PersonActive(ctx context.Context, id string) (bool, error) {
+	if f == nil {
+		return false, nil
+	}
+	if p := f(); p != nil {
+		return p.PersonActive(ctx, id)
+	}
+	return false, nil
+}
+
 // ApprovalAreaOwners resolves the area_owner rule for one action class: the
 // person who owns the area of the item's object (ADR-0165 D6). The plugin that
 // raises the class installs it (AddressedHub.SetAreaOwners) and answers from its

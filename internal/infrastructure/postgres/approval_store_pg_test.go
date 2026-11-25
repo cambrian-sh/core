@@ -42,7 +42,7 @@ func newApprovalStore(t *testing.T) (*PgApprovalStore, context.Context) {
 // it is answerable there by an addressee only, and its standing grant persists.
 func TestPg_ApprovalHubDurableAcrossRestart(t *testing.T) {
 	st, ctx := newApprovalStore(t)
-	h1 := domain.NewAddressedHub(domain.AddressedHubConfig{Store: st})
+	h1 := domain.NewAddressedHub(domain.AddressedHubConfig{People: domain.AllPeopleActive{}, Store: st})
 	it, err := h1.Raise(ctx, domain.ApprovalRequest{
 		Kind: domain.ApprovalKindMachineConsent, ToolName: "pgapt-write", Machine: "laptop",
 		Beneficiary: domain.UserPrincipal("alice"), Candidates: []string{"laptop"},
@@ -50,7 +50,7 @@ func TestPg_ApprovalHubDurableAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h2 := domain.NewAddressedHub(domain.AddressedHubConfig{Store: st}) // the restart
+	h2 := domain.NewAddressedHub(domain.AddressedHubConfig{People: domain.AllPeopleActive{}, Store: st}) // the restart
 	got, err := h2.Get(ctx, it.ID)
 	if err != nil || got.State != domain.ApprovalPending || got.RuleSummary() != "self" ||
 		got.Beneficiary != domain.UserPrincipal("alice") || len(got.Candidates) != 1 {
@@ -67,7 +67,7 @@ func TestPg_ApprovalHubDurableAcrossRestart(t *testing.T) {
 	if _, err := h2.Answer(ctx, it.ID, domain.ApprovalAnswer{Approved: false, By: domain.Approver{Principal: domain.UserPrincipal("alice")}}); err == nil {
 		t.Fatal("a resolved approval was answered twice")
 	}
-	h3 := domain.NewAddressedHub(domain.AddressedHubConfig{Store: st})
+	h3 := domain.NewAddressedHub(domain.AddressedHubConfig{People: domain.AllPeopleActive{}, Store: st})
 	list, err := h3.ListStanding(ctx, domain.StandingQuery{Scope: "person:alice"})
 	if err != nil || len(list) != 1 || list[0].GrantedBy.Principal != domain.UserPrincipal("alice") || list[0].ExpiresAt.IsZero() {
 		t.Fatalf("standing after restart: %+v %v", list, err)

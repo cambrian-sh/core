@@ -118,7 +118,7 @@ func TestApprovalPolicy_RejectsSelfOnlyNeverSelfClass(t *testing.T) {
 func TestHub_OperatorApprovesToolAndBothEventsPublish(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 	log, bus := newBusLog()
-	h := NewAddressedHub(AddressedHubConfig{Bus: bus, DefaultTimeout: 2 * time.Second})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Bus: bus, DefaultTimeout: 2 * time.Second})
 	ch, cancel := h.Watch(opWatch("op-1"))
 	defer cancel()
 
@@ -145,7 +145,7 @@ func TestHub_OperatorApprovesToolAndBothEventsPublish(t *testing.T) {
 }
 
 func TestHub_NoEligibleSubscriberFailsClosed(t *testing.T) {
-	h := NewAddressedHub(AddressedHubConfig{DefaultTimeout: time.Second})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, DefaultTimeout: time.Second})
 	// A subscriber exists, but it delivers to a non-operator, who cannot answer a
 	// tool approval: still "no approver".
 	_, cancel := h.Watch(ApprovalWatch{For: Approver{Principal: hubBob}})
@@ -161,7 +161,7 @@ func TestHub_NoEligibleSubscriberFailsClosed(t *testing.T) {
 func TestHub_ExpiredAndWithdrawnPublishResolution(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 	log, bus := newBusLog()
-	h := NewAddressedHub(AddressedHubConfig{Bus: bus, DefaultTimeout: 40 * time.Millisecond})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Bus: bus, DefaultTimeout: 40 * time.Millisecond})
 	ch, cancel := h.Watch(opWatch("op"))
 	defer cancel()
 
@@ -216,7 +216,7 @@ func (s *answerOnPendingStore) PutApproval(ctx context.Context, it ApprovalItem)
 func TestHub_AnswerBeforeAwaitRegistersIsNotLost(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 	store := &answerOnPendingStore{ApprovalStore: NewMemoryApprovalStore()}
-	h := NewAddressedHub(AddressedHubConfig{Store: store, DefaultTimeout: 10 * time.Second})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Store: store, DefaultTimeout: 10 * time.Second})
 	store.answer = func(id string) {
 		if _, err := h.Answer(context.Background(), id, ApprovalAnswer{Approved: true, By: OperatorApprover("op-1")}); err != nil {
 			t.Errorf("answer in the gap refused: %v", err)
@@ -243,7 +243,7 @@ func TestHub_AnswerBeforeAwaitRegistersIsNotLost(t *testing.T) {
 // stranger, and accepts the beneficiary.
 func TestHub_OnlyAddresseesCanAnswer(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
-	h := NewAddressedHub(AddressedHubConfig{ConsentTimeout: 2 * time.Second})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, ConsentTimeout: 2 * time.Second})
 	audit, cancelAudit := h.Watch(ApprovalWatch{For: OperatorApprover("root"), All: true})
 	defer cancelAudit()
 	_, cancelAlice := h.Watch(ApprovalWatch{For: Approver{Principal: hubAlice}})
@@ -285,7 +285,7 @@ func TestHub_NamedPersonAndRoleRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewAddressedHub(AddressedHubConfig{Policy: p, RoleHolders: StoredApprovalRoles{}})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Policy: p, RoleHolders: StoredApprovalRoles{}})
 	carol := Approver{Principal: UserPrincipal("carol")}
 	comp := Approver{Principal: UserPrincipal("dave"), Roles: []string{"compliance"}}
 	for _, tc := range []struct {
@@ -316,7 +316,7 @@ func TestHub_RelationshipRuleFailsClosedNeedsHierarchy(t *testing.T) {
 	cfg.Rules = append(cfg.Rules, ApprovalClassRule{Class: "expense", Approvers: []string{"relationship:supervisor"}})
 	p, _ := NewConfigApprovalPolicy(cfg)
 	log, bus := newBusLog()
-	h := NewAddressedHub(AddressedHubConfig{Policy: p, Bus: bus})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Policy: p, Bus: bus})
 	_, cancel := h.Watch(ApprovalWatch{For: Approver{Principal: hubAlice}})
 	defer cancel()
 	d, err := h.Request(context.Background(), ApprovalRequest{ActionClass: "expense", ToolName: "file_expense", Beneficiary: hubAlice})
@@ -353,7 +353,7 @@ func TestHub_OneTimeVsStandingRevokeAndExpiry(t *testing.T) {
 	now := time.Date(2026, 11, 6, 9, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	h := NewAddressedHub(AddressedHubConfig{ConsentTimeout: 2 * time.Second, Now: clock})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, ConsentTimeout: 2 * time.Second, Now: clock})
 	ch, cancel := h.Watch(ApprovalWatch{For: Approver{Principal: hubAlice}})
 	defer cancel()
 	req := func(args string) ApprovalRequest {
@@ -425,7 +425,7 @@ func TestHub_NeverSelfApprovable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewAddressedHub(AddressedHubConfig{Policy: p, RoleHolders: StoredApprovalRoles{}})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Policy: p, RoleHolders: StoredApprovalRoles{}})
 	it, _ := h.Raise(context.Background(), ApprovalRequest{ActionClass: "payment", ToolName: "pay", Beneficiary: hubAlice})
 	if it.RuleSummary() != "role:finance" {
 		t.Fatalf("self must be dropped for a never-self class: %q", it.RuleSummary())
@@ -462,7 +462,7 @@ func TestHub_DurableAcrossRestart(t *testing.T) {
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
 
 	// Process 1 raises and dies before an answer.
-	h1 := NewAddressedHub(AddressedHubConfig{Store: store, DefaultTimeout: 10 * time.Minute, Now: clock})
+	h1 := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Store: store, DefaultTimeout: 10 * time.Minute, Now: clock})
 	ch1, cancel1 := h1.Watch(opWatch("op"))
 	ctx1, die := context.WithCancel(context.Background())
 	done := raiseAsync(ctx1, h1, ApprovalRequest{AgentID: "a", ToolName: "deploy", Timeout: 10 * time.Minute})
@@ -476,7 +476,7 @@ func TestHub_DurableAcrossRestart(t *testing.T) {
 	_ = store.PutApproval(context.Background(), first)
 
 	// Process 2: the item is listed as pending, answerable by an operator.
-	h2 := NewAddressedHub(AddressedHubConfig{Store: store, DefaultTimeout: 10 * time.Minute, Now: clock})
+	h2 := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Store: store, DefaultTimeout: 10 * time.Minute, Now: clock})
 	pending, _ := h2.List(context.Background(), ApprovalQuery{States: []ApprovalState{ApprovalPending}})
 	if len(pending) != 1 || pending[0].ID != first.ID {
 		t.Fatalf("pending after restart = %+v", pending)
@@ -524,7 +524,7 @@ func TestHub_DurableAcrossRestart(t *testing.T) {
 		RaisedAt: now, ExpiresAt: now.Add(time.Minute), Rules: []ApprovalRule{{Kind: ApprovalRuleOperator}}}
 	_ = store.PutApproval(context.Background(), orphan)
 	log, bus := newBusLog()
-	h3 := NewAddressedHub(AddressedHubConfig{Store: store, Now: clock, Bus: bus, SweepInterval: time.Hour})
+	h3 := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Store: store, Now: clock, Bus: bus, SweepInterval: time.Hour})
 	mu.Lock()
 	now = now.Add(2 * time.Minute)
 	mu.Unlock()
@@ -542,7 +542,7 @@ func TestHub_DurableAcrossRestart(t *testing.T) {
 // Async items (account confirmation, publish) wait durably with no connected
 // approver, and their kind handler applies the effect when approved.
 func TestHub_AsyncItemRunsHandlerOnApproval(t *testing.T) {
-	h := NewAddressedHub(AddressedHubConfig{})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}})
 	var applied []string
 	h.HandleKind(ApprovalKindAccountConfirm, func(_ context.Context, it ApprovalItem) error {
 		applied = append(applied, it.Object)
@@ -567,7 +567,7 @@ func TestHub_AsyncItemRunsHandlerOnApproval(t *testing.T) {
 }
 
 func TestHub_ChooseMachineValidatesChoice(t *testing.T) {
-	h := NewAddressedHub(AddressedHubConfig{})
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}})
 	it, _ := h.Raise(context.Background(), ApprovalRequest{Kind: ApprovalKindChooseMachine, ToolName: "read_file",
 		Candidates: []string{"a", "b"}, Beneficiary: hubAlice})
 	if _, err := h.Answer(context.Background(), it.ID, ApprovalAnswer{Approved: true, Choice: "c", By: Approver{Principal: hubAlice}}); !errors.Is(err, ErrApprovalBadChoice) {

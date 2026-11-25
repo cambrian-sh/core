@@ -32,7 +32,7 @@ func boundHub(t *testing.T, access ApprovalAccess, now *time.Time, approvers ...
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewAddressedHub(AddressedHubConfig{Policy: pol, Access: access, Now: func() time.Time { return *now }})
+	return NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}, Policy: pol, Access: access, Now: func() time.Time { return *now }})
 }
 
 func testBinding(now time.Time) ApprovalBinding {

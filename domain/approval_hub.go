@@ -50,6 +50,9 @@ type AddressedHub struct {
 	// roleHolders is the one source for role:<name> rules, injected at
 	// construction (AddressedHubConfig.RoleHolders, ADR-0142 D18).
 	roleHolders ApprovalRoleHolders
+	// people gates person:<id> rules on the person being active, injected at
+	// construction (AddressedHubConfig.People, ADR-0142 D18).
+	people ApprovalPeople
 	// access is the approver fence for bound (per-action) approvals
 	// (ADR-0169 A1); nil ⇒ a bound request fails closed.
 	access ApprovalAccess
@@ -100,6 +103,11 @@ type AddressedHubConfig struct {
 	// ApprovalRoleHoldersFunc) in premium. Required: nil makes every non-
 	// privileged role rule admit nobody (fail closed, AGENTS.md §2.3).
 	RoleHolders ApprovalRoleHolders
+	// People gates person:<id> rules (ADR-0142 D18, ENG-2916): AllPeopleActive
+	// in plain OSS core, the org directory (through an ApprovalPeopleFunc) in
+	// premium. Required: nil makes every person rule address nobody (fail
+	// closed, AGENTS.md §2.3).
+	People ApprovalPeople
 	// Access is the approver fence of bound (per-action) approvals (ADR-0169
 	// A1): only an approver who may see the payload answers or is shown it.
 	// nil ⇒ every bound request fails closed as unroutable.
@@ -230,6 +238,7 @@ func NewAddressedHub(cfg AddressedHubConfig) *AddressedHub {
 		policy:        cfg.Policy,
 		relationships: cfg.Relationships,
 		roleHolders:   cfg.RoleHolders,
+		people:        cfg.People,
 		access:        cfg.Access,
 		toolTimeout:   cfg.DefaultTimeout,
 		consent:       cfg.ConsentTimeout,
@@ -355,6 +364,22 @@ func (h *AddressedHub) SetRelationships(r ApprovalRelationships) {
 	h.mu.Lock()
 	h.relationships = r
 	h.mu.Unlock()
+}
+
+// personActive reports whether a person rule's person may answer now: through
+// the constructor-injected people source; none, or a lookup error, answers no.
+func (h *AddressedHub) personActive(ctx context.Context, id string) bool {
+	if h.people == nil {
+		h.logger.Warn("approvals: no people source on the hub; the person rule addresses nobody", "event", "approval_people_source_missing", "person", id)
+		return false
+	}
+	ok, err := h.people.PersonActive(ctx, id)
+	if err != nil {
+		h.logger.Warn("approvals: person not checked against the organisation; the person rule addresses nobody",
+			"event", "approval_person_check_error", "person", id, "err", err)
+		return false
+	}
+	return ok
 }
 
 // holdsRole reports whether by may answer a role:<name> rule: through the
@@ -1276,7 +1301,7 @@ func (h *AddressedHub) answerable(ctx context.Context, it ApprovalItem, by Appro
 				return true, ""
 			}
 		case ApprovalRulePerson:
-			if personish(by.Principal.Kind) && by.Principal.ID == r.Value {
+			if personish(by.Principal.Kind) && by.Principal.ID == r.Value && h.personActive(ctx, r.Value) {
 				return true, ""
 			}
 		case ApprovalRuleRole:

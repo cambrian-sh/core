@@ -45,7 +45,7 @@ func TestApprovalRoleHolders_InjectedAtHubConstruction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := buildApprovalHub(ctx, cfg, nil, nil, nil, oss.opts.ApprovalRoleHolders)
+	h, err := buildApprovalHub(ctx, cfg, nil, nil, nil, oss.opts.ApprovalRoleHolders, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestApprovalRoleHolders_InjectedAtHubConstruction(t *testing.T) {
 	if err != nil || composed.opts.ApprovalRoleHolders == nil {
 		t.Fatalf("the declared source must reach the options: %v", err)
 	}
-	h, err = buildApprovalHub(ctx, cfg, nil, nil, nil, composed.opts.ApprovalRoleHolders)
+	h, err = buildApprovalHub(ctx, cfg, nil, nil, nil, composed.opts.ApprovalRoleHolders, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

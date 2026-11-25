@@ -110,6 +110,12 @@ type Options struct {
 	// default domain.StoredApprovalRoles.
 	ApprovalRoleHolders ApprovalRoleHoldersSource
 
+	// ApprovalPeople, when non-nil, gates person:<id> approval rules on the
+	// person being active (ADR-0142 D18, Registry.SetApprovalPeople), injected
+	// into the hub at construction behind a fail-closed indirection. nil ⇒ the
+	// OSS default domain.AllPeopleActive.
+	ApprovalPeople ApprovalPeopleSource
+
 	// RoleMappingOwner names the plugin that maps identity-provider groups and
 	// roles to Cambrian roles (ADR-0142 D15; Registry.DeclareRoleMappingOwner).
 	// When set, a non-empty identity.oidc.role_map fails the boot. Empty in plain
