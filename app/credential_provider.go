@@ -47,6 +47,14 @@ type CredentialServices struct {
 	// tests.
 	Approvals *domain.AddressedHub
 
+	// People answers whether a person is active in the organisation: the same
+	// source the approval hub gates person:<id> rules on (ADR-0142 D18) — the
+	// one a plugin declared with Registry.SetApprovalPeople, behind the
+	// indirection that answers "not active" until it is ready, else
+	// domain.AllPeopleActive in plain OSS core. The accounts provider routes the
+	// attention item of an owner no longer active to the Operators (ENG-2918).
+	People domain.ApprovalPeople
+
 	// ServerCredentialModel answers a server's credential model from the LIVE
 	// server list (a console change is seen by the next sign-in). ok=false
 	// for an unknown server; a server with no user_credential block is
@@ -155,6 +163,9 @@ type credentialSeams struct {
 	pending []pendingAudit
 	// approvals is the ADR-0142 D11 addressed hub, handed to the provider.
 	approvals *domain.AddressedHub
+	// people is the approval hub's people source (ADR-0142 D18, ENG-2918),
+	// handed to the provider.
+	people domain.ApprovalPeople
 }
 
 type pendingAudit struct {
@@ -322,6 +333,7 @@ func buildCredentialSource(f NewCredentialSourceFunc, cfg *config.Config, store 
 	}
 	svc := CredentialServices{
 		Approvals: seams.approvals,
+		People:    seams.people,
 		ServerCredentialModel: func(id string) (domain.ServerCredentialModel, bool) {
 			c, _, ok := rt.config(id)
 			if !ok {

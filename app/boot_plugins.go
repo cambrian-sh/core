@@ -85,7 +85,9 @@ func (b *kernelBuild) buildPluginSeams() error {
 	// ADR-0141: the credential provider's late-bound seams. Created here, before
 	// plugins Build, so KernelServices.ResolveCredential / OrgCredentials can be
 	// handed out now and answer once startKernelServices builds the provider.
-	credSeams := &credentialSeams{directory: principalDirectory.get, approvals: toolApproval}
+	credSeams := &credentialSeams{directory: principalDirectory.get, approvals: toolApproval,
+		// ADR-0142 D18 (ENG-2918): the hub's people source, for the provider.
+		people: approvalPeopleSource(b.opts.ApprovalPeople)}
 
 	// Late-bound on purpose: the ingestion processor is part of the server, which is
 	// constructed AFTER this bundle. The plugin holds this pointer from Build and
