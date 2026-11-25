@@ -13,6 +13,7 @@ import (
 	"github.com/cambrian-sh/core/internal/memory/erasureworker"
 	"github.com/cambrian-sh/core/internal/memory/forget"
 	"github.com/cambrian-sh/core/internal/memory/vault"
+	"github.com/cambrian-sh/core/internal/ontology"
 	subnetwork "github.com/cambrian-sh/core/internal/substrate/network"
 )
 
@@ -61,7 +62,11 @@ func (b *kernelBuild) buildSubstrate() error {
 	// ontology_declarations and replays every namespace's applied changes over
 	// them. From here on the stores ask it for a namespace's current registries
 	// per write, so an operator's change takes effect without a restart.
-	ontologies, oerr := LoadOntology(ctx, vec.Pool(), domain.OntologyDoc{Kinds: kindSpecs, Relations: relSpecs}, authorities, authorizer)
+	// Stale object tables rebuild in the background (ENG-1114): the
+	// "ontology-rebuilds" lifecycle runs the job, resuming one a stopped
+	// kernel left.
+	ontologies, oerr := LoadOntology(ctx, vec.Pool(), domain.OntologyDoc{Kinds: kindSpecs, Relations: relSpecs}, authorities, authorizer,
+		ontology.WithBackgroundRebuilds())
 	if oerr != nil {
 		return fmt.Errorf("ontology declarations (ADR-0149): %w", oerr)
 	}

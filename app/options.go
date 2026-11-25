@@ -782,6 +782,13 @@ type KernelServices struct {
 	// configured.
 	OntologyPackages domain.OntologyPackages
 
+	// OntologyRebuilds waits until no object-table rebuild an ontology change
+	// started is pending (ENG-1114). Apply returns once the declarations are
+	// in force; stale tables then rebuild in the background and reads that
+	// depend on rows not yet recomputed answer domain.ErrObjectsRebuilding.
+	// nil when no Postgres is configured.
+	OntologyRebuilds domain.OntologyRebuilds
+
 	// OntologyDrafts reads an agent-drafted ontology change in full for the
 	// person deciding its ontology_change approval (ADR-0149 D2;
 	// T-20261113-approvers-of-an-ontology-change-see-only-a-200): the change, its

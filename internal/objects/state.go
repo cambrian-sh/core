@@ -930,6 +930,82 @@ func upsertRowSQL(spec domain.KindSpec, declVersion int64, ns, entity string, st
 // holds one advisory lock per object until it commits).
 const rebuildBatch = 500
 
+// ErrRebuildSuperseded: the table's rebuild job now targets other
+// declarations (a later ontology change, or none at all) — the walk stopped
+// and the caller plans the table again (ENG-1114: the last change wins).
+var ErrRebuildSuperseded = errors.New("objects: rebuild superseded by a later declarations change")
+
+// AllProperties in a rebuild's changed set means every property and the
+// row's existence may be stale until the walk ends.
+const AllProperties = "*"
+
+// RecordRebuilds records, inside the declarations transaction tx (the one
+// Generate ran in), one rebuild job per stale table, and drops the job of
+// every other table: Generate found it built for these declarations, so a
+// pending walk towards earlier ones has nothing left to do (ENG-1114,
+// migration 0094). changed names, per table, the properties the change may
+// have made stale (AllProperties for all); a table missing from it counts
+// as AllProperties.
+//
+// A job already targeting the same hash keeps its cursor and changed set, so
+// a boot resumes an interrupted walk where it stopped. A job targeting other
+// declarations is reset to the start and its changed set grows by the new
+// one: objects it had not reached still carry the earlier change's staleness,
+// and objects it had reached are stale for the new one (the last change wins).
+func RecordRebuilds(ctx context.Context, tx pgx.Tx, stale []Table, changed map[string][]string) error {
+	names := make([]string, 0, len(stale))
+	for _, t := range stale {
+		names = append(names, t.Name)
+		props, ok := changed[t.Name]
+		if !ok || len(props) == 0 {
+			props = []string{AllProperties}
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO object_table_rebuilds (table_name, target_hash, changed_properties)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (table_name) DO UPDATE SET
+				changed_properties = CASE WHEN object_table_rebuilds.target_hash = EXCLUDED.target_hash
+					THEN object_table_rebuilds.changed_properties
+					ELSE ARRAY(SELECT DISTINCT x FROM unnest(object_table_rebuilds.changed_properties || EXCLUDED.changed_properties) x ORDER BY x) END,
+				cursor_ns = CASE WHEN object_table_rebuilds.target_hash = EXCLUDED.target_hash THEN object_table_rebuilds.cursor_ns ELSE '' END,
+				cursor_entity = CASE WHEN object_table_rebuilds.target_hash = EXCLUDED.target_hash THEN object_table_rebuilds.cursor_entity ELSE '' END,
+				done = CASE WHEN object_table_rebuilds.target_hash = EXCLUDED.target_hash THEN object_table_rebuilds.done ELSE 0 END,
+				started_at = CASE WHEN object_table_rebuilds.target_hash = EXCLUDED.target_hash THEN object_table_rebuilds.started_at ELSE now() END,
+				target_hash = EXCLUDED.target_hash, updated_at = now()`, t.Name, t.Hash, sortedKeys(setOf(props))); err != nil {
+			return fmt.Errorf("objects: record the rebuild of %s: %w", t.Name, err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM object_table_rebuilds WHERE NOT (table_name = ANY($1))`, names); err != nil {
+		return fmt.Errorf("objects: drop finished rebuild jobs: %w", err)
+	}
+	return nil
+}
+
+func setOf(xs []string) map[string]bool {
+	m := make(map[string]bool, len(xs))
+	for _, x := range xs {
+		m[x] = true
+	}
+	return m
+}
+
+// RecordRebuildError notes the walk's last failure on t's job ("" clears it),
+// so the job's state shows why it is not progressing.
+func RecordRebuildError(ctx context.Context, pool *pgxpool.Pool, t Table, failure string) error {
+	_, err := pool.Exec(ctx, `UPDATE object_table_rebuilds SET last_error = $3, updated_at = now()
+		WHERE table_name = $1 AND target_hash = $2`, t.Name, t.Hash, failure)
+	return err
+}
+
+// rebuildKey is one object a walk visits.
+type rebuildKey struct{ ns, entity string }
+
+// after reports whether k comes after the cursor (ns, entity) in byte order,
+// the walk's order.
+func (k rebuildKey) after(ns, entity string) bool {
+	return k.ns > ns || (k.ns == ns && k.entity > entity)
+}
+
 // Rebuild recomputes every row of t from history through the same function the
 // incremental path uses (applyEntity), so a rebuild equals the incremental
 // result; it is idempotent. It walks every entity history knows under t's
@@ -937,9 +1013,31 @@ const rebuildBatch = 500
 // object of t's kind is removed), in batches, and finally records t.Hash as
 // the declarations t was built from. Returns the number of entities walked.
 //
+// The walk is t's rebuild job (object_table_rebuilds, migration 0094,
+// ENG-1114): each batch commits with the job's cursor and progress, so a walk
+// that stops — a crash, a restart — resumes after the last committed object;
+// a table with no job gets one (every property counted as changed). When the
+// job targets another hash — a later change of t's declarations reset it —
+// the walk stops with ErrRebuildSuperseded and commits nothing more. The end
+// records t.Hash in object_table_builds and deletes the job in one
+// transaction.
+//
 // Writes that land while it runs maintain themselves (the live declarations
 // were swapped in before it started) and serialise with it per object.
 func Rebuild(ctx context.Context, pool *pgxpool.Pool, kinds domain.KindSource, t Table) (int, error) {
+	if _, err := pool.Exec(ctx, `INSERT INTO object_table_rebuilds (table_name, target_hash, changed_properties)
+		VALUES ($1, $2, $3) ON CONFLICT (table_name) DO NOTHING`, t.Name, t.Hash, []string{AllProperties}); err != nil {
+		return 0, fmt.Errorf("objects: rebuild %s: job: %w", t.Name, err)
+	}
+	var target, curNS, curEntity string
+	var done int64
+	if err := pool.QueryRow(ctx, `SELECT target_hash, cursor_ns, cursor_entity, done FROM object_table_rebuilds WHERE table_name = $1`,
+		t.Name).Scan(&target, &curNS, &curEntity, &done); err != nil {
+		return 0, fmt.Errorf("objects: rebuild %s: job: %w", t.Name, err)
+	}
+	if target != t.Hash {
+		return 0, ErrRebuildSuperseded
+	}
 	// The declarations barrier (declarationsLockKey): wait for every in-flight
 	// writer that may have read the declarations before the swap, so its
 	// history row is committed — and listed below — before the walk starts.
@@ -952,15 +1050,13 @@ func Rebuild(ctx context.Context, pool *pgxpool.Pool, kinds domain.KindSource, t
 	rows, err := pool.Query(ctx, `
 		SELECT namespace_id, entity_id FROM observations WHERE split_part(entity_id, '/', 1) = ANY($1)
 		UNION SELECT namespace_id, entity_id FROM resolutions WHERE system_to IS NULL AND split_part(entity_id, '/', 1) = ANY($1)
-		UNION SELECT namespace_id, entity_id FROM `+ident(t.Name)+`
-		ORDER BY 1, 2`, t.Prefixes)
+		UNION SELECT namespace_id, entity_id FROM `+ident(t.Name), t.Prefixes)
 	if err != nil {
 		return 0, fmt.Errorf("objects: rebuild %s: list: %w", t.Name, err)
 	}
-	type key struct{ ns, entity string }
-	var keys []key
+	var keys []rebuildKey
 	for rows.Next() {
-		var k key
+		var k rebuildKey
 		if err := rows.Scan(&k.ns, &k.entity); err != nil {
 			rows.Close()
 			return 0, err
@@ -971,25 +1067,64 @@ func Rebuild(ctx context.Context, pool *pgxpool.Pool, kinds domain.KindSource, t
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	for start := 0; start < len(keys); start += rebuildBatch {
-		end := min(start+rebuildBatch, len(keys))
+	// Byte order, not the database collation: the cursor is compared in Go
+	// (rebuildKey.after, RebuildState.Walked), so both sides use one order.
+	sort.Slice(keys, func(i, j int) bool { return keys[j].after(keys[i].ns, keys[i].entity) })
+	todo := keys
+	if curNS != "" || curEntity != "" {
+		i := sort.Search(len(keys), func(i int) bool { return keys[i].after(curNS, curEntity) })
+		todo = keys[i:]
+	}
+	total := done + int64(len(todo))
+	for start := 0; start < len(todo); start += rebuildBatch {
+		batch := todo[start:min(start+rebuildBatch, len(todo))]
+		last := batch[len(batch)-1]
 		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-			for _, k := range keys[start:end] {
+			for _, k := range batch {
 				if err := applyEntity(ctx, tx, kinds, k.ns, k.entity, &t, false); err != nil {
 					return err
 				}
 			}
+			// The cursor commits with the batch, and only while the job
+			// still targets t's hash: a later change resets it, and this
+			// batch's rows are then rolled back (the walk replans).
+			tag, err := tx.Exec(ctx, `UPDATE object_table_rebuilds
+				SET cursor_ns = $3, cursor_entity = $4, done = done + $5, total = $6, updated_at = now(), last_error = ''
+				WHERE table_name = $1 AND target_hash = $2`, t.Name, t.Hash, last.ns, last.entity, len(batch), total)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return ErrRebuildSuperseded
+			}
 			return nil
 		})
+		if errors.Is(err, ErrRebuildSuperseded) {
+			return int(done) + start, err
+		}
 		if err != nil {
-			return start, fmt.Errorf("objects: rebuild %s: %w", t.Name, err)
+			return int(done) + start, fmt.Errorf("objects: rebuild %s: %w", t.Name, err)
 		}
 	}
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO object_table_builds (table_name, spec_hash, built_at) VALUES ($1, $2, now())
-		ON CONFLICT (table_name) DO UPDATE SET spec_hash = EXCLUDED.spec_hash, built_at = EXCLUDED.built_at`,
-		t.Name, t.Hash); err != nil {
-		return len(keys), fmt.Errorf("objects: rebuild %s: record: %w", t.Name, err)
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM object_table_rebuilds WHERE table_name = $1 AND target_hash = $2`, t.Name, t.Hash)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrRebuildSuperseded
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO object_table_builds (table_name, spec_hash, built_at) VALUES ($1, $2, now())
+			ON CONFLICT (table_name) DO UPDATE SET spec_hash = EXCLUDED.spec_hash, built_at = EXCLUDED.built_at`,
+			t.Name, t.Hash)
+		return err
+	})
+	if errors.Is(err, ErrRebuildSuperseded) {
+		return int(total), err
 	}
-	return len(keys), nil
+	if err != nil {
+		return int(total), fmt.Errorf("objects: rebuild %s: record: %w", t.Name, err)
+	}
+	return int(total), nil
 }

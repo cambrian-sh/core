@@ -61,6 +61,10 @@ type Ontology struct {
 	// names exactly one set of rows (the table is append-only), so an entry
 	// never goes stale.
 	past sync.Map
+
+	// jobs walks stale object tables in the background (WithBackgroundRebuilds,
+	// ENG-1114); nil walks them before Load and Apply return.
+	jobs *Rebuilder
 }
 
 // state is one immutable generation: the base snapshot, every namespace that
@@ -89,11 +93,19 @@ var (
 // base row (the first boot writes version 1); then every namespace's changes are
 // replayed over it. A replayed change that no longer validates over a changed
 // seed refuses the boot, naming the namespace — never a silent fallback.
-func Load(ctx context.Context, pool *pgxpool.Pool, seed domain.OntologyDoc, authorities []domain.ResolutionAuthority) (*Ontology, error) {
+//
+// The object tables whose declarations changed are recorded as rebuild jobs
+// in the same transaction as their DDL; a job a stopped kernel left resumes
+// where it stopped (rebuilds.go). With WithBackgroundRebuilds the Rebuilder
+// walks them once started; without, Load walks them before it returns.
+func Load(ctx context.Context, pool *pgxpool.Pool, seed domain.OntologyDoc, authorities []domain.ResolutionAuthority, opts ...LoadOption) (*Ontology, error) {
 	if _, err := domain.NewOntologySnapshot(domain.OntologyBaseNamespace, 0, seed, authorities); err != nil {
 		return nil, err
 	}
 	o := &Ontology{pool: pool, authorities: authorities, seed: seed}
+	for _, opt := range opts {
+		opt(o)
+	}
 	all, baseVersion, err := o.seedAndRead(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("ontology declarations: %w", err)
@@ -112,19 +124,23 @@ func Load(ctx context.Context, pool *pgxpool.Pool, seed domain.OntologyDoc, auth
 	// The object tables (ADR-0149 D3) follow the declarations: generated before
 	// the snapshot is installed, so no write can reach a table that does not
 	// exist yet, then rebuilt from history where their declarations changed.
-	var stale []objects.Table
+	// A boot cannot tell what a stale table was built from, so every property
+	// counts as changed (a job left by a stopped kernel keeps its own set).
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, lockKey); err != nil {
 			return err
 		}
-		stale, err = objects.Generate(ctx, tx, st.snapshots())
-		return err
+		stale, err := objects.Generate(ctx, tx, st.snapshots())
+		if err != nil {
+			return err
+		}
+		return objects.RecordRebuilds(ctx, tx, stale, nil)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("ontology declarations: %w", err)
 	}
 	o.cur.Store(st)
-	if err := o.rebuild(ctx, stale); err != nil {
+	if err := o.afterDeclarations(ctx); err != nil {
 		return nil, fmt.Errorf("ontology declarations: %w", err)
 	}
 	return o, nil
@@ -137,24 +153,6 @@ func (st *state) snapshots() []*domain.OntologySnapshot {
 		out = append(out, s)
 	}
 	return out
-}
-
-// rebuild recomputes each stale object table from history (objects.Rebuild).
-// Each rebuild is logged with the entities it walked and how long it took: a
-// declarations change or a row-format bump (objects rowFormat, e.g. ADR-0158
-// stage 4) rebuilds every affected table once, at boot or on the change, and an
-// operator should see what that cost.
-func (o *Ontology) rebuild(ctx context.Context, stale []objects.Table) error {
-	for _, t := range stale {
-		start := time.Now()
-		n, err := objects.Rebuild(ctx, o.pool, o, t)
-		if err != nil {
-			return err
-		}
-		slog.InfoContext(ctx, "objects: table rebuilt from history", "table", t.Name, "entities", n,
-			"duration_ms", time.Since(start).Milliseconds())
-	}
-	return nil
 }
 
 // row is one persisted version.
@@ -517,9 +515,15 @@ func (o *Ontology) applyAs(ctx context.Context, namespace string, change domain.
 	}
 	// The object tables' DDL commits with the change (ADR-0149 D3), before the
 	// new snapshot is installed, so a write validated against it always finds
-	// its table.
-	stale, err := objects.Generate(ctx, tx, o.cur.Load().with(ns, snap).snapshots())
+	// its table; so do the rebuild jobs of the tables it made stale, naming
+	// the properties whose stored values the walk may still change (ENG-1114).
+	prev := o.cur.Load()
+	nextState := prev.with(ns, snap)
+	stale, err := objects.Generate(ctx, tx, nextState.snapshots())
 	if err != nil {
+		return res, err
+	}
+	if err := objects.RecordRebuilds(ctx, tx, stale, changedProperties(prev, nextState, stale)); err != nil {
 		return res, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -527,11 +531,11 @@ func (o *Ontology) applyAs(ctx context.Context, namespace string, change domain.
 	}
 	o.swap(ns, snap, row{version: version, namespace: ns, doc: change, createdAt: createdAt, author: author, pack: pack})
 	res.Version, res.Applied = version, true
-	if err := o.rebuild(ctx, stale); err != nil {
-		// The change is applied; the rows of a stale table are rebuilt on the
-		// next boot (its recorded fingerprint still differs).
+	if err := o.afterDeclarations(ctx); err != nil {
+		// The change is applied; its rebuild job stays recorded and resumes
+		// at the next boot (or the next change's walk).
 		return res, fmt.Errorf("ontology change applied as version %d, but rebuilding the object tables failed "+
-			"(retried at the next boot): %w", version, err)
+			"(the job resumes at the next boot): %w", version, err)
 	}
 	return res, nil
 }

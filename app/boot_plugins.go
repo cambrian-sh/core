@@ -190,6 +190,11 @@ func (b *kernelBuild) buildPluginSeams() error {
 		return fmt.Errorf("ontology drafts: %w", odErr)
 	}
 	lifecycles = append(lifecycles, Lifecycle{Name: "ontology-drafts", Start: ontologyDrafts.Start, Stop: ontologyDrafts.Stop})
+	// ENG-1114: the one goroutine that rebuilds stale object tables in the
+	// background (it resumes, at start, a rebuild a stopped kernel left).
+	if rb := onto.Rebuilds(); rb != nil {
+		lifecycles = append(lifecycles, Lifecycle{Name: "ontology-rebuilds", Start: rb.Start, Stop: rb.Stop})
+	}
 
 	b.lifecycles = lifecycles
 	b.signalRcv, b.progressSink, b.progressOut = signalRcv, progressSink, progressOut
@@ -405,6 +410,9 @@ func (b *kernelBuild) buildKernelServices() {
 		// ADR-0172 D11: package installs record pack@version on the
 		// declarations they write; the package manager reads it back.
 		OntologyPackages: ontologies.Packages,
+		// ENG-1114: wait for the object-table rebuilds a change started (the
+		// operator's explicit wait option on ApplyOntologyChange).
+		OntologyRebuilds: ontologies.Rebuilds,
 		// The approver's full view of an agent draft (the approval carries only
 		// a bounded preview).
 		OntologyDrafts: ontologyDrafts,

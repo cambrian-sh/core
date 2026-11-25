@@ -163,20 +163,34 @@ type Ontology struct {
 	Live     *ontology.Ontology
 	Seam     domain.Ontology
 	Packages domain.OntologyPackages
+	// Rebuilds waits for the object-table rebuilds a change started
+	// (ENG-1114; the operator's explicit wait option).
+	Rebuilds domain.OntologyRebuilds
 }
 
 // LoadOntology seeds and loads the live declarations over pool: seed is what code
 // and config declare at boot, authorities the resolution policies kinds may name.
 // The single construction path, used by bootstrapKernel and by premium's
 // end-to-end tests alike (the NewSubstrate rule).
+//
+// opts reach ontology.Load: the kernel boot passes
+// ontology.WithBackgroundRebuilds and runs Live.Rebuilds() as a lifecycle, so
+// a change that makes a large object table stale returns before the table is
+// rebuilt (ENG-1114); without it the rebuild runs before Load and Apply return.
 func LoadOntology(ctx context.Context, pool *pgxpool.Pool, seed domain.OntologyDoc,
-	authorities []domain.ResolutionAuthority, authorizer domain.Authorizer) (Ontology, error) {
-	live, err := ontology.Load(ctx, pool, seed, authorities)
+	authorities []domain.ResolutionAuthority, authorizer domain.Authorizer, opts ...ontology.LoadOption) (Ontology, error) {
+	live, err := ontology.Load(ctx, pool, seed, authorities, opts...)
 	if err != nil {
 		return Ontology{}, err
 	}
-	return Ontology{Live: live, Seam: authz.ScopedOntology(authorizer, live, slog.Default()), Packages: live}, nil
+	return Ontology{Live: live, Seam: authz.ScopedOntology(authorizer, live, slog.Default()), Packages: live, Rebuilds: live}, nil
 }
+
+// BackgroundRebuilds is the LoadOntology option the kernel boot passes
+// (ontology.WithBackgroundRebuilds, ENG-1114), for callers outside core that
+// compose the substrate the way the boot does (premium's end-to-end tests):
+// stale object tables rebuild on Live.Rebuilds() once it is started.
+func BackgroundRebuilds() ontology.LoadOption { return ontology.WithBackgroundRebuilds() }
 
 // Ingestor composes evidence capture over this substrate (ADR-0105): the bytes
 // go to blobs, the row and its outbox item to the evidence store.

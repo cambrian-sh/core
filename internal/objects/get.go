@@ -54,6 +54,9 @@ func (r *Reader) Get(ctx context.Context, scope *domain.TagPredicate, namespace,
 	view := domain.ObjectView{EntityID: entityID, Kind: spec.Kind, Namespace: ns}
 	props := declaredProps(spec)
 	err = r.read(ctx, func(tx pgx.Tx) error {
+		if err := getRebuildCheck(ctx, tx, spec.Kind, ns, entityID); err != nil {
+			return err
+		}
 		known, conflicted, err := readObjectRow(ctx, tx, scope, spec, props, ns, entityID, r.now(), &view)
 		if err != nil {
 			return err

@@ -456,6 +456,19 @@ type Ontology interface {
 	Violations(ctx context.Context, principal PrincipalRef, namespace string, limit int) (v []OntologyViolation, truncated bool, err error)
 }
 
+// OntologyRebuilds waits for the object-table rebuilds ontology changes
+// started (ENG-1114). An applied change returns once its declarations are in
+// force; a stale object table is then rebuilt by a background job, and reads
+// that depend on what it has not recomputed are refused with
+// ErrObjectsRebuilding. A caller that must see the finished tables — the
+// operator's explicit wait option, a test, a benchmark timing the rebuild —
+// waits here.
+type OntologyRebuilds interface {
+	// WaitForRebuilds returns when no object-table rebuild is pending, with
+	// the error of a rebuild that failed, or with ctx's error.
+	WaitForRebuilds(ctx context.Context) error
+}
+
 // classifyDimensions classifies the ADR-0161 D1 fields of one predicate.
 // temporal, origin and quantity decide what stored values MEAN: on a populated
 // property a change re-interprets them (breaking; this ADR gives no migration

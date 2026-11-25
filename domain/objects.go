@@ -31,6 +31,14 @@ var ErrObjectsInvalid = errors.New("invalid objects request")
 // same answer for all three (ADR-0128 D12).
 var ErrObjectNotFound = errors.New("object not found")
 
+// ErrObjectsRebuilding refuses a current read whose answer depends on values
+// an object table's background rebuild has not recomputed yet (ENG-1114): a
+// list touching a property the ontology change made stale, or GetObject of an
+// object the walk has not reached (gRPC UNAVAILABLE: retry later). The error
+// text names the table and the progress, "rebuilding, n of m". As-of reads
+// read history, not the tables, and are never refused with it.
+var ErrObjectsRebuilding = errors.New("object table rebuilding")
+
 // Operators of an ObjectCondition (ADR-0149 D6). Which apply to which value
 // type is the validator's table: = != < <= > >= in for numbers and dates;
 // = != in prefix for text; = in for entity refs; is_null for every type.

@@ -31,7 +31,7 @@ ExtraServices: nil
 AgentGRPCServices: nil
 OperatorMethodRoles: nil
 LoginObserver: nil
-Lifecycles: []app.Lifecycle len=11
+Lifecycles: []app.Lifecycle len=12
 PluginCapabilities: nil
 PluginStatuses: []app.PluginStatus len=1
 Conversations: *postgres.PgConversationStore
@@ -243,6 +243,7 @@ approval-hub start=true stop=true
 python-packages start=true stop=true
 python-env-gc start=true stop=true
 ontology-drafts start=true stop=true
+ontology-rebuilds start=true stop=true
 delivery-redrive start=true stop=true
 chat-interrupted-turns start=true stop=true
 chat-pool start=true stop=true
@@ -344,6 +345,7 @@ Conformance: *postgres.PgConformanceStore
 Relations: *ontology.Ontology
 Ontology: authz.scopedOntology
 OntologyPackages: *ontology.Ontology
+OntologyRebuilds: *ontology.Ontology
 OntologyDrafts: *ontology.Drafts
 Objects: authz.scopedObjects
 EvidenceStore: *postgres.PgEvidenceStore

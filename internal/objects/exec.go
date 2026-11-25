@@ -128,6 +128,9 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 	out := domain.ObjectsResult{Kind: c.Spec.Kind, DeclVersion: c.DeclVersion}
 	if c.Group {
 		err = r.read(ctx, func(tx pgx.Tx) error {
+			if err := listRebuildCheck(ctx, tx, c); err != nil {
+				return err
+			}
 			vis, rt, err := visibleClasses(ctx, tx, c, scope)
 			if err != nil {
 				return err
@@ -143,6 +146,9 @@ func (r *Reader) List(ctx context.Context, scope *domain.TagPredicate, q domain.
 		return domain.ObjectsResult{}, err
 	}
 	err = r.read(ctx, func(tx pgx.Tx) error {
+		if err := listRebuildCheck(ctx, tx, c); err != nil {
+			return err
+		}
 		vis, rt, err := visibleClasses(ctx, tx, c, scope)
 		if err != nil {
 			return err
