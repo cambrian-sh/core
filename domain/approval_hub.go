@@ -47,6 +47,9 @@ type AddressedHub struct {
 	store         ApprovalStore
 	policy        ApprovalPolicy
 	relationships ApprovalRelationships
+	// roleHolders is the one source for role:<name> rules, injected at
+	// construction (AddressedHubConfig.RoleHolders, ADR-0142 D18).
+	roleHolders ApprovalRoleHolders
 	// access is the approver fence for bound (per-action) approvals
 	// (ADR-0169 A1); nil ⇒ a bound request fails closed.
 	access ApprovalAccess
@@ -92,6 +95,11 @@ type AddressedHubConfig struct {
 	Policy ApprovalPolicy
 	// Relationships resolves relationship rules (stage 2, premium); nil ⇒ "needs hierarchy".
 	Relationships ApprovalRelationships
+	// RoleHolders is the source of role:<name> rules (ADR-0142 D18, ENG-2914):
+	// StoredApprovalRoles in plain OSS core, the org directory (through an
+	// ApprovalRoleHoldersFunc) in premium. Required: nil makes every non-
+	// privileged role rule admit nobody (fail closed, AGENTS.md §2.3).
+	RoleHolders ApprovalRoleHolders
 	// Access is the approver fence of bound (per-action) approvals (ADR-0169
 	// A1): only an approver who may see the payload answers or is shown it.
 	// nil ⇒ every bound request fails closed as unroutable.
@@ -221,6 +229,7 @@ func NewAddressedHub(cfg AddressedHubConfig) *AddressedHub {
 		store:         cfg.Store,
 		policy:        cfg.Policy,
 		relationships: cfg.Relationships,
+		roleHolders:   cfg.RoleHolders,
 		access:        cfg.Access,
 		toolTimeout:   cfg.DefaultTimeout,
 		consent:       cfg.ConsentTimeout,
@@ -346,6 +355,46 @@ func (h *AddressedHub) SetRelationships(r ApprovalRelationships) {
 	h.mu.Lock()
 	h.relationships = r
 	h.mu.Unlock()
+}
+
+// holdsRole reports whether by may answer a role:<name> rule: through the
+// constructor-injected role source (privileged operator/admin keep the stored
+// role set). StoredApprovalRoles checks the stored set; no source, or a
+// lookup error, answers no (fail closed).
+func (h *AddressedHub) holdsRole(ctx context.Context, by Approver, role string) bool {
+	rh := h.roleHolders
+	if privilegedApprovalRole(role) {
+		return by.HasRole(role)
+	}
+	if _, stored := rh.(StoredApprovalRoles); stored {
+		return by.HasRole(role)
+	}
+	if rh == nil {
+		h.logger.Warn("approvals: no role source on the hub; the role rule addresses nobody", "event", "approval_role_source_missing", "role", role)
+		return false
+	}
+	holders, err := rh.RoleHolders(ctx, role)
+	if err != nil {
+		h.logger.Warn("approvals: role holders not resolved; the role rule addresses nobody", "event", "approval_role_holders_error",
+			"role", role, "err", err)
+		return false
+	}
+	for _, p := range holders {
+		if SamePerson(by.Principal, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// privilegedApprovalRole is a role that keeps the stored role set even with
+// role holders installed (the operator gate's roles).
+func privilegedApprovalRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case ApprovalRoleOperator, "admin":
+		return true
+	}
+	return false
 }
 
 // SetAreaOwners installs the area_owner resolver for one action class
@@ -1231,7 +1280,7 @@ func (h *AddressedHub) answerable(ctx context.Context, it ApprovalItem, by Appro
 				return true, ""
 			}
 		case ApprovalRuleRole:
-			if by.HasRole(r.Value) {
+			if h.holdsRole(ctx, by, r.Value) {
 				return true, ""
 			}
 		case ApprovalRuleOperator:

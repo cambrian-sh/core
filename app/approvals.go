@@ -30,7 +30,7 @@ import (
 // access is the approver fence of per-action approvals (ADR-0169 A1); nil
 // makes every bound request fail closed.
 func buildApprovalHub(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, declared []domain.ApprovalClassRule,
-	access domain.ApprovalAccess) (*domain.AddressedHub, error) {
+	access domain.ApprovalAccess, roles ApprovalRoleHoldersSource) (*domain.AddressedHub, error) {
 	base, err := domain.DefaultApprovalPolicyConfig().WithDeclared(declared)
 	if err != nil {
 		return nil, err
@@ -62,6 +62,7 @@ func buildApprovalHub(ctx context.Context, cfg *config.Config, pool *pgxpool.Poo
 		ActionRecords:  actions,
 		Policy:         policy,
 		Access:         access,
+		RoleHolders:    approvalRoleSource(roles),
 		DefaultTimeout: cfg.Approvals.DefaultTimeout(),
 		ConsentTimeout: time.Duration(cfg.MCP.WorkerConsentTimeoutMs) * time.Millisecond, // 0 ⇒ 120 s
 		SweepInterval:  cfg.Approvals.SweepInterval(),

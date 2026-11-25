@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -265,6 +266,46 @@ type ApprovalPolicy interface {
 // ("needs hierarchy").
 type ApprovalRelationships interface {
 	Approvers(ctx context.Context, beneficiary PrincipalRef, relation string) ([]string, error)
+}
+
+// ApprovalRoleHolders answers who holds a role in the organisation (premium:
+// the org directory's grants). It is a required hub constructor argument
+// (AddressedHubConfig.RoleHolders, AGENTS.md §2.3) and the one source for
+// role:<name> rules (ADR-0142 D18; owner decision 2026-11-25, ENG-2914): roles
+// set outside it (CLI, the env bootstrap operator, OIDC default roles) no
+// longer answer a role rule. The operator rule, and role:operator /
+// role:admin, keep the answerer's stored role set, so a break-glass local
+// operator still works. Plain OSS core passes StoredApprovalRoles explicitly;
+// with none at all, a role rule admits nobody (fail closed).
+type ApprovalRoleHolders interface {
+	RoleHolders(ctx context.Context, role string) ([]PrincipalRef, error)
+}
+
+// StoredApprovalRoles is the explicit OSS role source: a role:<name> rule
+// checks the answerer's stored role set, as before ADR-0142 D18. The hub
+// recognises it and never calls RoleHolders.
+type StoredApprovalRoles struct{}
+
+// RoleHolders implements ApprovalRoleHolders; the hub never calls it.
+func (StoredApprovalRoles) RoleHolders(context.Context, string) ([]PrincipalRef, error) {
+	return nil, errors.New("approvals: StoredApprovalRoles lists no holders; the hub checks the stored role set")
+}
+
+// ApprovalRoleHoldersFunc is a role source read at call time: the composition
+// root builds the hub before plugins are built, and a plugin's directory
+// exists only after its Build. While the function returns nil, a role rule
+// admits nobody (fail closed).
+type ApprovalRoleHoldersFunc func() ApprovalRoleHolders
+
+// RoleHolders implements ApprovalRoleHolders.
+func (f ApprovalRoleHoldersFunc) RoleHolders(ctx context.Context, role string) ([]PrincipalRef, error) {
+	if f == nil {
+		return nil, nil
+	}
+	if r := f(); r != nil {
+		return r.RoleHolders(ctx, role)
+	}
+	return nil, nil
 }
 
 // ApprovalAreaOwners resolves the area_owner rule for one action class: the

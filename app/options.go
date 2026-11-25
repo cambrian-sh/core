@@ -104,6 +104,12 @@ type Options struct {
 	// default. Tier-1 replace-one (Registry.SetAuthenticator).
 	NewAuthenticator NewAuthenticatorFunc
 
+	// ApprovalRoleHolders, when non-nil, is the source of role:<name> approval
+	// rules (ADR-0142 D18, Registry.SetApprovalRoleHolders), injected into the
+	// hub at construction behind a fail-closed indirection. nil ⇒ the OSS
+	// default domain.StoredApprovalRoles.
+	ApprovalRoleHolders ApprovalRoleHoldersSource
+
 	// RoleMappingOwner names the plugin that maps identity-provider groups and
 	// roles to Cambrian roles (ADR-0142 D15; Registry.DeclareRoleMappingOwner).
 	// When set, a non-empty identity.oidc.role_map fails the boot. Empty in plain

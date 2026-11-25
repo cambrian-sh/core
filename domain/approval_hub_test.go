@@ -285,7 +285,7 @@ func TestHub_NamedPersonAndRoleRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewAddressedHub(AddressedHubConfig{Policy: p})
+	h := NewAddressedHub(AddressedHubConfig{Policy: p, RoleHolders: StoredApprovalRoles{}})
 	carol := Approver{Principal: UserPrincipal("carol")}
 	comp := Approver{Principal: UserPrincipal("dave"), Roles: []string{"compliance"}}
 	for _, tc := range []struct {
@@ -425,7 +425,7 @@ func TestHub_NeverSelfApprovable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewAddressedHub(AddressedHubConfig{Policy: p})
+	h := NewAddressedHub(AddressedHubConfig{Policy: p, RoleHolders: StoredApprovalRoles{}})
 	it, _ := h.Raise(context.Background(), ApprovalRequest{ActionClass: "payment", ToolName: "pay", Beneficiary: hubAlice})
 	if it.RuleSummary() != "role:finance" {
 		t.Fatalf("self must be dropped for a never-self class: %q", it.RuleSummary())

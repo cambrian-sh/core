@@ -191,7 +191,7 @@ func (b *kernelBuild) buildApprovalsAndSessions() error {
 	if b.substrate != nil {
 		approverFence = domain.ObjectsApprovalAccess(b.substrate.ObjectsSeam(b.authorizer))
 	}
-	toolApproval, apprErr := buildApprovalHub(ctx, cfg, vec.Pool(), b.opts.ApprovalClasses, approverFence)
+	toolApproval, apprErr := buildApprovalHub(ctx, cfg, vec.Pool(), b.opts.ApprovalClasses, approverFence, b.opts.ApprovalRoleHolders)
 	if apprErr != nil {
 		return apprErr
 	}
