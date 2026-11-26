@@ -402,6 +402,9 @@ func classifyRelation(old, nw RelationSpec, add addChange) {
 	default:
 		add(ChangeBreaking, subject, "inverse %q -> %q", old.Inverse, nw.Inverse)
 	}
+	if oj, nj := joinKey(old.Join), joinKey(nw.Join); oj != nj {
+		add(ChangeAdditive, subject, "source join %s -> %s", oj, nj)
+	}
 }
 
 // ErrOntologyChangeRefused marks a declarations change that was not applied: a
@@ -510,6 +513,11 @@ func classifyDimensions(ov, nv ValueSpec, populated func() bool, subject string,
 	}
 	if ou, nu := uncertaintyKey(ov.MeasurementUncertainty), uncertaintyKey(nv.MeasurementUncertainty); ou != nu {
 		add(ChangeAdditive, subject, "measurement uncertainty %s -> %s", ou, nu)
+	}
+	// A source binding says where values are read, never what a written
+	// value means (ADR-0180 D8): additive, and still a person's approval.
+	if ob, nb := bindingKey(ov.Source), bindingKey(nv.Source); ob != nb {
+		add(ChangeAdditive, subject, "source binding %s -> %s", ob, nb)
 	}
 }
 

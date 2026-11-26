@@ -409,6 +409,9 @@ type RelationSpec struct {
 	// Inverse names the verb read from the other end ("customer_of" for
 	// "has_customer"); a label for read surfaces, never a second stored link.
 	Inverse string `json:"inverse,omitempty"`
+	// Join is the approved join of the two ends' tables at a source
+	// (ADR-0180 D8; ontology_source.go); nil = none declared.
+	Join *SourceJoin `json:"join,omitempty"`
 }
 
 // Relation cardinalities (RelationSpec.Cardinality).
@@ -515,6 +518,9 @@ func NewRelationRegistry(specs []RelationSpec) (*RelationRegistry, error) {
 				s.Name, s.Closure, ClosureIdentity, ClosureRollup)
 		}
 		if err := validateTypedLink(s); err != nil {
+			return nil, err
+		}
+		if err := validateSourceJoin(s.Name, s.Join); err != nil {
 			return nil, err
 		}
 		rel[s.Name] = s

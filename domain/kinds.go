@@ -73,6 +73,10 @@ type ValueSpec struct {
 	// property's unit. nil = not declared. Methods carry it into their results
 	// as measurement uncertainty; it changes no validation of written values.
 	MeasurementUncertainty *PropertyUncertainty `json:"measurement_uncertainty,omitempty"`
+	// Source binds the property to where its values are read at a source
+	// (ADR-0180 D1, D8; ontology_source.go): source, table or tag, column,
+	// unit. nil = not bound. It changes no validation of written values.
+	Source *SourceBinding `json:"source,omitempty"`
 }
 
 // KindSpec declares one kind's shape: which predicates it may carry, with what
@@ -355,6 +359,9 @@ func NewKindRegistry(specs []KindSpec, authorities []ResolutionAuthority) (*Kind
 			}
 			if len(v.Enum) > 0 && v.Type != "text" {
 				return nil, fmt.Errorf("kind registry: %s/%s: an enum is only valid on a text predicate, not %q", s.Kind, p, v.Type)
+			}
+			if err := validateSourceBinding(s.Kind, p, v.Source); err != nil {
+				return nil, err
 			}
 			if err := validateDimensions(s.Kind, p, v, s.Predicates); err != nil {
 				return nil, err
