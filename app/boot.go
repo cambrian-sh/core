@@ -131,6 +131,7 @@ type kernelBuild struct {
 	credSeams          *credentialSeams
 	memIngestor        *kernelMemoryIngestor
 	docReader          *kernelDocumentReader
+	memSearch          *kernelMemorySearch // ADR-0182 D9; nil without a memory stack
 	evIngestor         *evidence.Ingestor
 	evStore            *postgres.PgEvidenceStore
 	eventStore         *postgres.PgEventStore

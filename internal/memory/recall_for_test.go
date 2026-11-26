@@ -68,3 +68,33 @@ func TestRecallFor_NoPrincipalReadsNothing(t *testing.T) {
 		t.Fatalf("RecallFor(no principal) = %v, %v; authorizer asked %v", got, err, az.got)
 	}
 }
+
+// ADR-0182 D9: MatchesFor reads as the principal like RecallFor — a ScopeSystem
+// left on ctx does not widen it — and runs the single pass without spreading,
+// so a plugin's search adds no graph-reached row and reinforces nothing.
+func TestMatchesFor_ReadsAsThePrincipalWithoutSpreading(t *testing.T) {
+	t.Parallel()
+	az := &kindRecordingAuthorizer{}
+	q := NewQueryService(&queryPrefixEmbedder{}, corpusOfOne(), az)
+	sp := &fakeSpreader{extra: []domain.GraphNodeExpansion{
+		{Document: domain.Document{ID: "linked", Text: "graph-linked fact"}, ActivationEnergy: 0.9},
+	}}
+	q.EnableSpreading(sp)
+	ctx := domain.WithScope(context.Background(), domain.ScopeSystem)
+	person := domain.PrincipalRef{ID: "ayse", Kind: domain.PrincipalUser}
+	got, err := q.MatchesFor(ctx, person, "the answer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(az.got) == 0 || az.got[0] != person {
+		t.Fatalf("authorizer asked about %v, want %v", az.got, person)
+	}
+	for _, r := range got {
+		if r.Document.ID == "linked" {
+			t.Fatal("MatchesFor spread to a graph-reached row")
+		}
+	}
+	if none, err := q.MatchesFor(context.Background(), domain.PrincipalRef{}, "x"); err != nil || none != nil {
+		t.Fatalf("no principal: %v %v", none, err)
+	}
+}

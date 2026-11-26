@@ -297,7 +297,15 @@ type KernelServices struct {
 	// nil ⇒ this deployment cannot resolve references, and an action that needs one
 	// must say so rather than proceeding without evidence.
 	Documents ReactiveDocumentReader
-	Planner   ReactivePlanner // plan generation for start_plan actions
+	// SearchMemory searches principal-serving memory AS the given principal
+	// (ADR-0182 D9): the memory stack's read-only recall pass
+	// (QueryService.SearchMatches) over MemoryStack.Reader(), with the
+	// principal's read predicate resolved by the kernel's Authorizer and carried
+	// on the context into the store's query. It takes a principal, never a
+	// predicate; no predicate refuses with domain.ErrQueryDenied. nil when the
+	// deployment has no memory stack.
+	SearchMemory func(ctx context.Context, principal domain.PrincipalRef, q domain.MemorySearchQuery) ([]domain.MemoryHit, error)
+	Planner      ReactivePlanner // plan generation for start_plan actions
 	// PlanExecutor runs a generated plan through the kernel's real DAG executor —
 	// the Orchestrator.Execute path, with its per-step ADR-0018 budget leases,
 	// session/run persistence and checkpoints (PREM-0032 start_plan). Late-bound:

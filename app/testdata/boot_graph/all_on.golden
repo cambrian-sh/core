@@ -280,6 +280,7 @@ Manager: *agentmgr.AgentManager
 Dispatcher: *yield.Resolver
 Ingestor: *app.scopedMemoryIngestor
 Documents: *app.kernelDocumentReader
+SearchMemory: func(context.Context, domain.PrincipalRef, domain.MemorySearchQuery) ([]domain.MemoryHit, error)
 Planner: *awareness.Planner
 PlanExecutor: *app.kernelPlanExecutor
 LLM: *llm.purposeGenerator

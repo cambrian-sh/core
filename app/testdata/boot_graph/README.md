@@ -118,3 +118,6 @@ History of golden updates:
 - ENG-2940: `+ RunLedgerExpiry: *app.ledgerExpiryHolder` (KernelServices, both goldens) — the
   ledger store's narrow dataset-entry expirer, so the premium source snapshot sweep expires the
   parts and manifest of a snapshot nothing pins (ADR-0180 D6).
+- ENG-2967: `+ SearchMemory: func(context.Context, domain.PrincipalRef, domain.MemorySearchQuery) ([]domain.MemoryHit, error)`
+  (KernelServices, both goldens) — the principal-bound memory search seam (ADR-0182 D9): the memory
+  stack's read-only recall pass read as the given principal, for premium novelty checks.

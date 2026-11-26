@@ -107,6 +107,16 @@ func (b *kernelBuild) buildPluginSeams() error {
 	// mem.Reader() is the stack's tier-1 fail-closed read chokepoint (AGENTS.md §2.1:
 	// NewMemoryStack is the only place it is built; T-20261113-enforcingvectorstore-is-constructed-outside).
 	docReader := newKernelDocumentReader(mem.Reader(), authorizer) // RESOLVED authorizer: it turns the principal into the predicate the by-id read needs (ENG-1610)
+	// ADR-0182 D9: principal-bound memory search — the memory stack's own
+	// read-only recall pass over the same tier-1 reader, with the RESOLVED
+	// authorizer turning the principal into its predicate.
+	if mem.QueryService != nil {
+		ms, err := newKernelMemorySearch(mem.QueryService, authorizer)
+		if err != nil {
+			return fmt.Errorf("memory search seam: %w", err)
+		}
+		b.memSearch = ms
+	}
 
 	// ADR-0105/0108: the evidence foundation's pieces, built ONCE here so the
 	// plugin seam, the ingest chokepoint and the outbox consumer share one
@@ -264,9 +274,10 @@ func (b *kernelBuild) buildKernelServices() {
 		// brain through the SAME pipeline as every other ingest, rather than beside
 		// it — which is what makes the content chunked, structured, extracted and
 		// retrievable instead of merely detected-over and dropped.
-		Ingestor:    memIngestor,
-		Documents:   docReader,
-		AgentExists: reg.HasAgent,
+		Ingestor:     memIngestor,
+		Documents:    docReader,
+		SearchMemory: b.memorySearchSeam(),
+		AgentExists:  reg.HasAgent,
 		// Contract 0074: enumeration, not just existence. AgentExists answers "is
 		// this one real?"; ListPrincipals needs "which ones are", to find a policy
 		// linked to a principal that is not.

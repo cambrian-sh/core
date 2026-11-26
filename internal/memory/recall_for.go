@@ -62,3 +62,23 @@ func (q *QueryService) RecallFor(ctx context.Context, p domain.PrincipalRef, que
 	ctx = domain.EnsureQueryCorrelation(ctx, p.String(), query)
 	return q.searchByType(ctx, query, p.String(), docType, docType == domain.DocTypeMnemonicFact)
 }
+
+// MatchesFor is SearchMatches read AS principal p (ADR-0182 D9, the plugin
+// memory-search seam KernelServices.SearchMemory): the same single recall pass
+// — query-prefixed embedding, dense and lexical fusion, the Stage-A blend, the
+// relevance floor — with the read predicate the Authorizer resolves for p,
+// exactly as RecallFor resolves it, and without the associative spreading
+// (so without Hebbian reinforcement), the agentic wrap or the substrate
+// citations: a plugin's search changes nothing it reads.
+//
+// Any read scope an upstream caller left on ctx is shadowed, so the read can
+// only ever be p's. A zero principal reads nothing: (nil, nil).
+func (q *QueryService) MatchesFor(ctx context.Context, p domain.PrincipalRef, query string) ([]domain.SearchResult, error) {
+	if p.ID == "" {
+		return nil, nil
+	}
+	ctx = domain.WithScope(ctx, nil)
+	ctx = context.WithValue(ctx, readAsCtxKey{}, p)
+	ctx = domain.EnsureQueryCorrelation(ctx, p.String(), query)
+	return q.searchByType(ctx, query, p.String(), domain.DocTypeMnemonicFact, false)
+}
