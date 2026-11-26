@@ -99,6 +99,11 @@ func (s *Server) UploadArtifact(ctx context.Context, req *pb.UploadArtifactReque
 	// ADR-0142 D12: an artifact uploaded while working a person's conversation
 	// is private to that person (the owner comes from the lease, never the request).
 	ctx = s.withConversationOwner(ctx)
+	// ADR-0175 D13: an FMU carries native binaries; it never enters the
+	// registry the sandbox stages from.
+	if domain.IsFMU("", req.GetContent()) {
+		return nil, status.Error(codes.InvalidArgument, domain.ErrFMUNotSupported.Error())
+	}
 	principal := artifactPrincipal(ctx)
 	// A hint the decision point refuses (a coined or broadening tag) is refused
 	// HERE with InvalidArgument: the ledger writer would otherwise drop the hint and

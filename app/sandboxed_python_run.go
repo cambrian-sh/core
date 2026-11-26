@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	core "github.com/cambrian-sh/core"
 	"github.com/cambrian-sh/core/domain"
 	"github.com/cambrian-sh/core/internal/config"
 	"github.com/cambrian-sh/core/internal/pyrun"
@@ -59,6 +62,9 @@ func newSandboxedPythonRun(cfg *config.Config, env pythonEnvGate, ledger domain.
 		Ledger: artifacts, MaxArtifactBytes: m.MaxArtifactBytes,
 		WorkerBatchWallClock: m.WorkerBatchWallClock(), WorkerIdle: m.WorkerIdle(),
 		ModulePaths: modulePaths(m.ModulePaths, pluginModules),
+		// ADR-0175 D12: an environment not built from this release's lock is
+		// development-only, and its computations say so in their stamp.
+		ReleaseLockSHA256: releaseLockSHA256(),
 	})
 	if err != nil {
 		slog.Error("ADR-0164 D4: sandboxed Python run unavailable; every run is refused", "err", err)
@@ -234,4 +240,15 @@ func methodsSandboxPolicy(cfg *config.Config, m config.MethodsConfig) *sandbox.P
 		CgroupParent: cfg.MCP.Sandbox.CgroupParent,
 		HidePaths:    hide,
 	}
+}
+
+// releaseLockSHA256 is the sha256 of the embedded release base lock (the lock
+// every kernel-built environment installs); "" when the build has none.
+func releaseLockSHA256() string {
+	b, err := core.AgentsFS.ReadFile(baseLockPath)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }

@@ -64,6 +64,12 @@ type SandboxedEnvironment struct {
 	// BLAS is the BLAS the numeric libraries load at run time: library,
 	// version and the CPU kernel it selected (e.g. "openblas 0.3.29 Haswell").
 	BLAS string `json:"blas"`
+	// DevelopmentOnly marks an environment built from a lock other than the
+	// build's release lock: a development-only environment, where libraries
+	// that never ship (AGPL, e.g. PM4Py, OpenModelica) may run (ADR-0175
+	// D12). A computation stamped with it never reaches validated_for_purpose
+	// and is never decision-grade.
+	DevelopmentOnly bool `json:"development_only,omitempty"`
 }
 
 // SandboxedRunKind says what is running, and so at which tier (ADR-0164 D6).

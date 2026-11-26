@@ -190,6 +190,11 @@ type Options struct {
 	// limit and WorkerIdle how long an idle worker keeps its slot (both > 0).
 	WorkerBatchWallClock time.Duration
 	WorkerIdle           time.Duration
+	// ReleaseLockSHA256 is the sha256 of the build's release base lock
+	// (ADR-0175 D12): an environment whose installed lock differs is
+	// development-only (SandboxedEnvironment.DevelopmentOnly). "" marks no
+	// environment development-only.
+	ReleaseLockSHA256 string
 }
 
 // Runner implements domain.SandboxedPythonRun.
@@ -417,6 +422,10 @@ func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res do
 	inputs := stagedinputs.InputsDir(staged)
 	if inputs == "" {
 		return refused(res, domain.SandboxedCauseInputs, errors.New("the stager returned no inputs folder"))
+	}
+	// ADR-0175 D13: whatever staged it, an FMU never reaches the run.
+	if err := refuseFMUs(inputs); err != nil {
+		return refused(res, domain.SandboxedCauseInputs, err)
 	}
 
 	limits := r.limitsFor(req.Limits)

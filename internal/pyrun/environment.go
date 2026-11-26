@@ -65,5 +65,12 @@ func (r *Runner) Environment(ctx context.Context) (domain.SandboxedEnvironment, 
 		}
 		r.blas[m.ID] = blas
 	}
-	return domain.SandboxedEnvironment{Generation: m.ID, ReleaseLock: m.Inputs.LockSHA256, Platform: m.Inputs.Platform, BLAS: blas}, nil
+	return domain.SandboxedEnvironment{Generation: m.ID, ReleaseLock: m.Inputs.LockSHA256, Platform: m.Inputs.Platform, BLAS: blas,
+		DevelopmentOnly: developmentOnly(r.o.ReleaseLockSHA256, m.Inputs.LockSHA256)}, nil
+}
+
+// developmentOnly reports an environment installed from a lock other than
+// the release lock (ADR-0175 D12).
+func developmentOnly(release, installed string) bool {
+	return release != "" && !strings.EqualFold(release, installed)
 }

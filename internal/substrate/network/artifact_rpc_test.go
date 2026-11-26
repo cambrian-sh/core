@@ -1,6 +1,8 @@
 package network
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -215,6 +217,25 @@ func TestUploadArtifact_SizeCapRefused(t *testing.T) {
 	}
 	if len(raw.rows) != 0 {
 		t.Fatalf("an oversized artifact was recorded")
+	}
+}
+
+// ADR-0175 D13 (ENG-2789): an FMU upload is refused with the reason and
+// nothing is recorded.
+func TestUploadArtifact_FMURefused(t *testing.T) {
+	t.Parallel()
+	s, raw := newArtifactServer(map[string]*domain.TagPredicate{"a": {}}, map[string][]string{"a": {"public_kb"}}, nil)
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	f, _ := w.Create("modelDescription.xml")
+	_, _ = f.Write([]byte("<fmiModelDescription/>"))
+	_ = w.Close()
+	_, err := s.UploadArtifact(agentCtx("a"), &pb.UploadArtifactRequest{Content: b.Bytes()})
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "FMUs are not supported") {
+		t.Fatalf("expected InvalidArgument naming the FMU, got %v", err)
+	}
+	if len(raw.rows) != 0 {
+		t.Fatalf("an FMU was recorded")
 	}
 }
 

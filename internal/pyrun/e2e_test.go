@@ -417,6 +417,8 @@ func TestE2E_InputCapsRefuseBeforeLaunch(t *testing.T) {
 		"over cap":     {Files: []domain.SandboxedRunFile{{Name: "big.bin", Data: make([]byte, 2<<20)}}},
 		"path name":    {Files: []domain.SandboxedRunFile{{Name: "../escape.csv", Data: []byte("x")}}},
 		"ledger input": {LedgerInputs: []string{"led_0123456789abcdef"}},
+		// ADR-0175 D13 (ENG-2789): an FMU never reaches a run.
+		"fmu": {Files: []domain.SandboxedRunFile{{Name: "pump.fmu", Data: []byte("x")}}},
 	} {
 		req.Kind, req.Script = domain.SandboxedRunMethod, script("set ok=true")
 		res, err := env.runner.Run(context.Background(), req)
