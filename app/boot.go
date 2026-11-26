@@ -132,6 +132,7 @@ type kernelBuild struct {
 	memIngestor        *kernelMemoryIngestor
 	docReader          *kernelDocumentReader
 	memSearch          *kernelMemorySearch // ADR-0182 D9; nil without a memory stack
+	embedSeam          *kernelEmbed        // ADR-0182 D10; nil without an embedder
 	evIngestor         *evidence.Ingestor
 	evStore            *postgres.PgEvidenceStore
 	eventStore         *postgres.PgEventStore

@@ -121,3 +121,6 @@ History of golden updates:
 - ENG-2967: `+ SearchMemory: func(context.Context, domain.PrincipalRef, domain.MemorySearchQuery) ([]domain.MemoryHit, error)`
   (KernelServices, both goldens) — the principal-bound memory search seam (ADR-0182 D9): the memory
   stack's read-only recall pass read as the given principal, for premium novelty checks.
+- ENG-2968: `+ Embed: func(context.Context, domain.PrincipalRef, []string) (domain.EmbedResult, error)`
+  (KernelServices, both goldens) — the versioned embed seam (ADR-0182 D10): the kernel's embedder
+  with its identity, for the platform's novelty-check similarity scores.

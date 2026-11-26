@@ -117,6 +117,19 @@ func (b *kernelBuild) buildPluginSeams() error {
 		}
 		b.memSearch = ms
 	}
+	// ADR-0182 D10: the kernel's embedder for plugins, with its identity so
+	// every score computed from its vectors records which embedder made them.
+	if b.embedder != nil {
+		provider := cfg.Embedder.Provider
+		if provider == "" {
+			provider = "ollama"
+		}
+		es, err := newKernelEmbed(b.embedder, domain.EmbedderIdentity{Provider: provider, Model: cfg.Embedder.Model, Dimensions: cfg.Embedder.Dimensions})
+		if err != nil {
+			return fmt.Errorf("embed seam: %w", err)
+		}
+		b.embedSeam = es
+	}
 
 	// ADR-0105/0108: the evidence foundation's pieces, built ONCE here so the
 	// plugin seam, the ingest chokepoint and the outbox consumer share one
@@ -277,6 +290,7 @@ func (b *kernelBuild) buildKernelServices() {
 		Ingestor:     memIngestor,
 		Documents:    docReader,
 		SearchMemory: b.memorySearchSeam(),
+		Embed:        b.embedSeamFunc(),
 		AgentExists:  reg.HasAgent,
 		// Contract 0074: enumeration, not just existence. AgentExists answers "is
 		// this one real?"; ListPrincipals needs "which ones are", to find a policy

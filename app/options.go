@@ -305,7 +305,13 @@ type KernelServices struct {
 	// predicate; no predicate refuses with domain.ErrQueryDenied. nil when the
 	// deployment has no memory stack.
 	SearchMemory func(ctx context.Context, principal domain.PrincipalRef, q domain.MemorySearchQuery) ([]domain.MemoryHit, error)
-	Planner      ReactivePlanner // plan generation for start_plan actions
+	// Embed turns texts into vectors with the kernel's configured embedder,
+	// the one memory is written with, and returns the embedder's identity
+	// (provider, model, dimensions) so every score computed from the vectors
+	// records it (ADR-0182 D10). It writes nothing; a zero principal is
+	// refused. nil when the kernel has no embedder.
+	Embed   func(ctx context.Context, principal domain.PrincipalRef, texts []string) (domain.EmbedResult, error)
+	Planner ReactivePlanner // plan generation for start_plan actions
 	// PlanExecutor runs a generated plan through the kernel's real DAG executor —
 	// the Orchestrator.Execute path, with its per-step ADR-0018 budget leases,
 	// session/run persistence and checkpoints (PREM-0032 start_plan). Late-bound:

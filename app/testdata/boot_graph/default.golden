@@ -280,6 +280,7 @@ Dispatcher: *yield.Resolver
 Ingestor: *app.scopedMemoryIngestor
 Documents: *app.kernelDocumentReader
 SearchMemory: func(context.Context, domain.PrincipalRef, domain.MemorySearchQuery) ([]domain.MemoryHit, error)
+Embed: func(context.Context, domain.PrincipalRef, []string) (domain.EmbedResult, error)
 Planner: *awareness.Planner
 PlanExecutor: *app.kernelPlanExecutor
 LLM: *llm.purposeGenerator
