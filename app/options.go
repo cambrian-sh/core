@@ -703,6 +703,16 @@ type KernelServices struct {
 	// Record fails with domain.ErrRunLedgerUnavailable. Never nil.
 	RunLedger domain.LedgerWriter
 
+	// RunLedgerReader reads run-ledger entries for a plugin that must read
+	// back what it sealed there: a source snapshot's Parquet parts, which a
+	// study re-run reads instead of the live source (ADR-0180 D4). It is the
+	// ENFORCED reader (authz.EnforcingLedger): the caller's scope predicate
+	// on ctx fences every read, absent and forbidden answer the same nil.
+	// Bound with the tool plane after plugin Build, like RunLedger; unbound
+	// or with the ledger off, every read fails with
+	// domain.ErrRunLedgerUnavailable. Never nil.
+	RunLedgerReader domain.LedgerReader
+
 	// SandboxedPythonRun is the kernel's one sandboxed Python run (ADR-0164 D4,
 	// ENG-2358): decision-grade methods and exploratory analysis code, offline,
 	// at a kernel-only tier that refuses on a host that cannot enforce it, under

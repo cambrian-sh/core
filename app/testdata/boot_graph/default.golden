@@ -333,6 +333,7 @@ PipelineDrainerWorkers: int=4
 RuleBudgets: app.RuleBudgets
 RuleEvaluator: domain.FailClosedRuleEvaluator
 RunLedger: *app.runLedgerHolder
+RunLedgerReader: *app.ledgerReaderHolder
 SandboxedPythonRun: *pyrun.Runner
 PlatformScoringRun: *pyrun.PlatformRunner
 Datasets: app.DatasetsSettings

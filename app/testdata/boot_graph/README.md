@@ -112,3 +112,6 @@ History of golden updates:
   plane (ListUnknownToolCalls / ResolveUnknownToolCall).
 - ENG-2760: `+ LLMLeaseUsage: func(string) (domain.LeaseTokenUsage, bool)` (KernelServices, both
   goldens) — a plugin reads what a lease used before it releases it (study cost budgets).
+- ENG-2939: `+ RunLedgerReader: *app.ledgerReaderHolder` (KernelServices, both goldens) — the
+  enforced run-ledger reader holder the sandboxed run already uses, handed to plugins so the premium
+  source snapshot writer reads back the Parquet parts it sealed (ADR-0180 D4).

@@ -379,6 +379,9 @@ func (b *kernelBuild) buildKernelServices() {
 		// ADR-0163 D8: recorded decisions go to the run ledger, bound with the
 		// tool plane (buildToolExecutor → wireLedger) after plugin Build.
 		RunLedger: b.runLedger,
+		// ADR-0180 D4: sealed source snapshots are read back through the same
+		// enforced reader the methods stager uses, bound with the tool plane.
+		RunLedgerReader: b.methodsLedger,
 		// ADR-0165 D2/D5: the operator's execution.datasets values the premium
 		// datasets and models packages apply.
 		Datasets: DatasetsSettings{
