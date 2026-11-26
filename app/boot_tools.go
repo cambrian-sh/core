@@ -462,6 +462,11 @@ func (b *kernelBuild) buildToolExecutor() error {
 	if cambrianServer.Ledger != nil && b.methodsLedger != nil {
 		b.methodsLedger.bind(cambrianServer.Ledger.Reader)
 	}
+	// ADR-0180 D6: a plugin's retention sweep expires dataset-kind entries
+	// through the store's narrow expirer, bound here like the writer.
+	if cambrianServer.Ledger != nil && b.ledgerExpiry != nil {
+		b.ledgerExpiry.bind(cambrianServer.Ledger.Expirer)
+	}
 	// Effect-checked dispatch (T-20261106-kernel-does-not-check-that-a-declared): an
 	// agent's effects are derived from the tools the executor would let it call
 	// (grants × profile ceiling × live registry), so routing and enforcement read one

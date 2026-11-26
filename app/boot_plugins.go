@@ -75,6 +75,7 @@ func (b *kernelBuild) buildPluginSeams() error {
 	principalDirectory := &principalDirectoryHolder{}
 	b.runLedger = &runLedgerHolder{}
 	b.methodsLedger = &ledgerReaderHolder{}
+	b.ledgerExpiry = &ledgerExpiryHolder{}
 	// ADR-0164 D4: the sandboxed Python run; artifacts go to the run ledger
 	// through the same late-bound writer as plugin-recorded decisions.
 	b.sandboxedRun = newSandboxedPythonRun(b.cfg, b.pyEnv, b.methodsLedger, b.runLedger, b.composed.modulePaths)
@@ -382,6 +383,8 @@ func (b *kernelBuild) buildKernelServices() {
 		// ADR-0180 D4: sealed source snapshots are read back through the same
 		// enforced reader the methods stager uses, bound with the tool plane.
 		RunLedgerReader: b.methodsLedger,
+		// ADR-0180 D6: source snapshot retention expires dataset-kind entries.
+		RunLedgerExpiry: b.ledgerExpiry,
 		// ADR-0165 D2/D5: the operator's execution.datasets values the premium
 		// datasets and models packages apply.
 		Datasets: DatasetsSettings{

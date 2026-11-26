@@ -124,6 +124,7 @@ type kernelBuild struct {
 	ruleOfTwo          *domain.RuleOfTwoGate           // ENG-531/ENG-2651: built in buildPluginSeams
 	outboundGuard      *domain.OutboundIdentifierGuard // ENG-917/ENG-2757: built in buildPluginSeams; nil when off
 	methodsLedger      *ledgerReaderHolder
+	ledgerExpiry       *ledgerExpiryHolder
 	sandboxedRun       sandboxedRun
 	platformScoring    domain.PlatformScoringRun
 	ownedTurns         *ownedTurnRunner

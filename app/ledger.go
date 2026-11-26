@@ -55,7 +55,7 @@ func wireLedger(ctx context.Context, cfg config.LedgerConfig, content config.Con
 	if st == nil {
 		return nil
 	}
-	server.Ledger = &subnetwork.LedgerAccess{Writer: st.Writer, Reader: st.Reader}
+	server.Ledger = &subnetwork.LedgerAccess{Writer: st.Writer, Reader: st.Reader, Expirer: st.Expirer}
 	// ADR-0157 D5.1: an exited sandboxed instance's out/ is recorded through the
 	// server (lease provenance, classified writer) before its scratch goes.
 	if server.Manager != nil && server.Manager.InstanceManager != nil {

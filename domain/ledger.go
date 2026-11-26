@@ -377,6 +377,17 @@ type LedgerBodyLinker interface {
 // link (the staging root on another volume than the vault, no symlink right).
 var ErrLedgerLinkUnsupported = errors.New("ledger: the entry's body cannot be linked")
 
+// LedgerDatasetExpirer ends the retention of dataset-kind entries early
+// (ADR-0180 D6): a premium retention sweep expires the Parquet parts and
+// manifest of a source snapshot nothing pins any more, while premium keeps the
+// record of what was read. Only entries of kind dataset_part and
+// dataset_manifest are touched; an expired entry reads as absent at once and
+// the ledger sweeper deletes its bytes on its next pass. Returns how many
+// entries it expired.
+type LedgerDatasetExpirer interface {
+	ExpireDatasetEntries(ctx context.Context, ids []string, at time.Time) (int, error)
+}
+
 // LedgerStore is the raw, UNENFORCED store (Postgres metadata + vault bytes). It
 // is constructed only by kernel.NewLedgerStack, wrapped there by the writer and by
 // authz.EnforcingLedger, and never handed to a principal-serving reader.

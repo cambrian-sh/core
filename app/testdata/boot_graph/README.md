@@ -115,3 +115,6 @@ History of golden updates:
 - ENG-2939: `+ RunLedgerReader: *app.ledgerReaderHolder` (KernelServices, both goldens) — the
   enforced run-ledger reader holder the sandboxed run already uses, handed to plugins so the premium
   source snapshot writer reads back the Parquet parts it sealed (ADR-0180 D4).
+- ENG-2940: `+ RunLedgerExpiry: *app.ledgerExpiryHolder` (KernelServices, both goldens) — the
+  ledger store's narrow dataset-entry expirer, so the premium source snapshot sweep expires the
+  parts and manifest of a snapshot nothing pins (ADR-0180 D6).

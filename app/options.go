@@ -713,6 +713,14 @@ type KernelServices struct {
 	// domain.ErrRunLedgerUnavailable. Never nil.
 	RunLedgerReader domain.LedgerReader
 
+	// RunLedgerExpiry ends the retention of dataset-kind ledger entries early
+	// (ADR-0180 D6): the premium source snapshot sweep expires the parts and
+	// manifest of a snapshot nothing pins any more. Only dataset_part and
+	// dataset_manifest entries are touched. Bound with the tool plane after
+	// plugin Build; unbound or with the ledger off it fails with
+	// domain.ErrRunLedgerUnavailable. Never nil.
+	RunLedgerExpiry domain.LedgerDatasetExpirer
+
 	// SandboxedPythonRun is the kernel's one sandboxed Python run (ADR-0164 D4,
 	// ENG-2358): decision-grade methods and exploratory analysis code, offline,
 	// at a kernel-only tier that refuses on a host that cannot enforce it, under

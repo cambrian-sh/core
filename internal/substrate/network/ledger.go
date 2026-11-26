@@ -15,6 +15,9 @@ import (
 type LedgerAccess struct {
 	Writer domain.LedgerWriter
 	Reader domain.LedgerReader
+	// Expirer ends dataset-kind entries' retention early (ADR-0180 D6); the
+	// kernel hands it to plugins only (KernelServices.RunLedgerExpiry).
+	Expirer domain.LedgerDatasetExpirer
 }
 
 // ledgerOn reports whether the ledger is wired (execution.ledger.enabled).

@@ -334,6 +334,7 @@ RuleBudgets: app.RuleBudgets
 RuleEvaluator: domain.FailClosedRuleEvaluator
 RunLedger: *app.runLedgerHolder
 RunLedgerReader: *app.ledgerReaderHolder
+RunLedgerExpiry: *app.ledgerExpiryHolder
 SandboxedPythonRun: *pyrun.Runner
 PlatformScoringRun: *pyrun.PlatformRunner
 Datasets: app.DatasetsSettings

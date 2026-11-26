@@ -391,6 +391,23 @@ func (s *PgLedgerStore) DeleteScratch(ctx context.Context, turnID string) (int, 
 	return s.deleteReturning(ctx, `DELETE FROM ledger_entries WHERE turn_id = $1 AND kind = 'scratch' RETURNING body_hash`, turnID)
 }
 
+// ExpireDatasetEntries ends the retention of dataset-kind entries at at
+// (domain.LedgerDatasetExpirer, ADR-0180 D6). Other kinds are never touched;
+// an entry already expiring earlier keeps its earlier time.
+func (s *PgLedgerStore) ExpireDatasetEntries(ctx context.Context, ids []string, at time.Time) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE ledger_entries SET expires_at = LEAST(expires_at, $2)
+		WHERE id = ANY($1::text[]) AND kind IN ('dataset_part', 'dataset_manifest')`, ids, at.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("ledger expire: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+var _ domain.LedgerDatasetExpirer = (*PgLedgerStore)(nil)
+
 // PurgeExpired removes entries whose retention ended (execution.ledger.retention_hours).
 func (s *PgLedgerStore) PurgeExpired(ctx context.Context, now time.Time) (int, error) {
 	return s.deleteReturning(ctx, `DELETE FROM ledger_entries WHERE expires_at <= $1 RETURNING body_hash`, now.UTC())

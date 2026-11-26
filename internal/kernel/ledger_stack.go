@@ -30,6 +30,9 @@ type LedgerStack struct {
 	Reader  domain.LedgerReader
 	Tools   []domain.KernelTool
 	Sweeper *ledger.Sweeper
+	// Expirer ends dataset-kind entries' retention early (ADR-0180 D6); the
+	// raw store, handed to plugins only through KernelServices.RunLedgerExpiry.
+	Expirer domain.LedgerDatasetExpirer
 }
 
 // LedgerStackDeps are the kernel resources the ledger is built over.
@@ -100,6 +103,7 @@ func NewLedgerStack(ctx context.Context, cfg config.LedgerConfig, content config
 		Reader:  reader,
 		Tools:   ledger.Tools(reader, content.Page(), deps.UntrustedOutput), // execution.content.page_bytes
 		Sweeper: ledger.NewSweeper(raw, cfg.SweepInterval()),
+		Expirer: raw,
 	}
 	slog.Info("ADR-0145: run ledger enabled", "retention", cfg.Retention(), "max_entry_bytes", cfg.EntryCap())
 	return st
