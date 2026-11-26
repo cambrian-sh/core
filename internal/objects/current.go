@@ -350,6 +350,8 @@ func SameValue(a, b domain.StatementValue) bool {
 		return a.EntityRef == b.EntityRef
 	case domain.ValueTypeDecimal:
 		return domain.DecimalsEqual(a.Decimal, b.Decimal) // 10.0 is 10.00
+	case domain.ValueTypeGeometry:
+		return a.Geometry == b.Geometry // canonical text
 	default:
 		return a.Text == b.Text
 	}

@@ -32,6 +32,9 @@ var opsByType = map[string]map[string]bool{
 	"text":                  set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpIn, domain.ObjectOpPrefix, domain.ObjectOpIsNull),
 	"entity":                set(domain.ObjectOpEq, domain.ObjectOpIn, domain.ObjectOpIsNull),
 	domain.ValueTypeDecimal: set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpLt, domain.ObjectOpLe, domain.ObjectOpGt, domain.ObjectOpGe, domain.ObjectOpIn, domain.ObjectOpIsNull),
+	// No spatial predicates in core reads (ADR-0175 D7): a shape is present
+	// or not; spatial questions are sandbox methods.
+	domain.ValueTypeGeometry: set(domain.ObjectOpIsNull),
 }
 
 func set(xs ...string) map[string]bool {
@@ -270,6 +273,9 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 			if err != nil {
 				return c, err
 			}
+			if p.Type == domain.ValueTypeGeometry {
+				return c, invalid("group_by[%d]: geometry property %q cannot group (ADR-0175 D7: spatial work runs in the sandbox)", i, g)
+			}
 			if seen[g] {
 				return c, invalid("group_by: %q twice", g)
 			}
@@ -326,6 +332,9 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 		p, err := queryable(spec, o.Property, fmt.Sprintf("order_by[%d]", i))
 		if err != nil {
 			return c, err
+		}
+		if p.Type == domain.ValueTypeGeometry {
+			return c, invalid("order_by[%d]: geometry property %q has no order (ADR-0175 D7)", i, o.Property)
 		}
 		if seen[o.Property] {
 			return c, invalid("order_by: %q twice", o.Property)

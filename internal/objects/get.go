@@ -277,6 +277,13 @@ func extraValue(key string, pv provenance) (domain.StatementValue, bool) {
 			return domain.StatementValue{}, false
 		}
 		v.Decimal = d
+	case domain.ValueTypeGeometry:
+		s, _ := pv.Value.(string)
+		g, err := domain.CanonicalGeometry(s)
+		if err != nil {
+			return domain.StatementValue{}, false
+		}
+		v.Geometry = g
 	case "date":
 		s, _ := pv.Value.(string)
 		t, err := time.Parse(time.RFC3339Nano, s)

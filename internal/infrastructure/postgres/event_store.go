@@ -401,7 +401,7 @@ func scanObservation(row pgx.Row) (*domain.Observation, error) {
 	case num != nil:
 		ob.Value.Number = *num
 	case text != nil:
-		ob.Value.Text = *text
+		setTextValue(&ob.Value, *text)
 	case ent != nil:
 		ob.Value.EntityRef = *ent
 	}

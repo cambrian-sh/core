@@ -742,6 +742,8 @@ func attribute(row domain.QueryRow) map[string]any {
 		a["value"] = row["value_entity_id"]
 	case domain.ValueTypeDecimal:
 		a["value"] = row["value_decimal"] // exact text
+	case domain.ValueTypeGeometry:
+		a["value"] = row["value_geometry"] // canonical text: format, crs, data
 	}
 	if at := when(row["occurred_at"]); at != "" {
 		// When the value took effect at the source, not the time the answer
@@ -836,6 +838,8 @@ func value(v domain.StatementValue) any {
 		return v.EntityRef
 	case domain.ValueTypeDecimal:
 		return v.Decimal
+	case domain.ValueTypeGeometry:
+		return v.Geometry
 	}
 	return v.Text
 }

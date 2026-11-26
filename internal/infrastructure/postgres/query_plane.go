@@ -296,6 +296,8 @@ func obsRow(ob *domain.Observation) domain.QueryRow {
 		row["value_number"] = ob.Value.Number
 	case "text":
 		row["value_text"] = ob.Value.Text
+	case domain.ValueTypeGeometry:
+		row["value_geometry"] = ob.Value.Geometry
 	case "entity":
 		row["value_entity_id"] = ob.Value.EntityRef
 	case domain.ValueTypeDecimal:
@@ -491,6 +493,8 @@ func itemValues(it *domain.KnowledgeItem) map[string]any {
 			vals[v.Predicate] = v.EntityRef
 		case domain.ValueTypeDecimal:
 			vals[v.Predicate] = v.Decimal
+		case domain.ValueTypeGeometry:
+			vals[v.Predicate] = v.Geometry
 		}
 	}
 	return vals

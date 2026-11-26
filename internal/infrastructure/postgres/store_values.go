@@ -43,6 +43,14 @@ func typedValueColumns(v domain.StatementValue) (date *time.Time, num *float64, 
 	case "text":
 		t := v.Text
 		text = &t
+	case domain.ValueTypeGeometry:
+		// ADR-0175 D7: the canonical geometry text, in value_text under
+		// value_type "geometry"; core never computes on it.
+		g, err := domain.CanonicalGeometry(v.Geometry)
+		if err != nil {
+			return nil, nil, nil, nil, nil, false
+		}
+		text = &g
 	case "entity":
 		e := v.EntityRef
 		ent = &e
@@ -50,6 +58,16 @@ func typedValueColumns(v domain.StatementValue) (date *time.Time, num *float64, 
 		return nil, nil, nil, nil, nil, false
 	}
 	return date, num, text, ent, dec, true
+}
+
+// setTextValue puts a value_text column into v: a geometry's canonical text
+// when v.Type is "geometry" (ADR-0175 D7), else plain text.
+func setTextValue(v *domain.StatementValue, text string) {
+	if v.Type == domain.ValueTypeGeometry {
+		v.Geometry = text
+		return
+	}
+	v.Text = text
 }
 
 // declVersionOrNil renders a declarations version for a decl_version column

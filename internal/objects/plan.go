@@ -170,6 +170,8 @@ func bindValue(v domain.StatementValue) any {
 		return v.EntityRef
 	case domain.ValueTypeDecimal:
 		return v.Decimal // text, bound to the NUMERIC column exactly
+	case domain.ValueTypeGeometry:
+		return v.Geometry
 	default:
 		return v.Text
 	}

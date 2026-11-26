@@ -82,6 +82,8 @@ var sqlTypes = map[string]string{
 	// An exact number (ADR-0161 D2): NUMERIC keeps 15.50 as 15.50 and sums it
 	// exactly.
 	domain.ValueTypeDecimal: "numeric",
+	// A shape (ADR-0175 D7): its canonical text; core never computes on it.
+	domain.ValueTypeGeometry: "text",
 }
 
 // Column is one generated column.

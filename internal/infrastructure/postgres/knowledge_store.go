@@ -649,7 +649,7 @@ func loadItems(ctx context.Context, q pgxQuerier, where string, args ...any) ([]
 		case num != nil:
 			v.Number = *num
 		case text != nil:
-			v.Text = *text
+			setTextValue(&v, *text)
 		case ent != nil:
 			v.EntityRef = *ent
 		}

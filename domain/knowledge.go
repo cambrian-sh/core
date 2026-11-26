@@ -66,7 +66,7 @@ type KnowledgeItemID string
 // one keep the deferred sub-type split additive).
 type StatementValue struct {
 	Predicate string
-	Type      string // "date" | "number" | "text" | "entity" | "decimal"
+	Type      string // "date" | "number" | "text" | "entity" | "decimal" | "geometry"
 	Date      time.Time
 	Number    float64
 	Text      string
@@ -74,6 +74,9 @@ type StatementValue struct {
 	// Decimal is a "decimal" value (ADR-0161 D2): its canonical decimal text
 	// (ParseDecimal), exact — never a float64 on the way through.
 	Decimal string
+	// Geometry is a "geometry" value (ADR-0175 D7): its canonical JSON text
+	// (CanonicalGeometry), format and reference system included.
+	Geometry string
 }
 
 // Resolution is one version of the substrate's DERIVED belief for

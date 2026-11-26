@@ -513,6 +513,8 @@ func valueString(v domain.StatementValue) string {
 		return v.EntityRef
 	case domain.ValueTypeDecimal:
 		return v.Decimal
+	case domain.ValueTypeGeometry:
+		return v.Geometry
 	}
 	return v.Text
 }

@@ -741,7 +741,11 @@ func scanValue(rows pgx.Rows, c *Candidate, dest func(value ...any) []any) error
 	case num != nil:
 		c.Value.Number = *num
 	case text != nil:
-		c.Value.Text = *text
+		if c.Value.Type == domain.ValueTypeGeometry {
+			c.Value.Geometry = *text // ADR-0175 D7: stored as its canonical text
+		} else {
+			c.Value.Text = *text
+		}
 	case ent != nil:
 		c.Value.EntityRef = *ent
 	}
@@ -808,6 +812,8 @@ func columnValue(v domain.StatementValue) any {
 		return v.EntityRef
 	case domain.ValueTypeDecimal:
 		return v.Decimal // bound as ::numeric (upsertRow), exact
+	case domain.ValueTypeGeometry:
+		return v.Geometry // canonical text (ADR-0175 D7)
 	default:
 		return v.Text
 	}

@@ -19,7 +19,8 @@ var ErrKindRefused = errors.New("refused by kind declaration")
 // type is domain-agnostic, the spec carries the constraint).
 type ValueSpec struct {
 	// Type: "date" | "number" | "text" | "entity" | "decimal" (an exact
-	// number, ADR-0161 D2).
+	// number, ADR-0161 D2) | "geometry" (a shape in a declared reference
+	// system, ADR-0175 D7; geometry.go).
 	Type string `json:"type"`
 	// Min/Max bound a number or decimal value inclusively (a decimal is
 	// compared exactly against the bound's float64 value). nil = unbounded on
@@ -348,7 +349,7 @@ func NewKindRegistry(specs []KindSpec, authorities []ResolutionAuthority) (*Kind
 		}
 		for p, v := range s.Predicates {
 			switch v.Type {
-			case "date", "number", "text", "entity", ValueTypeDecimal:
+			case "date", "number", "text", "entity", ValueTypeDecimal, ValueTypeGeometry:
 			default:
 				return nil, fmt.Errorf("kind registry: %s/%s: unknown value type %q", s.Kind, p, v.Type)
 			}
@@ -740,6 +741,11 @@ func (r *KindRegistry) ValidateValues(kind string, values []StatementValue) erro
 		if vs.Type == ValueTypeDecimal {
 			if err := checkDecimalValue(kind, v, vs); err != nil {
 				return err
+			}
+		}
+		if vs.Type == ValueTypeGeometry {
+			if _, err := CanonicalGeometry(v.Geometry); err != nil {
+				return fmt.Errorf("kind %q predicate %q: %v: %w", kind, v.Predicate, err, ErrKindRefused)
 			}
 		}
 		if vs.Type == "number" {

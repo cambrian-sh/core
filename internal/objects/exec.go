@@ -332,6 +332,8 @@ func typedValue(p prop, raw any) (domain.StatementValue, bool) {
 	case string:
 		if p.Type == "entity" {
 			v.EntityRef = x
+		} else if p.Type == domain.ValueTypeGeometry {
+			v.Geometry = x
 		} else {
 			v.Text = x
 		}
