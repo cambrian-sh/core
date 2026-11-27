@@ -309,6 +309,38 @@ func TestUnavailable_RefusesEveryRun(t *testing.T) {
 	}
 }
 
+// ENG-3074: every run holds the Python runs' own runtime capability, never the
+// agents', and its interpreter home counts as pre-granted only when the
+// generation was pre-granted to that capability.
+func TestSpec_PythonRunCapability(t *testing.T) {
+	o := baseOptions()
+	r, err := New(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	for _, kind := range []domain.SandboxedRunKind{domain.SandboxedRunMethod, domain.SandboxedRunExploratory} {
+		for _, tc := range []struct {
+			interp pyenv.Interpreter
+			want   bool
+		}{
+			{pyenv.Interpreter{Path: filepath.Join(home, "python"), Home: home, Granted: true}, false},
+			{pyenv.Interpreter{Path: filepath.Join(home, "python"), Home: home, Granted: true, PythonRunGranted: true}, true},
+		} {
+			spec, err := r.spec(kind, o.Limits, tc.interp, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if spec.Agent.RuntimeCapability != sandbox.RuntimePythonRun {
+				t.Fatalf("%s: runtime capability %q, want %q", kind, spec.Agent.RuntimeCapability, sandbox.RuntimePythonRun)
+			}
+			if b := spec.Agent.Binds[0]; b.Path != home || b.Granted != tc.want {
+				t.Fatalf("%s: home bind %+v, want Granted=%v for %+v", kind, b, tc.want, tc.interp)
+			}
+		}
+	}
+}
+
 // ENG-2586: each module folder is a read-only bind of every run (never writable,
 // never private to one run) and goes to the bootstrap in run.json's paths.
 func TestModulePaths_BoundReadOnlyAndLaidOut(t *testing.T) {

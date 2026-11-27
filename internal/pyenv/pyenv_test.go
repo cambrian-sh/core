@@ -816,6 +816,57 @@ func TestBuildPreGrantsTheEmptyGeneration(t *testing.T) {
 	}
 }
 
+// ENG-3074: the sandboxed Python runs' own capability is pre-granted on the
+// same empty build directory, recorded apart from the agents' grant, and
+// carried to the Interpreter the runs read; each hook's failure is recorded on
+// its own.
+func TestBuildPreGrantsTheEmptyGenerationToPythonRuns(t *testing.T) {
+	f := newFixture(t)
+	b := f.builder(t)
+	var agentDir, runDir string
+	b.PrepareGeneration = func(dir string) error { agentDir = dir; return nil }
+	b.PreparePythonRun = func(dir string) error {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		if len(ents) != 0 {
+			t.Errorf("the build directory was not empty at the Python run pre-grant: %d entries", len(ents))
+		}
+		runDir = dir
+		return nil
+	}
+	res, err := b.Build(context.Background())
+	must(t, err)
+	if runDir == "" || runDir != agentDir {
+		t.Fatalf("python run pre-grant ran on %q, agent pre-grant on %q", runDir, agentDir)
+	}
+	var m Marker
+	must(t, readJSON(filepath.Join(res.Generation, fileMarker), &m))
+	if !m.Granted || !m.PythonRunGranted {
+		t.Fatalf("marker %+v: want both pre-grants recorded", m)
+	}
+	env := NewEnv(b, false)
+	env.Start(context.Background())
+	pi, err := env.Interpreter()
+	must(t, err)
+	if !pi.Granted || !pi.PythonRunGranted {
+		t.Fatalf("interpreter %+v: want both pre-grants", pi)
+	}
+
+	f2 := newFixture(t)
+	b2 := f2.builder(t)
+	b2.PrepareGeneration = func(string) error { return nil }
+	b2.PreparePythonRun = func(string) error { return errors.New("no WRITE_DAC") }
+	res2, err := b2.Build(context.Background())
+	must(t, err)
+	var m2 Marker
+	must(t, readJSON(filepath.Join(res2.Generation, fileMarker), &m2))
+	if !m2.Granted || m2.PythonRunGranted {
+		t.Fatalf("marker %+v: want the agents' grant only", m2)
+	}
+}
+
 // Env.Interpreter is what the agent launch path reads per spawn (P2): the
 // real interpreter, its generation directory and the pre-grant once usable;
 // the gate's refusal before.

@@ -37,13 +37,16 @@ func newPythonEnvBuilder(pc config.AgentPythonConfig, baseDir, configDir string)
 	}
 	// ADR-0157 D7.7.5: on Windows a new generation gets the AppContainer
 	// agents' inheritable read ACE while it is still empty, so the launch path
-	// never walks its ~1 GiB tree. The Unix runners bind paths and need none.
-	var prepare func(string) error
+	// never walks its ~1 GiB tree — and the sandboxed Python runs' own
+	// capability's ACE beside it (ENG-3074: the runs do not hold the agents'
+	// capability). The Unix runners bind paths and need none.
+	var prepare, prepareRun func(string) error
 	if runtime.GOOS == "windows" {
-		prepare = sandbox.GrantAgentRuntimeRead
+		prepare, prepareRun = sandbox.GrantAgentRuntimeRead, sandbox.GrantPythonRunRuntimeRead
 	}
 	return &pyenv.Builder{
 		PrepareGeneration: prepare,
+		PreparePythonRun:  prepareRun,
 		Root:              pc.ResolvedRoot(absOr(baseDir)),
 		Pins:              pins,
 		Platform:          platform,

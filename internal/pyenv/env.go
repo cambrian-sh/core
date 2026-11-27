@@ -223,7 +223,8 @@ func (e *Env) Interpreter() (Interpreter, error) {
 	if err := e.readyLocked(); err != nil {
 		return Interpreter{}, err
 	}
-	return Interpreter{Path: e.status.Interpreter, Home: e.status.Home, Granted: e.status.Granted}, nil
+	return Interpreter{Path: e.status.Interpreter, Home: e.status.Home, Granted: e.status.Granted,
+		PythonRunGranted: e.status.PythonRunGranted}, nil
 }
 
 func (e *Env) readyLocked() error {

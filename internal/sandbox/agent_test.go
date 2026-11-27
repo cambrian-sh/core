@@ -54,6 +54,23 @@ func TestStartCmd_NeedsAnAgentSpec(t *testing.T) {
 	}
 }
 
+// ENG-3074: the runtime capability is a closed set; a spec naming any other
+// starts nothing.
+func TestStartCmd_RefusesAnUnknownRuntimeCapability(t *testing.T) {
+	s := agentSpec(agentPolicy(t), TierFirstParty, "")
+	s.Agent.RuntimeCapability = "cambrianSomethingElse"
+	_, _, err := StartCmd(context.Background(), s, Command{Path: "x"}, nil)
+	if !errors.Is(err, ErrUnknownRuntimeCapability) {
+		t.Fatalf("err = %v, want ErrUnknownRuntimeCapability", err)
+	}
+	for _, rc := range []RuntimeCapability{"", RuntimeAgents, RuntimePythonRun} {
+		a := AgentSpec{RuntimeCapability: rc}
+		if _, err := a.runtimeCapability(); err != nil {
+			t.Fatalf("%q refused: %v", rc, err)
+		}
+	}
+}
+
 // The agent tiers want hide_state; the MCP tiers do not, so an MCP server's
 // report is unchanged by ADR-0157.
 func TestHideStateWantedByAgentTiersOnly(t *testing.T) {

@@ -134,7 +134,7 @@ func printPythonEnvStatus(w io.Writer, root string, st pyenv.Status) {
 	}
 	if st.Interpreter != "" {
 		fmt.Fprintf(w, "  interpreter: %s\n", st.Interpreter)
-		fmt.Fprintf(w, "  pre-granted: %v\n", st.Granted)
+		fmt.Fprintf(w, "  pre-granted: %v (Python runs: %v)\n", st.Granted, st.PythonRunGranted)
 	}
 	if st.Reason != "" {
 		fmt.Fprintf(w, "  reason:      %s\n", st.Reason)

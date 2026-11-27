@@ -85,8 +85,13 @@ type Marker struct {
 	// on the generation directory before anything was extracted or installed
 	// into it, so every file inherited it (ADR-0157 D7.7.5; Windows
 	// AppContainer). The launch path then skips the per-file grant walk.
-	Granted bool      `json:"granted"`
-	BuiltAt time.Time `json:"built_at"`
+	Granted bool `json:"granted"`
+	// PythonRunGranted records the same pre-grant for the sandboxed Python
+	// runs' own capability (PreparePythonRun, ENG-3074). A generation built
+	// before it has none: the run's launch then grants the tree once per
+	// kernel run (the per-file walk).
+	PythonRunGranted bool      `json:"python_run_granted,omitempty"`
+	BuiltAt          time.Time `json:"built_at"`
 }
 
 // Current is current.json: which base generation new spawns use (D7.1.2).
@@ -129,6 +134,11 @@ type Builder struct {
 	// never walks the multi-GB tree (D7.7.5). nil, or an error, records the
 	// generation as not granted (the launch path then grants it as before).
 	PrepareGeneration func(dir string) error
+	// PreparePythonRun is PrepareGeneration for the sandboxed Python runs' own
+	// capability (sandbox.GrantPythonRunRuntimeRead on Windows, ENG-3074): the
+	// runs read the same generation but must not hold the agents' capability.
+	// nil, or an error, records the generation as not granted to it.
+	PreparePythonRun func(dir string) error
 
 	run runFunc // nil ⇒ execRun; tests substitute it
 }
@@ -260,6 +270,14 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 			granted = true
 		}
 	}
+	runGranted := false
+	if b.PreparePythonRun != nil {
+		if err := b.PreparePythonRun(tmp); err != nil {
+			b.step("generation not pre-granted to sandboxed Python runs (" + err.Error() + "); runs launch with the per-file grant")
+		} else {
+			runGranted = true
+		}
+	}
 	b.step("extracting Python " + in.PythonVersion)
 	if err := extractTarGz(pyArchive, tmp, "python/"); err != nil {
 		return Result{}, fmt.Errorf("extract interpreter: %w", err)
@@ -322,7 +340,7 @@ func (b *Builder) Build(ctx context.Context) (Result, error) {
 	m := Marker{
 		Kind: "base", ID: id, Inputs: in, Interpreter: interpreterRel(b.Platform), InterpreterSHA256: interpSum,
 		Source: source, Actor: actor, Packages: len(lock.Requirements) + len(assets), Health: "ok", Granted: granted,
-		BuiltAt: time.Now().UTC(),
+		PythonRunGranted: runGranted, BuiltAt: time.Now().UTC(),
 	}
 	if err := writeJSON(filepath.Join(tmp, fileMarker), m); err != nil {
 		return Result{}, err

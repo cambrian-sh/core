@@ -507,7 +507,9 @@ func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res do
 // spec is one run's sandbox launch: the kind's tier with this run's limits, the
 // interpreter's home and the staged inputs read-only, a fresh per-run identity
 // (so concurrent runs cannot reach each other's inputs: on Windows each gets its
-// own AppContainer capability) and an ephemeral working directory.
+// own AppContainer capability), the Python runs' own runtime capability — never
+// the agents', which every agent read path inside the hidden kernel directory
+// is granted to (ENG-3074) — and an ephemeral working directory.
 func (r *Runner) spec(kind domain.SandboxedRunKind, l domain.SandboxedRunLimits, interp pyenv.Interpreter, inputs string) (sandbox.Spec, error) {
 	tier := sandbox.TierFirstParty
 	if kind == domain.SandboxedRunExploratory {
@@ -530,7 +532,7 @@ func (r *Runner) spec(kind domain.SandboxedRunKind, l domain.SandboxedRunLimits,
 	if home == "" {
 		home = filepath.Dir(interp.Path)
 	}
-	binds := []sandbox.Bind{{Path: home, Granted: interp.Granted}}
+	binds := []sandbox.Bind{{Path: home, Granted: interp.PythonRunGranted}}
 	for _, x := range r.o.ExtraReadPaths {
 		binds = append(binds, sandbox.Bind{Path: x})
 	}
@@ -541,7 +543,8 @@ func (r *Runner) spec(kind domain.SandboxedRunKind, l domain.SandboxedRunLimits,
 	serverID := "pyrun-" + string(kind) + "-" + id
 	return sandbox.Spec{
 		ServerID: serverID, Tier: tier, TierSource: "pyrun:" + string(kind), Policy: &p,
-		Agent: &sandbox.AgentSpec{Binds: binds, Ephemeral: true, Identity: serverID},
+		Agent: &sandbox.AgentSpec{Binds: binds, Ephemeral: true, Identity: serverID,
+			RuntimeCapability: sandbox.RuntimePythonRun},
 	}, nil
 }
 

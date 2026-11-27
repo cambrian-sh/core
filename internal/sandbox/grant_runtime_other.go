@@ -15,6 +15,12 @@ func GrantAgentRuntimeRead(dir string) error {
 	return fmt.Errorf("pre-grant of %s: %w (the agent runners on this OS bind paths, they need no ACE)", dir, errors.ErrUnsupported)
 }
 
+// GrantPythonRunRuntimeRead is GrantAgentRuntimeRead for the sandboxed Python
+// runs' capability (ENG-3074); the Unix runners bind paths and need no ACE.
+func GrantPythonRunRuntimeRead(dir string) error {
+	return fmt.Errorf("pre-grant of %s: %w (the Python run runners on this OS bind paths, they need no ACE)", dir, errors.ErrUnsupported)
+}
+
 // GrantAgentPrivateRead is the Windows AppContainer's pre-grant of one agent's
 // package layer to that agent alone (ADR-0157 D7.5). The Unix runners bind the
 // layer into that agent's sandbox only, so there is nothing to pre-grant.

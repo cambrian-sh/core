@@ -87,8 +87,9 @@ const (
 )
 
 // runtimeCapabilityName is the capability every agent token holds and every
-// kernel-known runtime path is granted to.
-const runtimeCapabilityName = "cambrianAgentRuntime"
+// agent's kernel-known runtime path is granted to. A sandboxed Python run holds
+// RuntimePythonRun instead (AgentSpec.RuntimeCapability, ENG-3074).
+const runtimeCapabilityName = string(RuntimeAgents)
 
 // hideCheckChildren bounds how many entries of a hidden directory are checked.
 const hideCheckChildren = 64
@@ -118,7 +119,7 @@ var (
 type appContainer struct {
 	token    windows.Token
 	pkg      *windows.SID // the instance's package SID
-	runtime  *windows.SID // shared runtime capability
+	runtime  *windows.SID // shared runtime capability (AgentSpec.RuntimeCapability)
 	agent    *windows.SID // the agent's own capability
 	network  bool         // network capabilities granted
 	pkgName  string
@@ -168,16 +169,19 @@ func containerName(prefix, id string) string {
 }
 
 // newAppContainer builds an instance's lowbox token: its package SID, the
-// shared runtime capability, the agent's own capability and, when network is
-// true, the network capabilities.
+// spec's shared runtime capability (the agents', or the Python runs' own), the
+// agent's own capability and, when network is true, the network capabilities.
 func newAppContainer(spec Spec, network bool) (*appContainer, error) {
+	rc, err := spec.Agent.runtimeCapability()
+	if err != nil {
+		return nil, err
+	}
 	ac := &appContainer{network: network, identity: agentIdentity(spec)}
 	ac.pkgName = containerName("cambrian.agent.", spec.ServerID)
-	var err error
 	if ac.pkg, err = derivePackageSID(ac.pkgName); err != nil {
 		return nil, fmt.Errorf("appcontainer package sid: %w", err)
 	}
-	if ac.runtime, err = deriveCapabilitySID(runtimeCapabilityName); err != nil {
+	if ac.runtime, err = deriveCapabilitySID(string(rc)); err != nil {
 		return nil, fmt.Errorf("appcontainer runtime capability: %w", err)
 	}
 	if ac.agent, err = deriveCapabilitySID(containerName("cambrianAgent.", ac.identity)); err != nil {
@@ -568,7 +572,7 @@ func grantTarget(p string) string {
 }
 
 // grantBinds grants every bind to the container's SIDs: kernel-known paths to
-// the shared runtime capability, declared (Private) paths to the agent's own
+// the spec's shared runtime capability (the agents', or the Python runs' own), declared (Private) paths to the agent's own
 // capability; writable ones with modify rights. A bind that would expose a
 // hidden path is skipped and named; a bind that cannot be granted makes the
 // AppContainer unusable for this agent (the error names it).
@@ -617,9 +621,20 @@ func (a *appContainer) grantBinds(binds []Bind, hide []string) (notes []string, 
 // directory (ADR-0157 D7.7.5), so every file the build creates inherits the
 // grant and the launch path need not walk the tree (Bind.Granted).
 func GrantAgentRuntimeRead(dir string) error {
-	sid, err := deriveCapabilitySID(runtimeCapabilityName)
+	return grantRuntimeRead(RuntimeAgents, dir)
+}
+
+// GrantPythonRunRuntimeRead is GrantAgentRuntimeRead for the sandboxed Python
+// runs' own capability (RuntimePythonRun, ENG-3074): the managed env puts both
+// ACEs on a new generation's empty build directory, so neither launch walks it.
+func GrantPythonRunRuntimeRead(dir string) error {
+	return grantRuntimeRead(RuntimePythonRun, dir)
+}
+
+func grantRuntimeRead(rc RuntimeCapability, dir string) error {
+	sid, err := deriveCapabilitySID(string(rc))
 	if err != nil {
-		return fmt.Errorf("agent runtime capability: %w", err)
+		return fmt.Errorf("runtime capability %s: %w", rc, err)
 	}
 	return grantOne(dir, sid, accessRead, true)
 }

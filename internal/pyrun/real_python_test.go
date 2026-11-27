@@ -100,8 +100,10 @@ func realInterpreter(t *testing.T, home string) pyenv.Interpreter {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dst) })
-	if err := sandbox.GrantAgentRuntimeRead(dst); err != nil {
-		t.Fatalf("grant the runtime read ACE on %s: %v", dst, err)
+	// The runs hold the Python runs' own capability (ENG-3074), never the
+	// agents'; the copy is pre-granted to it like a managed generation.
+	if err := sandbox.GrantPythonRunRuntimeRead(dst); err != nil {
+		t.Fatalf("grant the Python run read ACE on %s: %v", dst, err)
 	}
 	ents, err := os.ReadDir(home)
 	if err != nil {
@@ -132,7 +134,7 @@ func realInterpreter(t *testing.T, home string) pyenv.Interpreter {
 			return nil
 		})
 	}
-	return pyenv.Interpreter{Path: filepath.Join(dst, "python.exe"), Home: dst, Granted: true}
+	return pyenv.Interpreter{Path: filepath.Join(dst, "python.exe"), Home: dst, PythonRunGranted: true}
 }
 
 func copyFile(t *testing.T, src, dst string) {

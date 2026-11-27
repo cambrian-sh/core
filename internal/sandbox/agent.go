@@ -48,6 +48,45 @@ type AgentSpec struct {
 	// Windows AppContainer grants a Private bind to this agent's own
 	// capability, never to every agent (ADR-0157 S5). "" means ServerID.
 	Identity string
+	// RuntimeCapability is the shared runtime capability the instance holds:
+	// on Windows the AppContainer token carries it, and every kernel-known
+	// (not Private) read bind is granted to it. "" means RuntimeAgents. The
+	// kernel's sandboxed Python runs use RuntimePythonRun (ENG-3074): a run
+	// that held the agents' capability could read every folder any agent was
+	// granted — agents/, prompts/, skills/ inside the hidden kernel
+	// directory —, so its hide_state check failed and every method run was
+	// refused. The other runners bind by path and ignore it.
+	RuntimeCapability RuntimeCapability
+}
+
+// RuntimeCapability names a shared runtime capability (a closed set: a launch
+// naming any other is refused).
+type RuntimeCapability string
+
+const (
+	// RuntimeAgents is the capability every kernel-spawned agent holds
+	// (ADR-0157 S5): agents/, prompts/, skills/, plugin profile and skill
+	// folders and the managed Python generation are granted to it.
+	RuntimeAgents RuntimeCapability = "cambrianAgentRuntime"
+	// RuntimePythonRun is the capability every sandboxed Python run holds
+	// (ADR-0164 D4; ENG-3074): only the managed Python generation and the
+	// method module folders are granted to it, never an agent's read paths.
+	RuntimePythonRun RuntimeCapability = "cambrianPythonRunRuntime"
+)
+
+// ErrUnknownRuntimeCapability is returned by StartCmd for a spec naming a
+// runtime capability outside the closed set.
+var ErrUnknownRuntimeCapability = errors.New("sandbox: unknown runtime capability")
+
+// runtimeCapability resolves the spec's runtime capability ("" ⇒ agents).
+func (a *AgentSpec) runtimeCapability() (RuntimeCapability, error) {
+	switch a.RuntimeCapability {
+	case "", RuntimeAgents:
+		return RuntimeAgents, nil
+	case RuntimePythonRun:
+		return RuntimePythonRun, nil
+	}
+	return "", fmt.Errorf("%w %q", ErrUnknownRuntimeCapability, string(a.RuntimeCapability))
 }
 
 // Bind is one path an agent sees at its own path: read-only unless Write.
@@ -61,9 +100,10 @@ type Bind struct {
 	// whose grants are ACEs on the path, needs the distinction.
 	Private bool
 	// Granted marks a kernel-known read-only tree that already carries the
-	// shared runtime grant on its root, inherited by every file because it was
-	// set before the tree was filled: the kernel-managed Python generation
-	// (ADR-0157 D7.7.5, pyenv's PrepareGeneration). The AppContainer runner
+	// grant of the spec's runtime capability on its root, inherited by every
+	// file because it was set before the tree was filled: the kernel-managed
+	// Python generation (ADR-0157 D7.7.5, pyenv's PrepareGeneration for the
+	// agents, PreparePythonRun for the Python runs). The AppContainer runner
 	// then checks the root's ACE only and skips the per-file walk; the other
 	// runners treat it as any read-only bind.
 	Granted bool
@@ -159,6 +199,9 @@ var ErrNotAgent = errors.New("sandbox: StartCmd needs an agent spec (Spec.Agent)
 func StartCmd(ctx context.Context, spec Spec, c Command, prepare func(*exec.Cmd) error) (*Launched, Report, error) {
 	if spec.Agent == nil {
 		return nil, Report{}, ErrNotAgent
+	}
+	if _, err := spec.Agent.runtimeCapability(); err != nil {
+		return nil, Report{ServerID: spec.ServerID, Tier: spec.Tier}, err
 	}
 	spec, p := spec.effective()
 	if p.Disabled {
