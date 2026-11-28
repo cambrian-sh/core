@@ -74,6 +74,11 @@
     "source": "classifier",
     "version": "2.0.10"
   },
+  "causal-learn": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "0.1.4.8"
+  },
   "certifi": {
     "licence": "OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
     "source": "classifier",
@@ -209,6 +214,11 @@
     "source": "license_expression",
     "version": "1.2.0"
   },
+  "graphviz": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "0.21"
+  },
   "grpcio": {
     "licence": "Apache-2.0",
     "source": "license_expression",
@@ -338,6 +348,11 @@
     "licence": "OSI Approved :: MIT License",
     "source": "classifier",
     "version": "0.1.2"
+  },
+  "momentchi2": {
+    "licence": "OSI Approved :: MIT License",
+    "source": "classifier",
+    "version": "0.1.8"
   },
   "mpmath": {
     "licence": "OSI Approved :: BSD License",
@@ -509,6 +524,11 @@
     "source": "license_expression",
     "version": "1.6.2"
   },
+  "pydot": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "4.0.1"
+  },
   "pygments": {
     "licence": "OSI Approved :: BSD License",
     "source": "classifier",
@@ -533,6 +553,11 @@
     "licence": "MIT",
     "source": "license_expression",
     "version": "3.8.0"
+  },
+  "pysubgroup": {
+    "licence": "Apache 2.0",
+    "source": "license",
+    "version": "0.8.0"
   },
   "pytensor": {
     "licence": "BSD-3-Clause",
@@ -588,6 +613,11 @@
     "licence": "MIT",
     "source": "license",
     "version": "0.25.1"
+  },
+  "ruptures": {
+    "licence": "OSI Approved :: BSD License",
+    "source": "classifier",
+    "version": "1.1.10"
   },
   "safetensors": {
     "licence": "OSI Approved :: Apache Software License",

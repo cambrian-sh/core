@@ -301,6 +301,15 @@ BASE_LOCK_HEADER = (
 # llvmlite (BSD-2-Clause AND Apache-2.0 WITH LLVM-exception; about 60 MB),
 # cachetools (MIT), cloudpickle (BSD-3-Clause) and lazy-loader (BSD-3-Clause).
 # cloudpickle is pinned to 3.1.2: 3.1.3 is less than two weeks old.
+# The discovery pass's scans (ADR-0189 D2, D8; owner decision X3, 2026-11-28;
+# ENG-3179, ENG-3178, ENG-3180), pinned together so the locks change once:
+# ruptures (BSD-2-Clause; numpy and scipy, already pinned) for the change-point
+# scan, 1.1.10 (2025-09-10), the newest release; pysubgroup (Apache-2.0) for
+# the subgroup scan, 0.8.0 (2024-01-18), the newest release that accepts the
+# pinned numpy 2 and scikit-learn 1.9 (0.9.0 needs numpy below 2, 2.0.0
+# scikit-learn below 1.8); causal-learn (MIT) for the lead-graph discovery,
+# 0.1.4.8 (2026-07-11), with graphviz 0.21, pydot 4.0.1 and momentchi2 0.1.8
+# (all MIT) as new dependencies.
 METHOD_PACKAGES = (
     "statsmodels==0.15.0",
     "lifelines==0.30.3",
@@ -317,6 +326,9 @@ METHOD_PACKAGES = (
     "pyogrio==0.13.0",
     "pymc==6.3.2",
     "cloudpickle==3.1.2",
+    "ruptures==1.1.10",
+    "pysubgroup==0.8.0",
+    "causal-learn==0.1.4.8",
 )
 
 # Analysis packages exploratory code (run_python) needs beyond the agents' own
