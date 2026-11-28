@@ -323,6 +323,12 @@ type ObjectLink struct {
 	// records each used link's producer at read time (ADR-0185 D3, D4
 	// safeguards 1 and 5). Empty on the current reads.
 	Producer string `json:",omitempty"`
+	// SupportingEvidence are the evidence rows the link was derived from
+	// besides EvidenceID (Link.SupportingEvidence), set by the point-in-time
+	// reads: a study's snapshot keeps them in its lineage, so erasing any of
+	// them reaches the results that crossed the link (ADR-0185 D4 safeguard
+	// 7, ADR-0137). Empty on the current reads.
+	SupportingEvidence []string `json:",omitempty"`
 }
 
 // Link modes of the point-in-time reads (ADR-0185 D2). A reader's mode is

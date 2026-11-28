@@ -818,7 +818,8 @@ func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, n
 	b := &sqlb{scope: scope}
 	nsArg := b.arg(ns)
 	sel := `SELECT p.ord, l.id, l.relation, l.family, l.from_ref, l.to_ref, COALESCE('ev_' || l.evidence_id::text, ''), l.asserted_at, l.valid_from, l.valid_to,
-		` + linkStateExpr("l") + `, l.confidence::float8, COALESCE(l.producer, '')
+		` + linkStateExpr("l") + `, l.confidence::float8, COALESCE(l.producer, ''),
+		ARRAY(SELECT 'ev_' || se::text FROM unnest(l.supporting_evidence) se ORDER BY 1)
 		FROM p JOIN links l ON l.namespace_id = ` + nsArg + ` AND `
 	cond := ` WHERE ` + linkAdmittedAsOfIn("l", "p.t", view, mode) + b.linkVisible("l")
 	sql := b.pairsCTE(pairs) + `
@@ -834,7 +835,7 @@ func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, n
 		var ord int64
 		var l rawLink
 		if err := rows.Scan(&ord, &l.LinkID, &l.Relation, &l.Family, &l.From, &l.To, &l.EvidenceID, &l.AssertedAt, &l.ValidFrom, &l.ValidTo,
-			&l.State, &l.Confidence, &l.Producer); err != nil {
+			&l.State, &l.Confidence, &l.Producer, &l.SupportingEvidence); err != nil {
 			return err
 		}
 		if len(out[ord-1].Links) >= getMaxLinks {

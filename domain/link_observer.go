@@ -22,9 +22,14 @@ type LinkObserver interface {
 	// LinksConfirmed hears the confirmations a person made.
 	LinksConfirmed(ctx context.Context, namespace string, links []Link)
 	// LinksRetracted hears the retracted rows that were CONFIRMED before the
-	// retraction (a retracted candidate was nobody's input), each as it now
-	// stands (state retracted, retracted_at set).
+	// retraction, each as it now stands (state retracted, retracted_at set).
 	LinksRetracted(ctx context.Context, namespace string, links []Link)
+	// CandidatesRetracted hears the CANDIDATE rows a person retracted or
+	// rejected (row-level, by producer, or the claim-level rejection). A
+	// study may have read them (ADR-0185 D2), so the results that used one
+	// are flagged for review (D4 safeguard 5). Work that reads confirmed
+	// links only ignores it.
+	CandidatesRetracted(ctx context.Context, namespace string, links []Link)
 }
 
 // MultiLinkObserver fans one confirmation or retraction out to several
@@ -43,6 +48,14 @@ func (m MultiLinkObserver) LinksRetracted(ctx context.Context, namespace string,
 	for _, o := range m {
 		if o != nil {
 			o.LinksRetracted(ctx, namespace, links)
+		}
+	}
+}
+
+func (m MultiLinkObserver) CandidatesRetracted(ctx context.Context, namespace string, links []Link) {
+	for _, o := range m {
+		if o != nil {
+			o.CandidatesRetracted(ctx, namespace, links)
 		}
 	}
 }

@@ -82,20 +82,27 @@ func (w linkWriteSource) notifyConfirmed(ctx context.Context, namespace string, 
 	w.observer.LinksConfirmed(ctx, orDefaultNS(namespace), links)
 }
 
-// notifyRetracted hands the durable retractions of CONFIRMED rows to the
-// observer: a retracted candidate was no input of anything, so it is not news.
+// notifyRetracted hands the durable retractions to the observer: CONFIRMED
+// rows as LinksRetracted, CANDIDATE rows as CandidatesRetracted (a study may
+// have read a candidate, ADR-0185 D2 and D4 safeguard 5; ENG-3149).
 func (w linkWriteSource) notifyRetracted(ctx context.Context, namespace string, rows []postgres.RetractedLink) {
 	if w.observer == nil {
 		return
 	}
-	var links []domain.Link
+	var links, candidates []domain.Link
 	for _, r := range rows {
-		if r.PriorState == domain.LinkStateConfirmed {
+		switch r.PriorState {
+		case domain.LinkStateConfirmed:
 			links = append(links, r.Link)
+		case domain.LinkStateCandidate:
+			candidates = append(candidates, r.Link)
 		}
 	}
 	if len(links) > 0 {
 		w.observer.LinksRetracted(ctx, orDefaultNS(namespace), links)
+	}
+	if len(candidates) > 0 {
+		w.observer.CandidatesRetracted(ctx, orDefaultNS(namespace), candidates)
 	}
 }
 
@@ -315,5 +322,19 @@ func (w linkWriteSource) RejectLinkPair(ctx context.Context, pair operator.LinkP
 	if err != nil {
 		return 0, err
 	}
-	return w.pairs.RejectLinkPair(ctx, key, ids, actor)
+	n, err := w.pairs.RejectLinkPair(ctx, key, ids, actor)
+	if err != nil {
+		return n, err
+	}
+	if w.observer != nil && n > 0 {
+		// The claim's open candidates were retracted with the rejection
+		// (ENG-3149): the results that read one are flagged.
+		links := make([]domain.Link, len(ids))
+		for i, id := range ids {
+			links[i] = domain.Link{ID: id, NamespaceID: key.NamespaceID, Family: key.Family, FromRef: key.FromRef, ToRef: key.ToRef,
+				Relation: key.Relation, State: domain.LinkStateRetracted}
+		}
+		w.observer.CandidatesRetracted(ctx, key.NamespaceID, links)
+	}
+	return n, nil
 }

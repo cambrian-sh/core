@@ -216,12 +216,17 @@ func TestLinkWriteSource_PairWritesRefuseUnreadableOrUnwired(t *testing.T) {
 func TestLinkWriteSource_RejectLinkPairRetractsEveryReadableRow(t *testing.T) {
 	review := &fakeLinkReview{pairs: []domain.LinkPair{pairOf("entity:a/1", "entity:b/2", []string{"c1", "c2", "c3"}, nil)}}
 	pw := &fakePairWriter{}
-	w := linkWriteSource{links: &fakeLinkStore{}, review: review, pairs: pw}
+	obs := &recordingLinkObserver{}
+	w := linkWriteSource{links: &fakeLinkStore{}, review: review, pairs: pw, observer: obs}
 	n, err := w.RejectLinkPair(context.Background(), operator.LinkPairKey{
 		Family: domain.LinkFamilyIdentity, FromRef: "entity:a/1", ToRef: "entity:b/2", Relation: domain.RelationSameAs,
 	}, "operator:ana", "not the same person")
 	if err != nil || n != 3 || len(pw.rejected) != 1 || len(pw.rejected[0]) != 3 {
 		t.Fatalf("n=%d err=%v rejected=%v", n, err, pw.rejected)
+	}
+	// ENG-3149: the rejected candidates are heard, a study may have read them.
+	if len(obs.candidates) != 1 || len(obs.candidates[0]) != 3 || obs.candidates[0][2].ID != "c3" || len(obs.retracted) != 0 {
+		t.Fatalf("observed candidates %+v, retracted %+v", obs.candidates, obs.retracted)
 	}
 }
 
@@ -231,6 +236,7 @@ type recordingLinkObserver struct {
 	links      [][]domain.Link
 	retracted  [][]domain.Link
 	retractNS  []string
+	candidates [][]domain.Link
 }
 
 func (r *recordingLinkObserver) LinksConfirmed(_ context.Context, namespace string, links []domain.Link) {
@@ -241,6 +247,10 @@ func (r *recordingLinkObserver) LinksConfirmed(_ context.Context, namespace stri
 func (r *recordingLinkObserver) LinksRetracted(_ context.Context, namespace string, links []domain.Link) {
 	r.retractNS = append(r.retractNS, namespace)
 	r.retracted = append(r.retracted, links)
+}
+
+func (r *recordingLinkObserver) CandidatesRetracted(_ context.Context, _ string, links []domain.Link) {
+	r.candidates = append(r.candidates, links)
 }
 
 // fakeRetractWriter answers the returning retractions with fixed rows.
@@ -294,6 +304,11 @@ func TestLinkWriteSource_RetractionsOfConfirmedLinksReachTheLinkObserver(t *test
 	if len(obs.retracted) != 0 {
 		t.Fatalf("a candidate or idempotent retraction was observed: %+v", obs.retracted)
 	}
+	// ENG-3149 (ADR-0185 D4 safeguard 5): the candidate's retraction is heard
+	// as a candidate retraction, which a study may have read.
+	if len(obs.candidates) != 1 || len(obs.candidates[0]) != 1 || obs.candidates[0][0].ID != "lnk_cand" {
+		t.Fatalf("candidate retractions %+v", obs.candidates)
+	}
 	if err := w.RetractLink(ctx, "", "lnk_conf", "operator:ana", "wrong"); err != nil {
 		t.Fatal(err)
 	}
@@ -304,6 +319,9 @@ func TestLinkWriteSource_RetractionsOfConfirmedLinksReachTheLinkObserver(t *test
 	if len(obs.retracted) != 2 || len(obs.retracted[0]) != 1 || obs.retracted[0][0].ID != "lnk_conf" ||
 		len(obs.retracted[1]) != 2 || obs.retracted[1][0].ID != "p1" || obs.retracted[1][1].ID != "p3" {
 		t.Fatalf("observed %+v", obs.retracted)
+	}
+	if len(obs.candidates) != 2 || len(obs.candidates[1]) != 1 || obs.candidates[1][0].ID != "p2" {
+		t.Fatalf("candidate retractions by producer %+v", obs.candidates)
 	}
 	if obs.retractNS[0] != "default" || obs.retractNS[1] != "ns1" {
 		t.Fatalf("namespaces %v", obs.retractNS)

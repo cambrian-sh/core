@@ -74,6 +74,9 @@ func TestPg_CandidateLinks_StudyReaderOnlyUnderTheFence(t *testing.T) {
 				if l.Confidence != nil {
 					conf = fmt.Sprint(*l.Confidence)
 				}
+				if strings.HasSuffix(l.OtherRef, "/c3") && (len(l.SupportingEvidence) != 1 || l.SupportingEvidence[0] != string(fixtureEvidenceID("cl-restr"))) {
+					t.Errorf("c3 supporting evidence %v (ENG-3149)", l.SupportingEvidence)
+				}
 				if l.State == domain.LinkStateCandidate && l.Producer != "test-near" {
 					t.Errorf("candidate %s: producer %q, want test-near", l.LinkID, l.Producer)
 				}
