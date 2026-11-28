@@ -74,6 +74,9 @@ func TestPg_CandidateLinks_StudyReaderOnlyUnderTheFence(t *testing.T) {
 				if l.Confidence != nil {
 					conf = fmt.Sprint(*l.Confidence)
 				}
+				if l.State == domain.LinkStateCandidate && l.Producer != "test-near" {
+					t.Errorf("candidate %s: producer %q, want test-near", l.LinkID, l.Producer)
+				}
 				out = append(out, strings.TrimPrefix(l.OtherRef, "entity:lpcust/")+":"+l.State+":"+conf)
 			}
 		}

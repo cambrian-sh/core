@@ -317,6 +317,12 @@ type ObjectLink struct {
 	// the current reads.
 	State      string   `json:",omitempty"`
 	Confidence *float64 `json:",omitempty"`
+	// Producer is the pass that wrote the link (Link.Producer, name@version),
+	// set by the point-in-time reads beside State and Confidence: a study's
+	// dataset names the producers its candidate links came from and its run
+	// records each used link's producer at read time (ADR-0185 D3, D4
+	// safeguards 1 and 5). Empty on the current reads.
+	Producer string `json:",omitempty"`
 }
 
 // Link modes of the point-in-time reads (ADR-0185 D2). A reader's mode is

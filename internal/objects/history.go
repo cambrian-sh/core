@@ -813,12 +813,12 @@ func readMints(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns st
 // (LinkConfirmedAsOf), or in confirmed_and_candidate mode also never-retracted
 // candidates (linkAdmittedAsOfIn), and that the reader may read
 // (sqlfence.LinkExists), newest first, at most getMaxLinks per pair
-// (GetObject's bound), each with its state and confidence.
+// (GetObject's bound), each with its state, confidence and producer.
 func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, pairs []histPair, view, mode string, out []histRaw) error {
 	b := &sqlb{scope: scope}
 	nsArg := b.arg(ns)
 	sel := `SELECT p.ord, l.id, l.relation, l.family, l.from_ref, l.to_ref, COALESCE('ev_' || l.evidence_id::text, ''), l.asserted_at, l.valid_from, l.valid_to,
-		` + linkStateExpr("l") + `, l.confidence::float8
+		` + linkStateExpr("l") + `, l.confidence::float8, COALESCE(l.producer, '')
 		FROM p JOIN links l ON l.namespace_id = ` + nsArg + ` AND `
 	cond := ` WHERE ` + linkAdmittedAsOfIn("l", "p.t", view, mode) + b.linkVisible("l")
 	sql := b.pairsCTE(pairs) + `
@@ -834,7 +834,7 @@ func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, n
 		var ord int64
 		var l rawLink
 		if err := rows.Scan(&ord, &l.LinkID, &l.Relation, &l.Family, &l.From, &l.To, &l.EvidenceID, &l.AssertedAt, &l.ValidFrom, &l.ValidTo,
-			&l.State, &l.Confidence); err != nil {
+			&l.State, &l.Confidence, &l.Producer); err != nil {
 			return err
 		}
 		if len(out[ord-1].Links) >= getMaxLinks {
