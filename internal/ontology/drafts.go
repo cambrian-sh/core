@@ -66,6 +66,9 @@ type DraftResult struct {
 	Created bool
 	// ApprovalState is the raised approval's state ("" when none was raised).
 	ApprovalState domain.ApprovalState
+	// Notes are the change's annotation notes (content-scan verdicts that are
+	// not clean, synonym collisions; ADR-0187 D6), shown to the approver too.
+	Notes []string
 }
 
 // errSuperseded marks an approved draft that no longer applies as drafted.
@@ -128,7 +131,11 @@ func (d *Drafts) Propose(ctx context.Context, by, forPerson domain.PrincipalRef,
 		return DraftResult{}, err
 	}
 	created := false
+	var notes []string
 	if !found {
+		// ADR-0187 D2: the drafting agent is the annotations' source; the
+		// approving person becomes their approver when the draft applies.
+		p.Change = draftedAnnotations(p.Change, proposer)
 		res, aerr := d.onto.Apply(ctx, ns, p.Change, proposer, true)
 		if aerr != nil {
 			return DraftResult{}, fmt.Errorf("%w: %w", domain.ErrOntologyDraftRefused, aerr)
@@ -137,6 +144,7 @@ func (d *Drafts) Propose(ctx context.Context, by, forPerson domain.PrincipalRef,
 			return DraftResult{}, fmt.Errorf("%w: the change declares nothing that namespace %q does not already declare",
 				domain.ErrOntologyDraftRefused, ns)
 		}
+		notes = res.Notes
 		dr = domain.OntologyDraft{ID: id, Namespace: ns, Change: p.Change, Proposer: proposer,
 			BaseVersion: res.Version, Class: res.Class, Changes: res.Changes, Reason: p.Reason,
 			CreatedAt: d.now().UTC().Truncate(time.Microsecond), State: domain.OntologyDraftPending}
@@ -151,7 +159,7 @@ func (d *Drafts) Propose(ctx context.Context, by, forPerson domain.PrincipalRef,
 		}
 		created = inserted
 	}
-	out := DraftResult{Draft: dr, Created: created}
+	out := DraftResult{Draft: dr, Created: created, Notes: notes}
 	if dr.ApprovalID != "" {
 		// Already raised: report where it stands, never raise a second approval.
 		dr = d.reconcileOne(ctx, dr)
@@ -165,7 +173,7 @@ func (d *Drafts) Propose(ctx context.Context, by, forPerson domain.PrincipalRef,
 		}
 		return out, nil
 	}
-	ap, err := d.raise(ctx, by, forPerson, dr)
+	ap, err := d.raise(ctx, by, forPerson, dr, notes)
 	if err != nil {
 		return out, err
 	}
@@ -192,14 +200,14 @@ func suffix(detail string) string {
 	return ": " + detail
 }
 
-func (d *Drafts) raise(ctx context.Context, by, forPerson domain.PrincipalRef, dr domain.OntologyDraft) (domain.ApprovalItem, error) {
+func (d *Drafts) raise(ctx context.Context, by, forPerson domain.PrincipalRef, dr domain.OntologyDraft, notes []string) (domain.ApprovalItem, error) {
 	req := domain.ApprovalRequest{
 		Kind:        domain.ApprovalKindOntologyChange,
 		ActionClass: domain.ApprovalKindOntologyChange,
 		Resource:    "ontology/" + dr.Namespace,
 		Object:      dr.ID,
 		ToolName:    domain.ApprovalKindOntologyChange,
-		ArgsPreview: draftPreview(dr),
+		ArgsPreview: draftPreview(dr, notes),
 		Beneficiary: forPerson,
 	}
 	if by.Kind == domain.PrincipalAgent {
@@ -440,8 +448,13 @@ func namedIn(doc, change domain.OntologyDoc) domain.OntologyDoc {
 
 // draftPreview is the bounded line an approver sees: the namespace, the class
 // and every classified difference, then who drafted it and why.
-func draftPreview(dr domain.OntologyDraft) string {
+func draftPreview(dr domain.OntologyDraft, notes []string) string {
 	var b strings.Builder
+	if len(notes) > 0 {
+		// ADR-0187 D6: what the approver must see first (scan verdicts,
+		// synonym collisions).
+		b.WriteString("CHECK: " + strings.Join(notes, "; ") + " — ")
+	}
 	fmt.Fprintf(&b, "%s change to ontology %q (v%d): ", dr.Class, dr.Namespace, dr.BaseVersion)
 	parts := make([]string, 0, len(dr.Changes))
 	for _, c := range dr.Changes {
@@ -499,4 +512,36 @@ func (d *Drafts) Stop() {
 			<-d.done
 		}
 	})
+}
+
+// draftedAnnotations names the drafting agent as the source of every
+// annotation the change carries that names none, and clears any approval the
+// draft claims: only the approving person approves (ADR-0187 D2).
+func draftedAnnotations(change domain.OntologyDoc, proposer string) domain.OntologyDoc {
+	fix := func(a *domain.Annotation) *domain.Annotation {
+		if a == nil {
+			return nil
+		}
+		c := *a
+		if strings.TrimSpace(c.Source) == "" {
+			c.Source = proposer
+		}
+		c.ApprovedBy, c.ApprovedAt, c.Scan = "", nil, nil
+		return &c
+	}
+	out := change
+	out.Kinds = make([]domain.KindSpec, len(change.Kinds))
+	for i, k := range change.Kinds {
+		k.Annotation = fix(k.Annotation)
+		if len(k.Predicates) > 0 {
+			ps := make(map[string]domain.ValueSpec, len(k.Predicates))
+			for n, v := range k.Predicates {
+				v.Annotation = fix(v.Annotation)
+				ps[n] = v
+			}
+			k.Predicates = ps
+		}
+		out.Kinds[i] = k
+	}
+	return out
 }

@@ -431,6 +431,10 @@ type OntologyApplyResult struct {
 	Applied bool
 	Class   OntologyChangeClass
 	Changes []OntologyChange
+	// Notes are what the person applying or approving the change should see
+	// about its annotations (ADR-0187 D6): content-scan verdicts that are not
+	// clean and synonym collisions. They refuse nothing.
+	Notes []string `json:",omitempty"`
 }
 
 // Rules an OntologyViolation can name.

@@ -33,6 +33,10 @@ type Annotation struct {
 	Source      string     `json:"source,omitempty"`
 	ApprovedBy  string     `json:"approved_by,omitempty"`
 	ApprovedAt  *time.Time `json:"approved_at,omitempty"`
+	// Scan is the kernel's content-scan verdict on the text, stamped when it
+	// is written (annotation_safety.go, ADR-0187 D6); a writer's value is
+	// replaced. Not compared by the classifier.
+	Scan *AnnotationScan `json:"scan,omitempty"`
 }
 
 // Approved reports whether a person approved the annotation (D2).

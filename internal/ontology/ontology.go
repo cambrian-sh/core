@@ -34,6 +34,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cambrian-sh/core/domain"
+	"github.com/cambrian-sh/core/internal/contentscan"
 	"github.com/cambrian-sh/core/internal/objects"
 )
 
@@ -461,6 +462,17 @@ func (o *Ontology) applyAs(ctx context.Context, namespace string, change domain.
 	defer o.mu.Unlock()
 
 	cur := o.Current(ns)
+	// ADR-0187 D2, D6 (ENG-3132): the kernel stamps every annotation's scan
+	// verdict and approval; a dangerous text refuses the change.
+	change, notes := domain.StampAnnotations(cur.Doc, change, author, time.Now(), scanAnnotation)
+	if bad := domain.DangerousAnnotations(notes); len(bad) > 0 {
+		lines := make([]string, len(bad))
+		for i, n := range bad {
+			lines[i] = n.String()
+		}
+		return domain.OntologyApplyResult{}, fmt.Errorf("%w: an annotation failed the content scan: %s",
+			domain.ErrOntologyChangeRefused, strings.Join(lines, "; "))
+	}
 	// A number property this change declares for the first time without an
 	// aggregation is non_additive (ADR-0161 D1); what is stored is the stamped
 	// change, so the declaration says it.
@@ -473,6 +485,10 @@ func (o *Ontology) applyAs(ctx context.Context, namespace string, change domain.
 	changes := domain.ClassifyOntologyChangeWith(cur.Doc, next, populated)
 	res := domain.OntologyApplyResult{Namespace: ns, Version: cur.Version,
 		Class: domain.MaxChangeClass(changes), Changes: changes}
+	for _, n := range notes {
+		res.Notes = append(res.Notes, "content scan "+n.String()+": not shown to agents")
+	}
+	res.Notes = append(res.Notes, domain.SynonymCollisions(next, change)...)
 	if check != nil {
 		if err := check(cur, changes); err != nil {
 			return res, fmt.Errorf("%w: %w", domain.ErrOntologyChangeRefused, err)
@@ -623,3 +639,10 @@ func describe(changes []domain.OntologyChange, class domain.OntologyChangeClass)
 
 // errNilScope refuses a violations read with no access predicate (fail closed).
 var errNilScope = errors.New("ontology violations: no access predicate")
+
+// scanAnnotation is the kernel's content scanner over annotation text
+// (ADR-0139 D13's scanner; ADR-0187 D6).
+func scanAnnotation(text string) (string, []string) {
+	r := contentscan.Scan(text)
+	return string(r.Verdict), r.FindingStrings()
+}
