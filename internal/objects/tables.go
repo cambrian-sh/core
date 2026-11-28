@@ -144,7 +144,9 @@ func PlanTables(snaps []*domain.OntologySnapshot) []Table {
 					a.indexed[vc] = true
 				}
 			}
-			raw, _ := json.Marshal(spec) // a KindSpec always marshals
+			// The fingerprint ignores annotations (ADR-0187 D3): words about
+			// the data rebuild no table.
+			raw, _ := json.Marshal(spec.Unannotated()) // a KindSpec always marshals
 			a.specs[string(raw)] = true
 		}
 	}

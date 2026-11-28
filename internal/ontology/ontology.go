@@ -65,6 +65,9 @@ type Ontology struct {
 	// jobs walks stale object tables in the background (WithBackgroundRebuilds,
 	// ENG-1114); nil walks them before Load and Apply return.
 	jobs *Rebuilder
+
+	// annotations bound an applied change's annotations (ADR-0187 D1).
+	annotations domain.AnnotationLimits
 }
 
 // state is one immutable generation: the base snapshot, every namespace that
@@ -450,6 +453,9 @@ func (o *Ontology) applyAs(ctx context.Context, namespace string, change domain.
 	}
 	if strings.TrimSpace(author) == "" {
 		return domain.OntologyApplyResult{}, fmt.Errorf("%w: an author is required", domain.ErrOntologyChangeRefused)
+	}
+	if err := domain.ValidateAnnotations(change, o.annotations); err != nil {
+		return domain.OntologyApplyResult{}, fmt.Errorf("%w: %w", domain.ErrOntologyChangeRefused, err)
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()

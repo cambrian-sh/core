@@ -77,6 +77,10 @@ type ValueSpec struct {
 	// (ADR-0180 D1, D8; ontology_source.go): source, table or tag, column,
 	// unit. nil = not bound. It changes no validation of written values.
 	Source *SourceBinding `json:"source,omitempty"`
+	// Annotation says in plain words what the property means (ADR-0187 D1;
+	// annotation.go). nil = none. It changes no validation, resolution or
+	// table: a change to it is additive and applied live.
+	Annotation *Annotation `json:"annotation,omitempty"`
 }
 
 // KindSpec declares one kind's shape: which predicates it may carry, with what
@@ -138,6 +142,10 @@ type KindSpec struct {
 	// is routed under, so a deployment's approvals config can name who commits
 	// it. "" = ApprovalKindKnowledgeCommit.
 	CommitClass string `json:"commit_class,omitempty"`
+	// Annotation says in plain words what the kind means (ADR-0187 D1;
+	// annotation.go). nil = none; kindShell clears it, so it never makes a
+	// change breaking.
+	Annotation *Annotation `json:"annotation,omitempty"`
 }
 
 // Resolution scopes (KindSpec.ResolutionScope).

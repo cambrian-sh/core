@@ -2466,6 +2466,10 @@ type ExecutionConfig struct {
 	// ledger — the dataset staging cap, the evaluation-design threshold and the
 	// retention class of the dataset and model ledger kinds (datasets.go).
 	Datasets DatasetsConfig `json:"datasets"`
+
+	// Ontology is the live declarations' settings: the limits of kind and
+	// property annotations (ADR-0187 D1; ontology.go).
+	Ontology OntologyConfig `json:"ontology"`
 }
 
 // Hook kinds accepted in execution.hooks.entries[].kind (ADR-0139 D11).

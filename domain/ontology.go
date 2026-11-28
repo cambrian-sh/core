@@ -246,6 +246,11 @@ func classifyKind(old, nw KindSpec, populated PopulatedFunc, add addChange) {
 	if !reflect.DeepEqual(kindShell(old), kindShell(nw)) {
 		add(ChangeBreaking, subject, "resolution, lifecycle, event-type or commit-class fields changed")
 	}
+	// ADR-0187 D3: an annotation says what the kind means in words; adding,
+	// editing or removing it re-interprets no data. Additive, applied live.
+	if !annotationEqual(old.Annotation, nw.Annotation) {
+		add(ChangeAdditive, subject, "annotation changed")
+	}
 	// The object-type fields (ADR-0149 D3). The prefix decides which entities
 	// ARE this kind's objects, so moving it re-interprets existing data. A table
 	// is a derived view: adding one loses nothing, dropping one removes what
@@ -281,6 +286,9 @@ func classifyKind(old, nw KindSpec, populated PopulatedFunc, add addChange) {
 			}
 			continue
 		}
+		if !annotationEqual(ov.Annotation, nv.Annotation) {
+			add(ChangeAdditive, ps, "annotation changed") // ADR-0187 D3
+		}
 		if ov.Type != nv.Type {
 			add(ChangeBreaking, ps, "value type %s -> %s", ov.Type, nv.Type)
 			continue
@@ -315,6 +323,7 @@ func classifyKind(old, nw KindSpec, populated PopulatedFunc, add addChange) {
 func kindShell(s KindSpec) KindSpec {
 	s.Predicates = nil
 	s.IDPrefix, s.Open, s.Table = "", false, false
+	s.Annotation = nil // classified on its own (ADR-0187 D3)
 	if s.Policy == "" {
 		s.Policy = ResolutionPolicyLatestAssertion
 	}

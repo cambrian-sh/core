@@ -30,6 +30,13 @@ import (
 // LoadOption configures Load.
 type LoadOption func(*Ontology)
 
+// WithAnnotationLimits sets the limits an applied change's annotations are
+// checked against (ADR-0187 D1; execution.ontology). Without it the defaults
+// apply.
+func WithAnnotationLimits(l domain.AnnotationLimits) LoadOption {
+	return func(o *Ontology) { o.annotations = l.WithDefaults() }
+}
+
 // WithBackgroundRebuilds makes stale object tables rebuild on the Rebuilder
 // (Ontology.Rebuilds) instead of before Load and Apply return. The kernel
 // boot passes it and runs the Rebuilder as a lifecycle.

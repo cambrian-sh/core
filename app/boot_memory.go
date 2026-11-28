@@ -66,7 +66,7 @@ func (b *kernelBuild) buildSubstrate() error {
 	// "ontology-rebuilds" lifecycle runs the job, resuming one a stopped
 	// kernel left.
 	ontologies, oerr := LoadOntology(ctx, vec.Pool(), domain.OntologyDoc{Kinds: kindSpecs, Relations: relSpecs}, authorities, authorizer,
-		ontology.WithBackgroundRebuilds())
+		ontology.WithBackgroundRebuilds(), ontology.WithAnnotationLimits(cfg.Execution.Ontology.AnnotationLimits()))
 	if oerr != nil {
 		return fmt.Errorf("ontology declarations (ADR-0149): %w", oerr)
 	}
