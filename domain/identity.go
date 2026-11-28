@@ -412,6 +412,11 @@ type RelationSpec struct {
 	// Join is the approved join of the two ends' tables at a source
 	// (ADR-0180 D8; ontology_source.go); nil = none declared.
 	Join *SourceJoin `json:"join,omitempty"`
+	// Annotation says in plain words what the relation means, with business
+	// synonyms, under the same approval, provenance and safeguards as a
+	// kind's (ADR-0187 D7 decided by the owner 2026-11-28, Q3; ENG-3127). It
+	// changes no validation; a change to it is additive and applied live.
+	Annotation *Annotation `json:"annotation,omitempty"`
 }
 
 // Relation cardinalities (RelationSpec.Cardinality).

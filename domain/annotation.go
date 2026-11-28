@@ -149,6 +149,11 @@ func hasControl(s string, allowNewline bool) bool {
 
 // ValidateAnnotations checks every annotation of doc against l.
 func ValidateAnnotations(doc OntologyDoc, l AnnotationLimits) error {
+	for _, r := range doc.Relations {
+		if err := r.Annotation.Validate("relation "+r.Name, l); err != nil {
+			return err
+		}
+	}
 	for _, k := range doc.Kinds {
 		if err := k.Annotation.Validate("kind "+k.Kind, l); err != nil {
 			return err

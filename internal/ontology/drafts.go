@@ -530,6 +530,13 @@ func draftedAnnotations(change domain.OntologyDoc, proposer string) domain.Ontol
 		return &c
 	}
 	out := change
+	if len(change.Relations) > 0 {
+		out.Relations = make([]domain.RelationSpec, len(change.Relations))
+		for i, r := range change.Relations {
+			r.Annotation = fix(r.Annotation)
+			out.Relations[i] = r
+		}
+	}
 	out.Kinds = make([]domain.KindSpec, len(change.Kinds))
 	for i, k := range change.Kinds {
 		k.Annotation = fix(k.Annotation)

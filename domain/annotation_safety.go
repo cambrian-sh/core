@@ -132,6 +132,17 @@ func StampAnnotations(cur, change OntologyDoc, author string, at time.Time, scan
 		return &a
 	}
 	out := change
+	curRels := map[string]RelationSpec{}
+	for _, r := range cur.Relations {
+		curRels[r.Name] = r
+	}
+	if len(change.Relations) > 0 {
+		out.Relations = make([]RelationSpec, len(change.Relations))
+		for i, r := range change.Relations {
+			r.Annotation = stamp("relation "+r.Name, r.Annotation, curRels[r.Name].Annotation)
+			out.Relations[i] = r
+		}
+	}
 	out.Kinds = make([]KindSpec, len(change.Kinds))
 	for i, k := range change.Kinds {
 		old := curKinds[k.Kind]
@@ -194,6 +205,13 @@ func (k KindSpec) ForAgents() KindSpec {
 	return k
 }
 
+// ForAgents is r as an agent may read it: an annotation ForAgent would hide
+// is removed (ENG-3127).
+func (r RelationSpec) ForAgents() RelationSpec {
+	r.Annotation = r.Annotation.ForAgent()
+	return r
+}
+
 // SynonymCollisions reports every synonym the change's annotations declare
 // that equals (case-insensitive) another kind's name, another property's
 // name, or another subject's synonym in next (D6.5), sorted.
@@ -204,6 +222,15 @@ func SynonymCollisions(next, change OntologyDoc) []string {
 		w := strings.ToLower(strings.TrimSpace(word))
 		if w != "" {
 			names[w] = append(names[w], owner{subject, what})
+		}
+	}
+	for _, r := range next.Relations {
+		rs := "relation " + r.Name
+		addName(r.Name, rs, "the name of")
+		if r.Annotation != nil {
+			for _, s := range r.Annotation.Synonyms {
+				addName(s, rs, "a synonym of")
+			}
 		}
 	}
 	for _, k := range next.Kinds {
@@ -242,6 +269,9 @@ func SynonymCollisions(next, change OntologyDoc) []string {
 				}
 			}
 		}
+	}
+	for _, r := range change.Relations {
+		check("relation "+r.Name, r.Annotation)
 	}
 	for _, k := range change.Kinds {
 		check("kind "+k.Kind, k.Annotation)

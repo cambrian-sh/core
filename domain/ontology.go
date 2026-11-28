@@ -414,6 +414,10 @@ func classifyRelation(old, nw RelationSpec, add addChange) {
 	if oj, nj := joinKey(old.Join), joinKey(nw.Join); oj != nj {
 		add(ChangeAdditive, subject, "source join %s -> %s", oj, nj)
 	}
+	// ADR-0187 D3 for relations (ENG-3127): words re-interpret no link.
+	if !annotationEqual(old.Annotation, nw.Annotation) {
+		add(ChangeAdditive, subject, "annotation changed")
+	}
 }
 
 // ErrOntologyChangeRefused marks a declarations change that was not applied: a
