@@ -452,6 +452,9 @@ func (b *kernelBuild) buildKernelServices() {
 		// ADR-0149 D6/D7: the object tables' reads, as a principal (scope
 		// resolved here, per property in the reader).
 		Objects: substrate.ObjectsSeam(authorizer),
+		// ADR-0185 D2: the study layer's reads that may follow candidate
+		// links, under the same principal scope.
+		StudyObjects: substrate.StudyObjectsSeam(authorizer),
 		// ADR-0161 D7: the coverage store premium drafts into and Arm reads.
 		SourceCoverage: substrate.Coverage,
 		// ADR-0161 D3: the conformance store the characteristic evaluator writes.

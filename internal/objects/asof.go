@@ -289,7 +289,7 @@ func (r *Reader) GetAsOf(ctx context.Context, scope *domain.TagPredicate, namesp
 	var view domain.ObjectView
 	err = r.read(ctx, func(tx pgx.Tx) error {
 		raws, err := readHistory(ctx, tx, scope, reg, ns, []histPair{{Entity: entityID, At: a.At}},
-			histOpts{View: a.View, Window: a.Window, Links: true, Conf: hasFreshness(spec)})
+			histOpts{View: a.View, Window: a.Window, Links: true, LinkMode: r.linkMode, Conf: hasFreshness(spec)})
 		if err != nil {
 			return err
 		}

@@ -298,7 +298,7 @@ func (r *Reader) existsAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 		return true, nil
 	}
 	raws, err := readHistory(ctx, tx, scope, reg, ns, []histPair{{Entity: entityID, At: at}},
-		histOpts{View: view, Links: true})
+		histOpts{View: view, Links: true, LinkMode: r.linkMode})
 	if err != nil {
 		return false, err
 	}

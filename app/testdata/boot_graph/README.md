@@ -14,6 +14,8 @@ to a landed change is a wiring regression, not a golden to regenerate.
 
 History of golden updates:
 
+- ENG-3115: `+ StudyObjects: authz.scopedObjects` (KernelServices, both goldens): the study layer's
+  object reads, whose point-in-time reads also admit never-retracted candidate links (ADR-0185 D2).
 - ENG-2708: `+ PlatformScoringRun: *pyrun.PlatformRunner` (KernelServices, both goldens): the
   platform scoring run, the only run that stages held-back data (ADR-0165 D5), handed to premium's
   platform scorer.

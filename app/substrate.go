@@ -45,6 +45,12 @@ type Substrate struct {
 	// Objects reads the per-kind object tables (ADR-0149 D6 ListObjects, D7
 	// GetObject); plugins reach it only through ObjectsSeam.
 	Objects *objects.Reader
+	// StudyObjects is the study layer's object reader (ADR-0185 D2, owner
+	// decision W2): the same reader built WithCandidateLinks, so its
+	// point-in-time reads also admit never-retracted candidate links with
+	// their state and confidence. Plugins reach it only through
+	// StudyObjectsSeam (KernelServices.StudyObjects); nothing else reads it.
+	StudyObjects *objects.Reader
 	// ModelValues answers the model values every object read carries
 	// (ADR-0165 D13, ENG-2637), joined after the access fence by
 	// authz.ModelValuedObjects in ObjectsSeam and objectReads. nil = none
@@ -81,6 +87,23 @@ func (s *Substrate) OntologyRelay(receiver domain.SignalReceiver) (*ontologyeven
 // runs as a principal whose predicate authorizer resolves.
 func (s *Substrate) ObjectsSeam(authorizer domain.Authorizer) domain.Objects {
 	return authz.ScopedObjects(authorizer, s.objectReads(), slog.Default())
+}
+
+// StudyObjectsSeam is the plugin seam over s.StudyObjects
+// (KernelServices.StudyObjects, ADR-0185 D2): the same principal-scoped seam
+// as ObjectsSeam, over the reader whose point-in-time reads also admit
+// candidate links. Only the study layer's dataset builds and previews use it.
+func (s *Substrate) StudyObjectsSeam(authorizer domain.Authorizer) domain.Objects {
+	return authz.ScopedObjects(authorizer, s.studyObjectReads(), slog.Default())
+}
+
+func (s *Substrate) studyObjectReads() authz.ObjectsStore {
+	store, err := authz.ModelValuedObjects(s.StudyObjects, objectModelValuesOrDefault(s.ModelValues), slog.Default())
+	if err != nil {
+		slog.Error("ENG-2637: study object reads without model values", "err", err)
+		return s.StudyObjects
+	}
+	return store
 }
 
 // objectReads is the object reader every read path uses (the plugin seam and
@@ -125,6 +148,10 @@ func NewSubstrate(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.
 	// Read metrics (ENG-2693): OTel instruments on the global provider
 	// initTelemetry installs; disabled (free) when no exporter is configured.
 	s.Objects = objects.NewReader(pool, kinds, relations, objects.WithReadRecorder(telemetry.NewObjectReadMetrics(nil)))
+	// ADR-0185 D2: the one reader whose link mode admits candidates, built
+	// here and reached only through StudyObjectsSeam.
+	s.StudyObjects = objects.NewReader(pool, kinds, relations, objects.WithReadRecorder(telemetry.NewObjectReadMetrics(nil)),
+		objects.WithCandidateLinks())
 	return s
 }
 

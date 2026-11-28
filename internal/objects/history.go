@@ -400,6 +400,37 @@ func linkConfirmedAt(a, t, recorded string) string {
 		" AND (" + a + ".valid_to IS NULL OR " + a + ".valid_to > " + t + ")"
 }
 
+// linkAdmittedAsOfIn is the link rule of a point-in-time read in the
+// reader's link mode (ADR-0185 D2). Confirmed mode is linkConfirmedAsOfIn.
+// confirmed_and_candidate also admits a candidate link recorded (or known)
+// by t and valid at t that has NEVER been retracted: a candidate a person
+// rejected later is not used for any t (ADR-0128 D4), unlike a confirmed
+// link, which counts for the times before its retraction. The caller's
+// link fence (sqlb.linkVisible) applies to both.
+func linkAdmittedAsOfIn(a, t, view, mode string) string {
+	confirmed := linkConfirmedAsOfIn(a, t, view)
+	if mode != domain.ObjectLinksConfirmedAndCandidate {
+		return confirmed
+	}
+	recorded := a + ".recorded_at <= " + t
+	if isKnownView(view) {
+		recorded = "(" + recorded + " OR EXISTS (SELECT 1 FROM observations lo WHERE lo.evidence_id = " +
+			a + ".evidence_id AND lo.namespace_id = " + a + ".namespace_id AND " + knownCountsFrom("lo", view) + " <= " + t + "))"
+	}
+	candidate := recorded + " AND " + a + ".state = '" + domain.LinkStateCandidate + "' AND " + a + ".retracted_at IS NULL" +
+		" AND (" + a + ".valid_from IS NULL OR " + a + ".valid_from <= " + t + ")" +
+		" AND (" + a + ".valid_to IS NULL OR " + a + ".valid_to > " + t + ")"
+	return "((" + confirmed + ") OR (" + candidate + "))"
+}
+
+// linkStateExpr is the state a link admitted by linkAdmittedAsOfIn had: a
+// candidate, or confirmed (a link retracted since counts by its prior state,
+// which the rule requires to be confirmed).
+func linkStateExpr(a string) string {
+	return "CASE WHEN " + a + ".state = '" + domain.LinkStateCandidate + "' THEN '" + domain.LinkStateCandidate + "' ELSE '" +
+		domain.LinkStateConfirmed + "' END"
+}
+
 // histPair is one (entity, T) of a history read; Ord is its 1-based position.
 type histPair struct {
 	Entity string
@@ -445,6 +476,8 @@ type histOpts struct {
 	View   string
 	Window *domain.ObjectTimeWindow
 	Links  bool
+	// LinkMode is the reader's link mode (ADR-0185 D2); "" is confirmed.
+	LinkMode string
 	// Conf reads the sources' confirmations (freshness, ADR-0161 D9).
 	Conf bool
 	// Props, when not nil, reads only the candidates of these predicates
@@ -490,7 +523,7 @@ func readHistory(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, reg
 		if o.Links {
 			obs, t0 = stmtStart(ctx)
 			l0 := countWhere(part, func(h histRaw) int { return len(h.Links) })
-			if err := readLinksAsOf(ctx, tx, scope, ns, chunk, o.View, part); err != nil {
+			if err := readLinksAsOf(ctx, tx, scope, ns, chunk, o.View, o.LinkMode, part); err != nil {
 				return nil, fmt.Errorf("objects: as-of links: %w", err)
 			}
 			if obs != nil {
@@ -777,14 +810,17 @@ func readMints(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns st
 }
 
 // readLinksAsOf reads each pair's links that were confirmed at T
-// (LinkConfirmedAsOf) and that the reader may read (sqlfence.LinkExists),
-// newest first, at most getMaxLinks per pair (GetObject's bound).
-func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, pairs []histPair, view string, out []histRaw) error {
+// (LinkConfirmedAsOf), or in confirmed_and_candidate mode also never-retracted
+// candidates (linkAdmittedAsOfIn), and that the reader may read
+// (sqlfence.LinkExists), newest first, at most getMaxLinks per pair
+// (GetObject's bound), each with its state and confidence.
+func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns string, pairs []histPair, view, mode string, out []histRaw) error {
 	b := &sqlb{scope: scope}
 	nsArg := b.arg(ns)
-	sel := `SELECT p.ord, l.id, l.relation, l.family, l.from_ref, l.to_ref, COALESCE('ev_' || l.evidence_id::text, ''), l.asserted_at, l.valid_from, l.valid_to
+	sel := `SELECT p.ord, l.id, l.relation, l.family, l.from_ref, l.to_ref, COALESCE('ev_' || l.evidence_id::text, ''), l.asserted_at, l.valid_from, l.valid_to,
+		` + linkStateExpr("l") + `, l.confidence::float8
 		FROM p JOIN links l ON l.namespace_id = ` + nsArg + ` AND `
-	cond := ` WHERE ` + linkConfirmedAsOfIn("l", "p.t", view) + b.linkVisible("l")
+	cond := ` WHERE ` + linkAdmittedAsOfIn("l", "p.t", view, mode) + b.linkVisible("l")
 	sql := b.pairsCTE(pairs) + `
 		SELECT * FROM (` + sel + `l.from_ref = '` + domain.RefPrefixEntity + `' || p.entity` + cond + `
 		UNION ` + sel + `l.to_ref = '` + domain.RefPrefixEntity + `' || p.entity` + cond + `) x
@@ -797,7 +833,8 @@ func readLinksAsOf(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, n
 	for rows.Next() {
 		var ord int64
 		var l rawLink
-		if err := rows.Scan(&ord, &l.LinkID, &l.Relation, &l.Family, &l.From, &l.To, &l.EvidenceID, &l.AssertedAt, &l.ValidFrom, &l.ValidTo); err != nil {
+		if err := rows.Scan(&ord, &l.LinkID, &l.Relation, &l.Family, &l.From, &l.To, &l.EvidenceID, &l.AssertedAt, &l.ValidFrom, &l.ValidTo,
+			&l.State, &l.Confidence); err != nil {
 			return err
 		}
 		if len(out[ord-1].Links) >= getMaxLinks {

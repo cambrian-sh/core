@@ -561,3 +561,36 @@ func (f *fakeLinkStore) CandidatePairs(context.Context, string, int) ([]domain.L
 func (f *fakeLinkStore) PairLinks(context.Context, domain.LinkPairKey) (domain.LinkPair, error) {
 	panic("not used by this test")
 }
+
+// ADR-0185 D2, U4 (ENG-3115): alias closure stays confirmed-only. A
+// candidate same_as never merges two subjects for the answer plane, even for
+// an operator who may read both rows; studies may cross it only as a dataset
+// feature path through the study reader.
+func TestPg_AliasClosureIgnoresCandidateSameAs(t *testing.T) {
+	plane, pool, ctx := newScopePlane(t)
+	events := NewPgEventStore(pool, nil)
+	openEv := seedClassifiedEvidence(t, ctx, pool, "k2scope-ev-open", []string{"k2-open"})
+	now := time.Now().UTC()
+	for i, e := range []string{k2ScopeEntityA, k2ScopeEntityB} {
+		if _, err := events.RecordObservation(ctx, domain.Observation{NamespaceID: "default", EntityID: e, Predicate: "p",
+			Value: domain.StatementValue{Type: "text", Text: fmt.Sprintf("v%d", i)}, OccurredAt: now, Confidence: 1, EvidenceID: openEv,
+			SourceRef: fmt.Sprintf("k2cand-o%d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := NewPgLinkStore(pool, nil)
+	if _, err := links.PutLink(ctx, domain.Link{NamespaceID: "default", Family: domain.LinkFamilyIdentity,
+		FromRef: domain.EntityRef(k2ScopeEntityA), ToRef: domain.EntityRef(k2ScopeEntityB), Relation: domain.RelationSameAs,
+		State: domain.LinkStateCandidate, Mechanism: domain.LinkMechanismDerived, Confidence: 0.9, EvidenceID: openEv,
+		AssertedBy: "test", SourceRef: "k2cand-link"}); err != nil {
+		t.Fatalf("put candidate link: %v", err)
+	}
+	res, err := plane.Query(ctx, domain.KnowledgeQuery{Kind: domain.QueryPoint, EntityID: k2ScopeEntityA, Predicate: "p", ExpandAliases: true},
+		&domain.TagPredicate{Bypass: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ClosureSize != 0 || len(res.Rows) != 1 {
+		t.Fatalf("a candidate same_as widened the subject: closure %d, rows %v", res.ClosureSize, res.Rows)
+	}
+}

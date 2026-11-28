@@ -37,7 +37,26 @@ type Reader struct {
 	clock   func() time.Time
 	// metrics receives every read's sample (metrics.go, ENG-2693); never nil.
 	metrics domain.ObjectReadRecorder
+	// linkMode is the point-in-time reads' link mode (ADR-0185 D2):
+	// domain.ObjectLinksConfirmed unless built WithCandidateLinks. Fixed at
+	// construction; there is no setter.
+	linkMode string
 }
+
+// WithCandidateLinks builds a reader whose point-in-time reads (the batched
+// read, as-of reads, as-of lists' link filters) also admit candidate links
+// that were never retracted, each returned with its state and confidence
+// (ADR-0185 D2, owner decision W2). The scope fences apply to them exactly as
+// to confirmed links. Only the kernel's study-layer reader is built with it
+// (app/substrate.go; TestCandidateLinkReaderCallSites lists every caller):
+// chat answers, list_objects, monitors, rules and actions keep confirmed
+// links only, and alias closure (ADR-0128 D10) never reads this reader.
+func WithCandidateLinks() ReaderOption {
+	return func(r *Reader) { r.linkMode = domain.ObjectLinksConfirmedAndCandidate }
+}
+
+// LinkMode is the reader's link mode.
+func (r *Reader) LinkMode() string { return r.linkMode }
 
 // ReaderOption configures a Reader.
 type ReaderOption func(*Reader)
@@ -61,7 +80,8 @@ func WithClock(now func() time.Time) ReaderOption {
 // computed under the declarations in force at T (declarationsAt); a fixed
 // registry never changes, so it is its own history.
 func NewReader(pool *pgxpool.Pool, kinds domain.KindSource, relations domain.RelationSource, opts ...ReaderOption) *Reader {
-	r := &Reader{pool: pool, kinds: kinds, relations: relations, clock: time.Now, metrics: domain.NoopObjectReadRecorder{}}
+	r := &Reader{pool: pool, kinds: kinds, relations: relations, clock: time.Now, metrics: domain.NoopObjectReadRecorder{},
+		linkMode: domain.ObjectLinksConfirmed}
 	if h, ok := kinds.(domain.DeclarationHistory); ok {
 		r.history = h
 	}

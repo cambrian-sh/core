@@ -353,6 +353,7 @@ OntologyPackages: *ontology.Ontology
 OntologyRebuilds: *ontology.Ontology
 OntologyDrafts: *ontology.Drafts
 Objects: authz.scopedObjects
+StudyObjects: authz.scopedObjects
 EvidenceStore: *postgres.PgEvidenceStore
 EvidenceIngest: func(context.Context, domain.RawEvidence) (domain.EvidenceID, bool, error)
 EvidenceIngestBatch: func(context.Context, func(context.Context, domain.EvidenceBatch) error) error

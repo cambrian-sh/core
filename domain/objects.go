@@ -310,7 +310,24 @@ type ObjectLink struct {
 	AssertedAt time.Time
 	ValidFrom  *time.Time
 	ValidTo    *time.Time
+	// State and Confidence: the link's state as the read admitted it
+	// (LinkStateConfirmed, or LinkStateCandidate on a reader built for
+	// studies, ObjectLinksConfirmedAndCandidate) and its stored confidence
+	// (ADR-0185 D2, D3). Set by the point-in-time reads; empty and nil on
+	// the current reads.
+	State      string   `json:",omitempty"`
+	Confidence *float64 `json:",omitempty"`
 }
+
+// Link modes of the point-in-time reads (ADR-0185 D2). A reader's mode is
+// fixed when it is built (AGENTS.md §2.3): every reader reads confirmed links
+// only, except the one reader the kernel builds for the study layer
+// (KernelServices.StudyObjects), which also admits candidate links that were
+// never retracted, under the same scope fences.
+const (
+	ObjectLinksConfirmed             = "confirmed"
+	ObjectLinksConfirmedAndCandidate = "confirmed_and_candidate"
+)
 
 // Timeline entry kinds.
 const (

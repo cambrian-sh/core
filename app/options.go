@@ -856,6 +856,15 @@ type KernelServices struct {
 	// configured.
 	Objects domain.Objects
 
+	// StudyObjects is Objects for the study layer only (ADR-0185 D2, owner
+	// decision W2): its point-in-time reads (BatchAsOf, GetObjectAsOf, as-of
+	// lists' link filters) also follow candidate links that were never
+	// retracted, under the same scope fences, each returned with its state
+	// and confidence. A plugin uses it for a study's dataset builds and
+	// previews only; chat answers, list_objects, monitors, rules and actions
+	// use Objects. nil when no Postgres is configured.
+	StudyObjects domain.Objects
+
 	// EvidenceStore READS preserved evidence rows.
 	//
 	// The write half and the content fetch were both exposed; the row itself was

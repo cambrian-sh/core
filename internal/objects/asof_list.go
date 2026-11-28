@@ -308,7 +308,7 @@ func (r *Reader) statesAt(ctx context.Context, tx pgx.Tx, scope *domain.TagPredi
 			for i, it := range items {
 				pairs[i] = histPair{Entity: it.id, At: a.At}
 			}
-			raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: a.View, Window: a.Window, Links: true,
+			raws, err := readHistory(ctx, tx, scope, reg, ns, pairs, histOpts{View: a.View, Window: a.Window, Links: true, LinkMode: r.linkMode,
 				Conf: hasFreshness(spec), Props: props})
 			if err != nil {
 				return err
@@ -596,7 +596,7 @@ func (r *Reader) linkSources(ctx context.Context, tx pgx.Tx, scope *domain.TagPr
 		if len(tos) == 0 {
 			break
 		}
-		edges, err := linksOfRelation(ctx, tx, scope, c.Namespace, lf.Hops[h].Relation, tos, a)
+		edges, err := linksOfRelation(ctx, tx, scope, c.Namespace, lf.Hops[h].Relation, tos, a, r.linkMode)
 		if err != nil {
 			return nil, err
 		}
@@ -653,7 +653,7 @@ func kindEntities(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns
 
 // linksOfRelation reads (from entity, to entity) of the relation's links
 // confirmed at T and readable, optionally only those reaching one of to.
-func linksOfRelation(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns, relation string, to []string, a asOfSpec) ([][2]string, error) {
+func linksOfRelation(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate, ns, relation string, to []string, a asOfSpec, mode string) ([][2]string, error) {
 	b := &sqlb{scope: scope}
 	t := b.arg(a.At) + "::timestamptz"
 	sql := `SELECT substr(l.from_ref, ` + entityRefLen + `), substr(l.to_ref, ` + entityRefLen + `) FROM links l
@@ -666,7 +666,7 @@ func linksOfRelation(ctx context.Context, tx pgx.Tx, scope *domain.TagPredicate,
 		}
 		sql += ` AND l.to_ref = ANY(` + b.arg(refs) + `::text[])`
 	}
-	sql += ` AND ` + linkConfirmedAsOfIn("l", t, a.View) + b.linkVisible("l") + ` LIMIT ` + fmt.Sprint(domain.ObjectsAsOfMaxResolved+1)
+	sql += ` AND ` + linkAdmittedAsOfIn("l", t, a.View, mode) + b.linkVisible("l") + ` LIMIT ` + fmt.Sprint(domain.ObjectsAsOfMaxResolved+1)
 	rows, err := tx.Query(ctx, sql, b.args...)
 	if err != nil {
 		return nil, err
