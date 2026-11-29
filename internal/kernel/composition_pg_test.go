@@ -97,8 +97,11 @@ func TestPg_Composition_EveryCapabilityTypedAndSessionCeilingEnforced(t *testing
 
 	var runs domain.RunStore = sessions
 	var checkpoints executer.CheckpointStore = sessions
-	srv := ProvideServer(exec, mem, &AwarenessStack{}, &MetabolismStack{}, nil, provider, nil, gw, nil, nil, nil, nil, nil,
-		runs, checkpoints, meter)
+	srv, err := ProvideServer(exec, mem, &AwarenessStack{}, &MetabolismStack{}, nil, provider, nil, gw, nil, nil, nil, nil, nil,
+		runs, checkpoints, meter, domain.FinalAnswerChecks{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if srv.Runs != runs || srv.Checkpoints != checkpoints {
 		t.Fatalf("server run/checkpoint stores = %T/%T, want the Postgres session store passed in", srv.Runs, srv.Checkpoints)
 	}

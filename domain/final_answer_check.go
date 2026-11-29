@@ -1,0 +1,114 @@
+package domain
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// Final-answer checks (owner directive 2026-11-29, decision draft
+// decisions/an-answerable-question-never-ends-without-a-study.md; ENG-3236).
+//
+// A final-answer check is platform code that decides whether an agent's final
+// answer may end a run. The single-agent lane asks every registered check
+// after the lane's agent returns its answer (network.Server.executeSingleAgent)
+// and before the answer reaches the caller. A refusal goes back to the agent,
+// which keeps working on the same lease and session; an answer still refused
+// after the configured rounds never reaches the caller as an answer.
+//
+// The port names nothing a plugin owns: a plugin contributes a check through
+// app.Registry.AddFinalAnswerCheck, and the composition root hands the lane
+// the checks as a required constructor argument (AGENTS.md §2.3), so a lane
+// without its checks cannot be built. A check decides a closing, so it fails
+// closed: an error is a refusal.
+
+// The lane's keys for a refused answer.
+const (
+	// ExitReasonAnswerRefused is the HandoffKeyExitReason of a run whose final
+	// answer a check still refused after the last round: the response carries
+	// the refusal, never the refused answer, and is partial and resumable.
+	ExitReasonAnswerRefused = "answer_refused"
+	// HandoffKeyAnswerRefused names the check(s) that refused, on that response.
+	HandoffKeyAnswerRefused = "_answer_refused"
+	// HandoffKeyAnswerCheckRound is the round number on a retry's handoff (1 for
+	// the first retry).
+	HandoffKeyAnswerCheckRound = "_answer_check_round"
+)
+
+// FinalAnswer is what a check sees: the answer text and the kernel's own facts
+// about the run that produced it (never the agent's claims about them).
+type FinalAnswer struct {
+	// SessionID is the task session the run belongs to; the agent's tool calls
+	// carried it (SessionIDFromContext).
+	SessionID SessionID
+	// RunID is the lane's run.
+	RunID RunID
+	// LeaseID is the run's lease (session token); the agent's tool calls
+	// resolved it (ResolvedLeaseFromContext). Empty without a gateway.
+	LeaseID LeaseID
+	// AgentID is the agent that answered.
+	AgentID string
+	// Text is the final answer as the agent returned it.
+	Text string
+}
+
+// FinalAnswerVerdict is a check's answer. The zero value accepts.
+type FinalAnswerVerdict struct {
+	// Refusal is "" to accept. Otherwise it is addressed to the agent and says
+	// what it must do next, not only which rule the answer broke.
+	Refusal string
+	// Check names the check that refused (logs, the response metadata).
+	Check string
+}
+
+// Refused reports whether the answer was refused.
+func (v FinalAnswerVerdict) Refused() bool { return strings.TrimSpace(v.Refusal) != "" }
+
+// FinalAnswerCheck is the port a final-answer check implements.
+type FinalAnswerCheck interface {
+	// Name names the check (logs, the response metadata, the refusal's source).
+	Name() string
+	// CheckFinalAnswer accepts or refuses one final answer. An error refuses it
+	// (FinalAnswerChecks.CheckFinalAnswer): a check that cannot read its facts
+	// cannot let the answer close anything.
+	CheckFinalAnswer(ctx context.Context, a FinalAnswer) (FinalAnswerVerdict, error)
+}
+
+// FinalAnswerChecks runs every check in order and joins their refusals: an
+// answer must pass all of them. The empty list accepts every answer and is the
+// OSS kernel's explicit default (no plugin registered a check).
+type FinalAnswerChecks []FinalAnswerCheck
+
+// Name implements FinalAnswerCheck.
+func (cs FinalAnswerChecks) Name() string {
+	names := make([]string, 0, len(cs))
+	for _, c := range cs {
+		names = append(names, c.Name())
+	}
+	return strings.Join(names, "+")
+}
+
+// CheckFinalAnswer implements FinalAnswerCheck. Every check runs, so the agent
+// is told every reason in one refusal. A check's error is turned into a
+// refusal naming it, never skipped (fail closed).
+func (cs FinalAnswerChecks) CheckFinalAnswer(ctx context.Context, a FinalAnswer) (FinalAnswerVerdict, error) {
+	var refusals, names []string
+	for _, c := range cs {
+		if c == nil {
+			continue
+		}
+		v, err := c.CheckFinalAnswer(ctx, a)
+		if err != nil {
+			v = FinalAnswerVerdict{Refusal: fmt.Sprintf("the platform could not check this answer (%s: %v), so it cannot end the run yet; "+
+				"give your final answer again once more of your work is recorded", c.Name(), err)}
+		}
+		if v.Refused() {
+			refusals = append(refusals, strings.TrimSpace(v.Refusal))
+			names = append(names, c.Name())
+		}
+	}
+	if len(refusals) == 0 {
+		return FinalAnswerVerdict{}, nil
+	}
+	return FinalAnswerVerdict{Refusal: strings.Join(refusals, "\n\n"), Check: strings.Join(names, "+")}, nil
+}

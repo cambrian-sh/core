@@ -235,7 +235,13 @@ func (b *kernelBuild) buildServer() error {
 	if pgSessions != nil {
 		runStore, checkpointStore = pgSessions, pgSessions
 	}
-	cambrianServer := kernel.ProvideServer(cfg.Execution, mem, aw, meta, watcher, llmProvider, sessionMgr, llmGateway, observer, storeHandle.ContentStore, storeHandle.StepCache, signalRcv, watchHandler, runStore, checkpointStore, spendMeter)
+	// ENG-3236: the single-agent lane's final-answer checks are a constructor
+	// argument; the empty list (no plugin registered one) accepts every answer.
+	cambrianServer, err := kernel.ProvideServer(cfg.Execution, mem, aw, meta, watcher, llmProvider, sessionMgr, llmGateway, observer, storeHandle.ContentStore, storeHandle.StepCache, signalRcv, watchHandler, runStore, checkpointStore, spendMeter,
+		domain.FinalAnswerChecks(opts.FinalAnswerChecks))
+	if err != nil {
+		return fmt.Errorf("kernel server: %w", err)
+	}
 	// ADR-0070 D3: SignalStream heartbeats feed the agent manager's liveness table.
 	cambrianServer.Heartbeats = meta.Manager
 	// ADR-0137 S6: the agent-plane PreviewForget / Forget / ListMyErasures doors.

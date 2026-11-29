@@ -355,6 +355,18 @@ type Server struct {
 	// planActions is the per-run ledger of side-effecting tool calls (plan_actions.go),
 	// recorded at ExecuteTool and reported in Execute's result.
 	planActions planActionLedger
+
+	// answerCheck decides whether the single-agent lane's final answer may end the
+	// run (domain.FinalAnswerCheck; ENG-3236, decisions/an-answerable-question-
+	// never-ends-without-a-study.md). A required NewServer argument (AGENTS.md
+	// §2.3): the composition root passes the plugins' checks, and the OSS kernel
+	// an explicit empty domain.FinalAnswerChecks. Unexported so nothing attaches
+	// or swaps it after construction; nil only in a Server literal a test builds.
+	answerCheck domain.FinalAnswerCheck
+
+	// runWaits holds each single-agent run's tool wait budget by lease
+	// (tool_wait.go, ENG-3240); ExecuteTool stamps it on the lease's calls.
+	runWaits sync.Map
 }
 
 // AgentCallLogger observes LLM calls made by cognitive agents through the
@@ -400,8 +412,15 @@ func NewServer(
 	llmGateway LLMGateway,
 	observer domain.TelemetryObserver,
 	contentStore domain.ContentStore,
-) *Server {
+	// answerCheck: the final-answer checks of the single-agent lane (ENG-3236).
+	// Required; domain.FinalAnswerChecks{} (no checks) is the explicit OSS default.
+	answerCheck domain.FinalAnswerCheck,
+) (*Server, error) {
+	if answerCheck == nil {
+		return nil, errors.New("network: NewServer needs the final-answer checks (pass domain.FinalAnswerChecks{} for none)")
+	}
 	s := &Server{
+		answerCheck:         answerCheck,
 		Planner:             planner,
 		Manager:             manager,
 		Dispatcher:          dispatcher,
@@ -434,7 +453,7 @@ func NewServer(
 			s.Subtasks.ForgetParent(lease)
 		})
 	}
-	return s
+	return s, nil
 }
 
 // validatePlan checks the plan's DAG structure (ADR-0003 D4). It does NOT check the

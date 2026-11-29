@@ -246,6 +246,7 @@ type Registry struct {
 	citeObs          []domain.LedgerCitationObserver
 	hooks            []domain.Hook
 	hookObs          []domain.HookObserver
+	answerChecks     []domain.FinalAnswerCheck
 	transformers     []domain.EvidenceTransformer
 	erasureParts     []domain.ErasureParticipant
 	repairParts      []domain.InputsRepairedParticipant
@@ -787,6 +788,18 @@ func (r *Registry) AddHook(h domain.Hook) {
 	if h != nil {
 		r.hooks = append(r.hooks, h)
 	}
+}
+
+// AddFinalAnswerCheck contributes a final-answer check of the single-agent lane
+// (domain.FinalAnswerCheck; ENG-3236). Add-many: an answer must pass every
+// check. The kernel names no check; the plugin that owns the facts a closing
+// rests on decides it. A nil check, or one without a name, is refused.
+func (r *Registry) AddFinalAnswerCheck(owner string, c domain.FinalAnswerCheck) error {
+	if c == nil || strings.TrimSpace(c.Name()) == "" {
+		return fmt.Errorf("AddFinalAnswerCheck(%s): a final-answer check needs a name", owner)
+	}
+	r.answerChecks = append(r.answerChecks, c)
+	return nil
 }
 
 // AddHookObserver receives every hook invocation record (ADR-0139 D11; the D7
@@ -1338,6 +1351,8 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 	// Lifecycle hooks (ADR-0139 D11): appended; the chain orders them. Observers
 	// fan out like the other observer seams.
 	opts.Hooks = append(opts.Hooks, reg.hooks...)
+	// ENG-3236: final-answer checks, appended; the lane runs them all.
+	opts.FinalAnswerChecks = append(opts.FinalAnswerChecks, reg.answerChecks...)
 	if len(reg.hookObs) > 0 {
 		fan := make(domain.MultiHookObserver, 0, len(reg.hookObs)+1)
 		if opts.HookObserver != nil {

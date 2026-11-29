@@ -95,6 +95,8 @@ func (s *Server) ExecuteTool(ctx context.Context, req *pb.ExecuteToolRequest) (*
 	sessionToken := leaseIDOf(req.GetLeaseId(), req.GetSessionTokenId())
 	ctx = withPresentedLease(ctx, sessionToken)
 	ctx = s.withCallerSession(ctx)
+	// ENG-3240: how long this call may block, from its run's own budget.
+	ctx = s.withToolWait(ctx, sessionToken)
 
 	// ADR-0098: tool calls are the other place a turn spends real time. The tool's NAME is
 	// deliberately not reported — the closed phase vocabulary exists so a customer-facing

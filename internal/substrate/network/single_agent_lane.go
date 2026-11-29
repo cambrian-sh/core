@@ -193,6 +193,11 @@ func (s *Server) executeSingleAgent(ctx context.Context, in *pb.Handoff, rawInpu
 	delegated.Attach(runID, probe)
 	act.touch()
 	defer act.touch()
+	// ENG-3240: a tool called under this run's lease may block (a study agent
+	// waiting for its study) until the run's own end less an answer reserve,
+	// beating the run's liveness while it waits (tool_wait.go).
+	defer s.registerRunWait(domain.LeaseID(handoff.Context["_session_token_id"]), laneRunWait(callCtx, time.Now(),
+		time.Duration(s.ExecCfg.Lane.WallSeconds())*time.Second, idleTimeout, callerDeadlineReserve(s.ExecCfg.Plan), act.touch))()
 
 	slog.Info("⚡ SINGLE-AGENT LANE (ADR-0150 D1)", "agent", agentID, "run", runID, "session", sessionID,
 		"acting_for", actingForID)
@@ -210,6 +215,16 @@ func (s *Server) executeSingleAgent(ctx context.Context, in *pb.Handoff, rawInpu
 	}
 	if resp.FromAgent == "" {
 		resp.FromAgent = agentID
+	}
+	// ENG-3236: the final answer ends the run only when every final-answer check
+	// accepts it; a refusal goes back to the agent (final_answer_check.go).
+	resp, err = s.enforceFinalAnswer(ctx, callCtx, agentID, handoff, resp, domain.FinalAnswer{
+		SessionID: sessionID, RunID: runID, LeaseID: domain.LeaseID(handoff.Context["_session_token_id"]), AgentID: agentID})
+	if rc, cancelled := operator.RunCancelled(ctx); cancelled {
+		return nil, status.Error(codes.Canceled, rc.Error())
+	}
+	if err != nil {
+		return nil, fmt.Errorf("single-agent lane: agent %q: %w", agentID, err)
 	}
 	singleAgentOutcome(resp, runID, sessionID)
 	out = handoffToProto(resp)

@@ -32,7 +32,7 @@ func (c *allocationCaller) CallAgent(_ context.Context, _ string, h *domain.Hand
 func TestRetrievalDispatch_PlannerModelFollowsRoleUnlessExplicit(t *testing.T) {
 	t.Parallel()
 	gw := meteredGateway(llm.NewSpendMeter(0, nil, nil), &usageStreamer{text: "x"})
-	_ = NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, gw, nil, nil)
+	_, _ = NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, gw, nil, nil, domain.FinalAnswerChecks{})
 
 	role := "gen-memory"
 	cases := []struct {

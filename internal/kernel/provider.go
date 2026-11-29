@@ -46,8 +46,11 @@ func ProvideServer(
 	// with this same meter (subnetwork.NewLLMGateway requires it); here it is
 	// attached to the Provider (organ calls) and the server.
 	meter *llm.SpendMeter,
-) *subnetwork.Server {
-	srv := subnetwork.NewServer(
+	// ENG-3236: the single-agent lane's final-answer checks (the plugins'
+	// app.Registry.AddFinalAnswerCheck; empty in the OSS kernel). Required.
+	answerCheck domain.FinalAnswerCheck,
+) (*subnetwork.Server, error) {
+	srv, err := subnetwork.NewServer(
 		aw.Planner,
 		meta.Manager,
 		mem.Agent,
@@ -64,7 +67,11 @@ func ProvideServer(
 		llmGateway,
 		observer,
 		contentStore,
+		answerCheck,
 	)
+	if err != nil {
+		return nil, err
+	}
 
 	// Phase 3/4: the run and checkpoint stores are constructor arguments (see above).
 	// A nil one is a composition bug that would silently disable persistence and
@@ -125,5 +132,5 @@ func ProvideServer(
 	srv.SignalReceiver = signalRcv
 	srv.WatchHandler = watchHandler
 
-	return srv
+	return srv, nil
 }

@@ -210,6 +210,12 @@ type Options struct {
 	// only narrow a decision, never widen it. Plugins contribute through
 	// Registry.AddHook; this field is the directly-set equivalent. OSS default nil.
 	Hooks []domain.Hook
+	// FinalAnswerChecks decide whether the single-agent lane's final answer may
+	// end a run (domain.FinalAnswerCheck; ENG-3236): every check must accept, a
+	// refusal goes back to the agent, and a check error refuses. Plugins
+	// contribute through Registry.AddFinalAnswerCheck; this field is the
+	// directly-set equivalent. OSS default nil (no checks).
+	FinalAnswerChecks []domain.FinalAnswerCheck
 	// HookObserver receives every hook invocation record (the D7 event-log seam).
 	// Observation only; must return promptly. Plugins contribute through
 	// Registry.AddHookObserver. OSS default nil (invocations are still logged).
