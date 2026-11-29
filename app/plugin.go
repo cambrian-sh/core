@@ -247,6 +247,7 @@ type Registry struct {
 	hooks            []domain.Hook
 	hookObs          []domain.HookObserver
 	answerChecks     []domain.FinalAnswerCheck
+	toolRecorders    []domain.ToolCallRecorder
 	transformers     []domain.EvidenceTransformer
 	erasureParts     []domain.ErasureParticipant
 	repairParts      []domain.InputsRepairedParticipant
@@ -802,6 +803,18 @@ func (r *Registry) AddFinalAnswerCheck(owner string, c domain.FinalAnswerCheck) 
 	return nil
 }
 
+// AddToolCallRecorder contributes a tool call recorder (domain.ToolCallRecorder;
+// ENG-3244). Add-many; every recorder sees every attempted call before the
+// executor decides it, and a recording error refuses the call. A nil or
+// nameless recorder is refused.
+func (r *Registry) AddToolCallRecorder(owner string, rec domain.ToolCallRecorder) error {
+	if rec == nil || strings.TrimSpace(rec.Name()) == "" {
+		return fmt.Errorf("AddToolCallRecorder(%s): a tool call recorder needs a name", owner)
+	}
+	r.toolRecorders = append(r.toolRecorders, rec)
+	return nil
+}
+
 // AddHookObserver receives every hook invocation record (ADR-0139 D11; the D7
 // event-log seam). Add-many. MUST return promptly and MUST NOT panic.
 func (r *Registry) AddHookObserver(o domain.HookObserver) {
@@ -1353,6 +1366,8 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 	opts.Hooks = append(opts.Hooks, reg.hooks...)
 	// ENG-3236: final-answer checks, appended; the lane runs them all.
 	opts.FinalAnswerChecks = append(opts.FinalAnswerChecks, reg.answerChecks...)
+	// ENG-3244: tool call recorders, appended; the server runs them all.
+	opts.ToolCallRecorders = append(opts.ToolCallRecorders, reg.toolRecorders...)
 	if len(reg.hookObs) > 0 {
 		fan := make(domain.MultiHookObserver, 0, len(reg.hookObs)+1)
 		if opts.HookObserver != nil {

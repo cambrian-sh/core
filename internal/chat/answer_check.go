@@ -41,7 +41,7 @@ func (s *TurnService) enforceAnswer(turnCtx context.Context, convID string, h *d
 	repeats := s.Lane.Limits.SameResultRepeats
 	seen := map[string]int{}
 	for round := 0; ; round++ {
-		v, err := s.answerCheck.CheckFinalAnswer(turnCtx, domain.FinalAnswer{LeaseID: lease, AgentID: s.leaseAgentID, Text: reply})
+		v, err := s.answerCheck.CheckFinalAnswer(turnCtx, domain.FinalAnswer{LeaseID: lease, ConversationID: convID, AgentID: s.leaseAgentID, Text: reply})
 		if err != nil {
 			v = domain.FinalAnswerVerdict{Check: s.answerCheck.Name(),
 				Refusal: fmt.Sprintf("the platform could not check this answer (%v), so it cannot end the turn yet", err)}

@@ -38,3 +38,35 @@ func TestFinalAnswerCheck_PluginCheckReachesOptions(t *testing.T) {
 		t.Fatal("a nameless check must be refused")
 	}
 }
+
+type namedRecorder struct{ name string }
+
+func (r namedRecorder) Name() string { return r.name }
+func (namedRecorder) RecordToolCall(context.Context, domain.ToolCallFacts) error {
+	return nil
+}
+
+type recorderPlugin struct{ rec domain.ToolCallRecorder }
+
+func (p *recorderPlugin) Manifest() PluginManifest {
+	return PluginManifest{ID: "recorder-test", DisplayName: "recorder-test", Version: "test"}
+}
+
+func (p *recorderPlugin) Register(r *Registry) error {
+	return r.AddToolCallRecorder("recorder-test", p.rec)
+}
+
+// ENG-3244: a plugin's tool call recorder reaches Options (and from there the
+// server's required constructor argument); a nameless one is refused.
+func TestToolCallRecorder_PluginRecorderReachesOptions(t *testing.T) {
+	composed, err := applyPlugins(Options{Plugins: []Plugin{&recorderPlugin{rec: namedRecorder{"holds"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := composed.opts.ToolCallRecorders; len(got) != 1 || got[0].Name() != "holds" {
+		t.Fatalf("ToolCallRecorders = %v", got)
+	}
+	if _, err := applyPlugins(Options{Plugins: []Plugin{&recorderPlugin{rec: namedRecorder{""}}}}); err == nil {
+		t.Fatal("a nameless recorder must be refused")
+	}
+}

@@ -216,6 +216,11 @@ type Options struct {
 	// contribute through Registry.AddFinalAnswerCheck; this field is the
 	// directly-set equivalent. OSS default nil (no checks).
 	FinalAnswerChecks []domain.FinalAnswerCheck
+	// ToolCallRecorders see every attempted tool call before the executor
+	// decides it, with its raw arguments and lineage (domain.ToolCallRecorder;
+	// ENG-3244); a recording error refuses the call. Plugins contribute through
+	// Registry.AddToolCallRecorder. OSS default nil (none).
+	ToolCallRecorders []domain.ToolCallRecorder
 	// HookObserver receives every hook invocation record (the D7 event-log seam).
 	// Observation only; must return promptly. Plugins contribute through
 	// Registry.AddHookObserver. OSS default nil (invocations are still logged).

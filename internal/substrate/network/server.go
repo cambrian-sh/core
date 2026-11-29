@@ -363,6 +363,10 @@ type Server struct {
 	// an explicit empty domain.FinalAnswerChecks. Unexported so nothing attaches
 	// or swaps it after construction; nil only in a Server literal a test builds.
 	answerCheck domain.FinalAnswerCheck
+	// toolCalls records every attempted tool call before the executor decides
+	// it (domain.ToolCallRecorder, ENG-3244); a recording error refuses the
+	// call. Required NewServer argument; nil only in a test's Server literal.
+	toolCalls domain.ToolCallRecorder
 
 	// runWaits holds each single-agent run's tool wait budget by lease
 	// (tool_wait.go, ENG-3240); ExecuteTool stamps it on the lease's calls.
@@ -415,12 +419,19 @@ func NewServer(
 	// answerCheck: the final-answer checks of the single-agent lane (ENG-3236).
 	// Required; domain.FinalAnswerChecks{} (no checks) is the explicit OSS default.
 	answerCheck domain.FinalAnswerCheck,
+	// toolCalls: the tool call recorders (ENG-3244). Required;
+	// domain.ToolCallRecorders{} (none) is the explicit OSS default.
+	toolCalls domain.ToolCallRecorder,
 ) (*Server, error) {
 	if answerCheck == nil {
 		return nil, errors.New("network: NewServer needs the final-answer checks (pass domain.FinalAnswerChecks{} for none)")
 	}
+	if toolCalls == nil {
+		return nil, errors.New("network: NewServer needs the tool call recorders (pass domain.ToolCallRecorders{} for none)")
+	}
 	s := &Server{
 		answerCheck:         answerCheck,
+		toolCalls:           toolCalls,
 		Planner:             planner,
 		Manager:             manager,
 		Dispatcher:          dispatcher,

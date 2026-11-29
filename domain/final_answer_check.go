@@ -46,6 +46,10 @@ type FinalAnswer struct {
 	// LeaseID is the run's lease (session token); the agent's tool calls
 	// resolved it (ResolvedLeaseFromContext). Empty without a gateway.
 	LeaseID LeaseID
+	// ConversationID is the conversation the run belongs to: the chat turn's,
+	// or the conversation an Execute session is linked to (ADR-0084 D2).
+	// Empty when none. With SessionID it is the run's lineage (ENG-3244).
+	ConversationID string
 	// AgentID is the agent that answered.
 	AgentID string
 	// Text is the final answer as the agent returned it.

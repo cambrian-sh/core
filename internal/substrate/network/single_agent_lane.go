@@ -219,7 +219,10 @@ func (s *Server) executeSingleAgent(ctx context.Context, in *pb.Handoff, rawInpu
 	// ENG-3236: the final answer ends the run only when every final-answer check
 	// accepts it; a refusal goes back to the agent (final_answer_check.go).
 	resp, err = s.enforceFinalAnswer(ctx, callCtx, agentID, handoff, resp, domain.FinalAnswer{
-		SessionID: sessionID, RunID: runID, LeaseID: domain.LeaseID(handoff.Context["_session_token_id"]), AgentID: agentID})
+		SessionID: sessionID, RunID: runID, LeaseID: domain.LeaseID(handoff.Context["_session_token_id"]), AgentID: agentID,
+		// ENG-3244: the run's lineage — its session and the conversation the
+		// session is linked to (ADR-0084 D2).
+		ConversationID: s.conversationOfSession(ctx, sessionID)})
 	if rc, cancelled := operator.RunCancelled(ctx); cancelled {
 		return nil, status.Error(codes.Canceled, rc.Error())
 	}

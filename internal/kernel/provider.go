@@ -49,6 +49,9 @@ func ProvideServer(
 	// ENG-3236: the single-agent lane's final-answer checks (the plugins'
 	// app.Registry.AddFinalAnswerCheck; empty in the OSS kernel). Required.
 	answerCheck domain.FinalAnswerCheck,
+	// ENG-3244: the tool call recorders (the plugins'
+	// app.Registry.AddToolCallRecorder; empty in the OSS kernel). Required.
+	toolCalls domain.ToolCallRecorder,
 ) (*subnetwork.Server, error) {
 	srv, err := subnetwork.NewServer(
 		aw.Planner,
@@ -68,6 +71,7 @@ func ProvideServer(
 		observer,
 		contentStore,
 		answerCheck,
+		toolCalls,
 	)
 	if err != nil {
 		return nil, err

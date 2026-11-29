@@ -192,6 +192,7 @@ Embedder: *llm.OllamaEmbedder
 SpendMeter: *llm.SpendMeter
 planActions: network.planActionLedger
 answerCheck: domain.FinalAnswerChecks
+toolCalls: domain.ToolCallRecorders
 runWaits: sync.Map
 
 ## Server.ToolExecutor

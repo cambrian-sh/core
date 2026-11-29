@@ -167,6 +167,14 @@ func (s *Server) ExecuteTool(ctx context.Context, req *pb.ExecuteToolRequest) (*
 		ctx = domain.WithStepCall(ctx, sc)
 	}
 
+	// ENG-3244: every attempted call is recorded before the executor decides it
+	// (domain.ToolCallRecorder); a recording failure refuses the call as such.
+	if why := s.recordToolCall(ctx, sessionToken, agentID, req.GetToolName(), req.GetArgsJson()); why != "" {
+		s.reportActivity(domain.AgentActivity{SessionTokenID: string(sessionToken), AgentID: agentID,
+			Tool: req.GetToolName(), Done: true, Err: why})
+		return &pb.ExecuteToolResponse{Error: why}, nil
+	}
+
 	// ADR-0145 D10: the execute_tool span's start event and start time (run_trace.go).
 	traceID, toolStart := s.traceToolCallStart(ctx, agentID, sessionToken, req)
 	var resp domain.ToolCallResponse
