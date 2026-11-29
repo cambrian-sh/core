@@ -77,3 +77,20 @@ func TestExecuteTool_StampsTheRunsWaitBudget(t *testing.T) {
 		t.Fatalf("an ended run's lease gets no budget: %+v", got)
 	}
 }
+
+// ENG-3238: a budget computed by the chat lane is attached under the turn's
+// lease the same way, and removed by its release.
+func TestRegisterToolWait_AttachesAComputedBudget(t *testing.T) {
+	srv := &Server{}
+	until := time.Now().Add(time.Minute)
+	release := srv.RegisterToolWait("turn-lease", domain.ToolWait{Until: until, BeatEvery: time.Second})
+	w, ok := domain.ToolWaitFromContext(srv.withToolWait(context.Background(), "turn-lease"))
+	if !ok || !w.Until.Equal(until) || w.Beat == nil {
+		t.Fatalf("attached budget: %+v %v", w, ok)
+	}
+	w.Beat() // a nil Beat is made safe
+	release()
+	if _, ok := domain.ToolWaitFromContext(srv.withToolWait(context.Background(), "turn-lease")); ok {
+		t.Fatal("released: no budget")
+	}
+}

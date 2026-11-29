@@ -67,3 +67,14 @@ func (s *Server) withToolWait(ctx context.Context, lease domain.LeaseID) context
 	w := v.(runWait)
 	return domain.WithToolWait(ctx, domain.ToolWait{Until: w.until, BeatEvery: w.beatEvery, Beat: w.beat})
 }
+
+// RegisterToolWait attaches a wait budget computed elsewhere to lease — the
+// chat turn's (internal/chat/tool_wait.go, ENG-3238), whose deadline and stall
+// timeout the chat lane owns — and returns the function that removes it.
+func (s *Server) RegisterToolWait(lease domain.LeaseID, w domain.ToolWait) func() {
+	beat := w.Beat
+	if beat == nil {
+		beat = func() {}
+	}
+	return s.registerRunWait(lease, runWait{until: w.Until, beatEvery: w.BeatEvery, beat: beat})
+}

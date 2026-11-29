@@ -175,7 +175,7 @@ func TestPg_ForgetRedactsChatRepliesThatQuotedTheDocument(t *testing.T) {
 			return "", nil, err
 		}
 		return string(l), func() { _, _ = gw.Complete(context.Background(), l) }, nil
-	})
+	}, domain.FinalAnswerChecks{})
 	turns.SetLeaseBinder(gw, agentID)
 	turns.SetLedger(led.Writer, led.Reader)
 

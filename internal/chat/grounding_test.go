@@ -146,7 +146,7 @@ func newGroundingRig(t *testing.T, g Grounding) *groundingRig {
 	}
 	r := &groundingRig{store: store, pool: &scriptedPool{}, ledger: &memLedger{}, binder: &recordingBinder{},
 		results: map[string][]domain.ExecuteResult{}}
-	r.svc = NewTurnService(store, r.pool, nil)
+	r.svc = NewTurnService(store, r.pool, nil, domain.FinalAnswerChecks{})
 	r.svc.Grounding = g
 	r.svc.SetLedger(r.ledger, r.ledger)
 	r.svc.SetTurnResults(func(origin string) []domain.ExecuteResult { return r.results[origin] })

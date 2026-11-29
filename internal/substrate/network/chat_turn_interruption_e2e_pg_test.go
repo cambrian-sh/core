@@ -181,7 +181,7 @@ func TestPg_E2E_InterruptedChatTurnsArePlainAndMarked(t *testing.T) {
 					return "", nil, err
 				}
 				return string(lease), func() { _, _ = gw.Complete(context.Background(), lease) }, nil
-			})
+			}, domain.FinalAnswerChecks{})
 			svc.SetLeaseBinder(gw, "a1") // the worker's agent id (faultGatewayServer's x-agent-id)
 			svc.SetLeaseFaultProbe(gw.LeaseFault)
 
@@ -230,7 +230,7 @@ func TestPg_E2E_InterruptedChatTurnsArePlainAndMarked(t *testing.T) {
 			t.Fatal(err)
 		}
 		bootAt := time.Now().Add(time.Second)
-		svc := corechat.NewTurnService(store, killedWorker{t: t}, nil)
+		svc := corechat.NewTurnService(store, killedWorker{t: t}, nil, domain.FinalAnswerChecks{})
 		if _, err := svc.MarkInterruptedTurns(ctx, bootAt); err != nil {
 			t.Fatal(err)
 		}
@@ -266,7 +266,7 @@ func TestPg_E2E_InterruptedChatTurnsArePlainAndMarked(t *testing.T) {
 		delivery := ingress.NewDeliveryService(store, staticIngresses{"telegram_ingress": {
 			AgentID: "telegram_ingress", Surface: domain.SurfaceRef{Kind: domain.SurfaceChat, ID: "telegram"}, Namespace: []string{"tg:"},
 		}}, tr)
-		svc := corechat.NewTurnService(store, killedWorker{t: t}, nil)
+		svc := corechat.NewTurnService(store, killedWorker{t: t}, nil, domain.FinalAnswerChecks{})
 		svc.SetDeliverer(delivery)
 		svc.RestartNoticeWindow = 5 * time.Minute
 

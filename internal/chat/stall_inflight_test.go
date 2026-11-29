@@ -60,7 +60,7 @@ func inflightService(t *testing.T, gw *network.SubstrateLLMGateway, pool Dispatc
 		id, err := gw.Acquire(ctx, domain.StepAllocation{Winner: domain.AgentDefinition{ID: "llm:m1"}}, limit, ttl)
 		return string(id), func() { _, _ = gw.Complete(context.Background(), id) }, err
 	}
-	svc := NewTurnService(store, pool, acquire)
+	svc := NewTurnService(store, pool, acquire, domain.FinalAnswerChecks{})
 	svc.SetLeaseBinder(gw, "chat_agent")
 	svc.StallTimeout = 200 * time.Millisecond
 	svc.TurnTimeout = 30 * time.Second

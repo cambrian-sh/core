@@ -41,7 +41,7 @@ func emitService(t *testing.T) (*TurnService, *memStore, *recordingDeliverer) {
 		t.Fatalf("CreateConversation: %v", err)
 	}
 	d := &recordingDeliverer{}
-	s := NewTurnService(store, nil, nil)
+	s := NewTurnService(store, nil, nil, domain.FinalAnswerChecks{})
 	s.SetDeliverer(d)
 	return s, store, d
 }
@@ -132,7 +132,7 @@ func TestEmit_WithoutADelivererIsStoreOnly(t *testing.T) {
 	_ = store.CreateConversation(context.Background(), domain.Conversation{
 		ID: "conv-7", OwnerID: "alice", Status: domain.ConversationOpen, Profile: domain.ProfileCustomer,
 	})
-	s := NewTurnService(store, nil, nil)
+	s := NewTurnService(store, nil, nil, domain.FinalAnswerChecks{})
 
 	msg, err := s.Emit(context.Background(), "conv-7", "hello")
 	if err != nil || msg.ID == "" {

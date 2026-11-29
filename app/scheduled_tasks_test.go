@@ -97,7 +97,7 @@ func TestOwnedTurn_RunsInTheOwnersConversation(t *testing.T) {
 	if _, err := r.run(context.Background(), domain.OwnedTurn{ConversationID: "c", OwnerID: "lena", Text: "x"}); err == nil {
 		t.Fatal("no chat lane: want an error, not a silent no-op")
 	}
-	r.bind(store, corechat.NewTurnService(store, echoPool{}, nil), knownOnly("lena", "dana"))
+	r.bind(store, corechat.NewTurnService(store, echoPool{}, nil, domain.FinalAnswerChecks{}), knownOnly("lena", "dana"))
 
 	msg, err := r.run(context.Background(), domain.OwnedTurn{
 		ConversationID: "sched:sched-1", OwnerID: "lena", Title: "weekly", Text: "summarise", ClientID: "fire-1",
@@ -161,7 +161,7 @@ func TestOwnedTurn_UnknownOwnerRunsNothing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newConvMem()
 			r := &ownedTurnRunner{}
-			r.bind(store, corechat.NewTurnService(store, echoPool{}, nil), tc.dir)
+			r.bind(store, corechat.NewTurnService(store, echoPool{}, nil, domain.FinalAnswerChecks{}), tc.dir)
 			_, err := r.run(context.Background(), domain.OwnedTurn{
 				ConversationID: "sched:sched-gone", OwnerID: "lena", Text: "summarise", ClientID: "fire-1",
 			})

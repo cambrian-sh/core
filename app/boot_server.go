@@ -52,7 +52,9 @@ func (b *kernelBuild) buildChatLane() {
 			// liveness replaced it or it reports idle (0 when liveness is off).
 			RecoverTimeout: poolRecoverTimeout(cfg.Execution.Agents),
 		})
-		chatTurns = corechat.NewTurnService(conversations, pool, kernelSvc.AcquireLLMToken)
+		// ENG-3238: the same final-answer checks the single-agent lane runs, so a chat
+		// turn cannot close what an Execute run may not (buildServer passes them too).
+		chatTurns = corechat.NewTurnService(conversations, pool, kernelSvc.AcquireLLMToken, domain.FinalAnswerChecks(opts.FinalAnswerChecks))
 		// A scheduled task's firing runs its turn here, as its owner.
 		ownedTurns.bind(conversations, chatTurns, func() domain.PrincipalDirectory {
 			return principalDirectoryOrRegistry(principalDirectory.get(), idStores.registry)

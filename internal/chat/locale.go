@@ -58,6 +58,10 @@ const (
 	// stated from recalled memory comes from when the reply still does not
 	// (T-20261109-chat-agent-answers-a-published-rule): {sources}.
 	MsgReplySource MessageID = "reply_source"
+	// MsgAnswerRefused leads a reply whose final answer the platform still
+	// refused when the turn's rounds ended (domain.FinalAnswerCheck, ENG-3238):
+	// {reason} is the refusal, addressed to the agent and shown as written.
+	MsgAnswerRefused MessageID = "answer_refused"
 )
 
 // allMessageIDs is the closed set every catalogue language must cover.
@@ -67,12 +71,12 @@ var allMessageIDs = []MessageID{
 	MsgProviderAuth, MsgProviderBusy, MsgProviderUnavailable, MsgNotConfigured, MsgSpendLimit,
 	MsgContextTooLarge, MsgAssistantRestarted, MsgAssistantRestartedAfterAction, MsgAssistantRestartedTwice,
 	MsgAssistantUnavailable,
-	MsgReplyUnverified, MsgReplyUncovered, MsgReplySource,
+	MsgReplyUnverified, MsgReplyUncovered, MsgReplySource, MsgAnswerRefused,
 }
 
 // replyCheckMessageIDs are the catalogue's non-failure sentences (the reply
 // check's gap statements); every other id is a turn failure humanFailure says.
-var replyCheckMessageIDs = []MessageID{MsgReplyUnverified, MsgReplyUncovered, MsgReplySource}
+var replyCheckMessageIDs = []MessageID{MsgReplyUnverified, MsgReplyUncovered, MsgReplySource, MsgAnswerRefused}
 
 // messageCatalogue holds every fixed failure sentence, keyed by language then message id.
 // The English entries are the strings humanFailure returned before the catalogue existed,
@@ -99,6 +103,7 @@ var messageCatalogue = map[string]map[MessageID]string{
 		MsgReplyUnverified:               "Note: I could not confirm these against the records read for this request: {values}.",
 		MsgReplyUncovered:                "Not covered in this answer: {items}.",
 		MsgReplySource:                   "Source in the organisation's documents: {sources}.",
+		MsgAnswerRefused:                 "I cannot give a final answer to this yet: the platform requires more work first. What is still needed: {reason}",
 	},
 	"tr": {
 		MsgTurnStalled:                   "Bu istek ilerlemeyi bıraktı, bu yüzden beklemeyi bıraktım. Yeniden denemeye değer.",
@@ -121,6 +126,7 @@ var messageCatalogue = map[string]map[MessageID]string{
 		MsgReplyUnverified:               "Not: Şu değerleri bu istek için okunan kayıtlarla doğrulayamadım: {values}.",
 		MsgReplyUncovered:                "Bu yanıtta karşılanmayan kısımlar: {items}.",
 		MsgReplySource:                   "Kurum belgelerindeki kaynak: {sources}.",
+		MsgAnswerRefused:                 "Buna henüz son bir yanıt veremiyorum: platform önce daha fazla çalışma istiyor. Hâlâ gereken: {reason}",
 	},
 }
 

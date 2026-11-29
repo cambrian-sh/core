@@ -116,6 +116,14 @@ type TurnService struct {
 	turnCalls    *domain.TurnCalls
 	pool         Dispatcher
 	acquireToken TokenAcquirer
+	// answerCheck decides whether a turn's reply may end it (domain.
+	// FinalAnswerCheck; ENG-3238, answer_check.go). A required NewTurnService
+	// argument (AGENTS.md §2.3); the OSS default is the empty
+	// domain.FinalAnswerChecks, which accepts every reply.
+	answerCheck domain.FinalAnswerCheck
+	// toolWaits attaches each turn's tool wait budget to its lease
+	// (tool_wait.go, ENG-3238). nil ⇒ tools cannot wait on a turn.
+	toolWaits ToolWaitRegistrar
 	// deliverer sends a message outward when the conversation came through an
 	// ingress (ADR-0090 D8). nil ⇒ store-only.
 	deliverer Deliverer
@@ -569,11 +577,18 @@ func (s *TurnService) emit(ctx context.Context, conversationID, text string, sou
 	return msg, nil
 }
 
-func NewTurnService(store domain.ConversationStore, pool Dispatcher, acquire TokenAcquirer) *TurnService {
+// NewTurnService builds the chat turn service. answerCheck is required (ENG-3238): the composition root passes the plugins'
+// final-answer checks, the OSS kernel the empty domain.FinalAnswerChecks. A nil
+// check is a composition bug and refuses construction loudly.
+func NewTurnService(store domain.ConversationStore, pool Dispatcher, acquire TokenAcquirer, answerCheck domain.FinalAnswerCheck) *TurnService {
+	if answerCheck == nil {
+		panic("chat: NewTurnService needs the final-answer checks (pass domain.FinalAnswerChecks{} for none)")
+	}
 	return &TurnService{
 		store:        store,
 		pool:         pool,
 		acquireToken: acquire,
+		answerCheck:  answerCheck,
 		TurnTimeout:  DefaultTurnTimeout,
 		HistoryLimit: DefaultHistoryLimit,
 	}
@@ -785,6 +800,18 @@ func (s *TurnService) Turn(ctx context.Context, req TurnRequest) (_ domain.Messa
 		}()
 	}
 
+	// ENG-3238: a tool called under this turn's lease may block (the agent waiting
+	// for its study) until the turn's deadline less time to answer, beating the
+	// turn's liveness while it waits (tool_wait.go).
+	if s.toolWaits != nil && sessionToken != "" {
+		convID, turnID := req.ConversationID, userMsg.ID
+		if w, ok := turnToolWait(turnCtx, s.clock(), s.TurnTimeout, s.StallTimeout, func() {
+			s.emitProgress(ctx, convID, turnID, domain.PhaseRunningTool, lang)
+		}); ok {
+			defer s.toolWaits(domain.LeaseID(sessionToken), w)()
+		}
+	}
+
 	// Everything after this point is the agent's own loop, which is where the minutes go.
 	s.emitProgress(ctx, req.ConversationID, userMsg.ID, domain.PhaseWorking, lang)
 
@@ -876,6 +903,9 @@ func (s *TurnService) Turn(ctx context.Context, req TurnRequest) (_ domain.Messa
 	if reply == "" {
 		return domain.Message{}, ErrEmptyReply
 	}
+	// ENG-3238: the reply ends the turn only when every final-answer check
+	// accepts it; a refusal goes back to the agent (answer_check.go).
+	reply = s.enforceAnswer(turnCtx, req.ConversationID, h, reply, lease, lang)
 	// ADR-0145 D8: the reply check (observe or enforce) over the turn's evidence,
 	// then the evidence markers are stripped. The runs the turn delegated are read
 	// kernel-side, before the turn's end forgets them.

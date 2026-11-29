@@ -104,6 +104,9 @@ func wireChatLane(cfg config.ExecutionConfig, turns *corechat.TurnService, serve
 			}
 			return server.ComposeLease(ctx, lease, brief)
 		})
+		// ENG-3238: the turn's tool wait budget is attached under its lease, where
+		// ExecuteTool reads it, so get_study_record wait=true blocks in a turn too.
+		turns.SetToolWaits(server.RegisterToolWait)
 	}
 	slog.Info("ADR-0150 D3: chat runs the single-agent lane (merged conversation agent)",
 		"max_tool_rounds", turns.Lane.Limits.MaxToolRounds, "max_wall_seconds", turns.Lane.Limits.MaxWallSeconds,

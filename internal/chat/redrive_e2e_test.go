@@ -234,7 +234,7 @@ func redriveLaneSized(t *testing.T, size int, killAll bool, linger, restartAfter
 	svc := NewTurnService(store, pool, func(context.Context, int, time.Duration) (string, func(), error) {
 		n++
 		return fmt.Sprintf("lease-%d", n), func() {}, nil
-	})
+	}, domain.FinalAnswerChecks{})
 	svc.SetTurnCalls(exec.TurnCalls()) // as app/boot_tools.go wires it
 	return svc, daemons, handler
 }

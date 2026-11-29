@@ -198,7 +198,7 @@ func TestPg_ForgetReachesEveryTranscriptCopyOfTheValue(t *testing.T) {
 				return "", nil, err
 			}
 			return string(lease), func() { _, _ = gw.Complete(context.Background(), lease) }, nil
-		})
+		}, domain.FinalAnswerChecks{})
 		ts.SetLeaseBinder(gw, agentID)
 		ts.SetLedger(l.Writer, l.Reader)
 		ts.SetSummarizer(summarize)

@@ -200,7 +200,7 @@ func setup(t *testing.T, profile domain.ConversationProfile) (*TurnService, *mem
 		t.Fatalf("seed: %v", err)
 	}
 	pool := &fakePool{reply: "hello there"}
-	return NewTurnService(store, pool, nil), store, pool
+	return NewTurnService(store, pool, nil, domain.FinalAnswerChecks{}), store, pool
 }
 
 func TestTurn_AppendsUserThenReply(t *testing.T) {

@@ -43,7 +43,7 @@ func TestTurn_StalledTurnIsCancelledAndExplained(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	pool := &blockingPool{release: make(chan struct{})}
-	svc := NewTurnService(store, pool, nil)
+	svc := NewTurnService(store, pool, nil, domain.FinalAnswerChecks{})
 	svc.StallTimeout = 150 * time.Millisecond
 	svc.TurnTimeout = 30 * time.Second // deliberately far away: the STALL must fire first
 
@@ -81,7 +81,7 @@ func TestTurn_SlowButReportingTurnIsNotKilled(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	pool := &blockingPool{release: make(chan struct{})}
-	svc := NewTurnService(store, pool, nil)
+	svc := NewTurnService(store, pool, nil, domain.FinalAnswerChecks{})
 	svc.StallTimeout = 200 * time.Millisecond
 	svc.TurnTimeout = 30 * time.Second
 	// Liveness keeps advancing — the turn is working, just slowly.
@@ -110,7 +110,7 @@ func TestTurn_WithoutALivenessProbeNothingIsCancelled(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	pool := &blockingPool{release: make(chan struct{})}
-	svc := NewTurnService(store, pool, nil)
+	svc := NewTurnService(store, pool, nil, domain.FinalAnswerChecks{})
 	svc.StallTimeout = 100 * time.Millisecond // set, but no probe
 	svc.TurnTimeout = 30 * time.Second
 

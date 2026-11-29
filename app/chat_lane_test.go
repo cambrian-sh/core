@@ -3,6 +3,8 @@ package app
 import (
 	"testing"
 
+	"github.com/cambrian-sh/core/domain"
+
 	corechat "github.com/cambrian-sh/core/internal/chat"
 	"github.com/cambrian-sh/core/internal/config"
 	subnetwork "github.com/cambrian-sh/core/internal/substrate/network"
@@ -15,7 +17,7 @@ func TestWireChatLane_BothValues(t *testing.T) {
 	cfg := config.DefaultConfig().Execution
 	server := &subnetwork.Server{ExecCfg: cfg}
 
-	turns := corechat.NewTurnService(nil, nil, nil)
+	turns := corechat.NewTurnService(nil, nil, nil, domain.FinalAnswerChecks{})
 	wireChatLane(cfg, turns, server)
 	if !turns.Lane.SingleAgent {
 		t.Fatal("the default lane did not reach the chat path")
@@ -30,7 +32,7 @@ func TestWireChatLane_BothValues(t *testing.T) {
 
 	planner := cfg
 	planner.Lane.Default = config.LanePlanner
-	turns2 := corechat.NewTurnService(nil, nil, nil)
+	turns2 := corechat.NewTurnService(nil, nil, nil, domain.FinalAnswerChecks{})
 	wireChatLane(planner, turns2, &subnetwork.Server{ExecCfg: planner})
 	if turns2.Lane.SingleAgent {
 		t.Fatal("the planner lane turned the merged agent on")

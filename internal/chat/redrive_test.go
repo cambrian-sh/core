@@ -76,7 +76,7 @@ func setupRedrive(t *testing.T, track bool, steps ...redriveStep) (*TurnService,
 	svc := NewTurnService(store, pool, func(context.Context, int, time.Duration) (string, func(), error) {
 		n++
 		return fmt.Sprintf("lease-%d", n), func() {}, nil
-	})
+	}, domain.FinalAnswerChecks{})
 	if track {
 		svc.SetTurnCalls(calls)
 	}

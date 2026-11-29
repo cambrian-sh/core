@@ -168,7 +168,7 @@ func setupFault(t *testing.T, err error, fault domain.ProviderFault) (*TurnServi
 	svc := NewTurnService(store, pool, func(context.Context, int, time.Duration) (string, func(), error) {
 		n++
 		return fmt.Sprintf("lease-%d", n), func() {}, nil
-	})
+	}, domain.FinalAnswerChecks{})
 	svc.SetLeaseFaultProbe(func(l domain.LeaseID) domain.ProviderFault { return pool.seen[l] })
 	return svc, store, pool
 }
@@ -301,7 +301,7 @@ func TestMarkInterruptedTurns_DeliversOnlyRecentCutOffsOverTheIngress(t *testing
 
 	t.Run("window", func(t *testing.T) {
 		store := seed(t)
-		svc := NewTurnService(store, &fakePool{}, nil)
+		svc := NewTurnService(store, &fakePool{}, nil, domain.FinalAnswerChecks{})
 		d := &recordingDeliverer{}
 		svc.SetDeliverer(d)
 		svc.RestartNoticeWindow = 10 * time.Minute
@@ -326,7 +326,7 @@ func TestMarkInterruptedTurns_DeliversOnlyRecentCutOffsOverTheIngress(t *testing
 		}
 	})
 	t.Run("off", func(t *testing.T) {
-		svc := NewTurnService(seed(t), &fakePool{}, nil)
+		svc := NewTurnService(seed(t), &fakePool{}, nil, domain.FinalAnswerChecks{})
 		d := &recordingDeliverer{}
 		svc.SetDeliverer(d)
 		if n, _ := svc.MarkInterruptedTurns(ctx, bootAt); n != 2 || d.count() != 0 {
@@ -334,7 +334,7 @@ func TestMarkInterruptedTurns_DeliversOnlyRecentCutOffsOverTheIngress(t *testing
 		}
 	})
 	t.Run("console conversation", func(t *testing.T) {
-		svc := NewTurnService(seed(t), &fakePool{}, nil)
+		svc := NewTurnService(seed(t), &fakePool{}, nil, domain.FinalAnswerChecks{})
 		svc.SetDeliverer(&recordingDeliverer{err: domain.ErrNoDeliveryAddress})
 		svc.RestartNoticeWindow = 10 * time.Minute
 		if n, err := svc.MarkInterruptedTurns(ctx, bootAt); err != nil || n != 2 {

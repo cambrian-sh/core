@@ -31,7 +31,7 @@ func (p *deadlineOnlyPool) Dispatch(ctx context.Context, h *domain.Handoff) (*do
 
 func personWaitService(t *testing.T, pool Dispatcher, probe func(string) (bool, time.Duration)) *TurnService {
 	t.Helper()
-	svc := NewTurnService(newMemStore(), pool, nil)
+	svc := NewTurnService(newMemStore(), pool, nil, domain.FinalAnswerChecks{})
 	if err := svc.store.CreateConversation(context.Background(), domain.Conversation{
 		ID: "c1", OwnerID: "u1", Status: domain.ConversationOpen, Profile: domain.ProfileEmployee,
 	}); err != nil {
