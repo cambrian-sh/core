@@ -361,8 +361,11 @@ func (r *Runner) Run(ctx context.Context, req domain.SandboxedRunRequest) (domai
 	res, err := r.run(ctx, req, res, r.o.Stager.StageSnapshot)
 	res.Duration = time.Since(start)
 	if err != nil {
+		// ENG-3252: the reason is kept beside the cause — the last lines of
+		// the run's standard error (for Python, the exception line), bounded.
 		slog.Info("sandboxed Python run did not succeed", "label", req.Label, "kind", req.Kind,
-			"status", res.Status, "cause", res.Cause, "duration", res.Duration, "queue_wait", res.QueueWait)
+			"status", res.Status, "cause", res.Cause, "duration", res.Duration, "queue_wait", res.QueueWait,
+			"error_tail", domain.SandboxedErrorTail(res.Stderr))
 	}
 	return res, err
 }

@@ -114,7 +114,8 @@ func (p *PlatformRunner) Score(ctx context.Context, req domain.PlatformScoringRe
 	res, err = p.r.run(ctx, run, res, stage)
 	res.Duration = time.Since(start)
 	slog.Info("platform scoring run", "event", "platform_scoring_run", "label", req.Label, "module", req.Module,
-		"held_back", len(heldBack), "status", res.Status, "cause", res.Cause, "duration", res.Duration)
+		"held_back", len(heldBack), "status", res.Status, "cause", res.Cause, "duration", res.Duration,
+		"error_tail", domain.SandboxedErrorTail(res.Stderr)) // ENG-3252
 	return res, err
 }
 

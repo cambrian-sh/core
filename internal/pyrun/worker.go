@@ -218,7 +218,8 @@ func (r *Runner) RunBatch(ctx context.Context, req domain.SandboxedBatchRequest)
 	}
 	if err != nil {
 		slog.Info("sandboxed Python worker batch did not succeed", "worker", req.Worker, "artifact_set", req.ArtifactSet.Version,
-			"status", res.Status, "cause", res.Cause, "restarted", res.Restarted)
+			"status", res.Status, "cause", res.Cause, "restarted", res.Restarted,
+			"error_tail", domain.SandboxedErrorTail(res.Stderr)) // ENG-3252
 	}
 	return res, err
 }
