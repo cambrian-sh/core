@@ -153,3 +153,36 @@ func TestSkillGrants_NeverWidenBeyondWhatTheSkillNamed(t *testing.T) {
 		t.Fatalf("loading a skill must not confer anything it did not name")
 	}
 }
+
+// ENG-3250 (live E1 runs): an agent_form step runs the study agent on a fresh
+// instance whose lease is bound to the block's tools (ADR-0167 I1). The agent
+// loads its skill there, and the skill's tools outside the block's are left
+// out — the bound is the kernel's, so this is intended. The clip says it is the
+// run's bound, not the principal's ceiling; the same agent in an unbound
+// session (the design session) gets every tool the skill grants.
+func TestSkillGrants_AStepBoundRunConfersOnlyInsideItsBound(t *testing.T) {
+	t.Parallel()
+	e := clipExecutor(AllowAllAuthorizer{})
+	e.leaseCeiling = leaseCeilingStub{"step-lease": {"read_runbook"}}
+	skill := []string{"read_runbook", "rotate_keys"}
+
+	granted, clipped := e.ConferSkillGrants(context.Background(), "step-lease", "study-designer", skill)
+	if len(granted) != 1 || granted[0] != "read_runbook" {
+		t.Fatalf("granted in the step run = %v, want only the tool inside the bound", granted)
+	}
+	if len(clipped) != 1 || clipped[0].Resource.ID != "rotate_keys" || clipped[0].Detail != SkillGrantOutsideRunBound {
+		t.Fatalf("clipped = %+v, want rotate_keys outside the run's bound", clipped)
+	}
+
+	granted, clipped = e.ConferSkillGrants(context.Background(), "design-session", "study-designer", skill)
+	if len(granted) != 2 || len(clipped) != 0 {
+		t.Fatalf("the unbound design session: granted %v clipped %+v, want both tools", granted, clipped)
+	}
+
+	// The principal's own restricted ceiling still says so.
+	e.RestrictedTools = map[string]map[string]bool{"study-designer": {"read_runbook": true}}
+	_, clipped = e.ConferSkillGrants(context.Background(), "design-session", "study-designer", skill)
+	if len(clipped) != 1 || clipped[0].Detail != SkillGrantOutsidePrincipalCeiling {
+		t.Fatalf("principal ceiling: %+v", clipped)
+	}
+}

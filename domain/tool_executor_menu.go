@@ -296,6 +296,17 @@ func (e *ToolExecutor) EndRun(session string) {
 	e.StepFailures.End(LeaseID(session))
 }
 
+// The details of a skill grant left out by a ceiling (ENG-3250). A run bound
+// to a step's or a subtask's tools (an agent_form step lease, ADR-0167 I1; a
+// run_subtasks child, ADR-0139 D12) is narrower than the agent on purpose, so a
+// skill's tools outside that bound are expected to be left out of it; the
+// principal's restricted ceiling is a different, standing confinement. The two
+// are told apart so neither is read as the other.
+const (
+	SkillGrantOutsidePrincipalCeiling = "outside the principal's restricted tool ceiling"
+	SkillGrantOutsideRunBound         = "outside this run's tool bound (a step or subtask lease)"
+)
+
 // ConferSkillGrants activates a loaded system skill's tool grants run-scoped
 // (ADR-0046 D6), INTERSECTED with what policy permits the principal (ADR-0085 D4).
 //
@@ -337,12 +348,23 @@ func (e *ToolExecutor) ConferSkillGrants(ctx context.Context, session, agentID s
 		}
 		// ADR-0051 D6: a restricted principal's hard ceiling outranks a skill —
 		// otherwise a skill would be the way around a restricted principal's confinement.
-		if !e.withinCeiling(agentID, name) || !e.WithinLeaseCeiling(session, name) {
+		if !e.withinCeiling(agentID, name) {
 			clipped = append(clipped, AccessDecision{
 				Resource:  tool.AuthzRef(),
 				Principal: AgentPrincipal(agentID),
 				Reason:    ReasonSkillGrantClipped,
-				Detail:    "outside the principal's restricted tool ceiling",
+				Detail:    SkillGrantOutsidePrincipalCeiling,
+			})
+			continue
+		}
+		// A run bound to a step's or subtask's tools: the bound is the
+		// kernel's (ADR-0167 I1), so the skill confers only what is inside it.
+		if !e.WithinLeaseCeiling(session, name) {
+			clipped = append(clipped, AccessDecision{
+				Resource:  tool.AuthzRef(),
+				Principal: AgentPrincipal(agentID),
+				Reason:    ReasonSkillGrantClipped,
+				Detail:    SkillGrantOutsideRunBound,
 			})
 			continue
 		}

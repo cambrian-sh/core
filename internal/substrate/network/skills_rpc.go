@@ -201,14 +201,7 @@ func (s *Server) ListSkills(ctx context.Context, _ *pb.ListSkillsRequest) (*pb.L
 			if full && session != "" && s.ToolExecutor != nil {
 				granted, clipped := s.ToolExecutor.ConferSkillGrants(ctx, session, agentID, sk.ToolGrants)
 				sk.ToolGrants = granted
-				for _, c := range clipped {
-					slog.WarnContext(ctx, "ADR-0085 D4: skill grant clipped",
-						slog.String("event", "skill_grant_clipped"),
-						slog.String("skill", sk.Name),
-						slog.String("agent_id", agentID),
-						slog.String("tool", c.Resource.ID),
-						slog.String("detail", c.Detail))
-				}
+				logSkillGrantClips(ctx, sk.Name, agentID, clipped)
 			}
 			// ADR-0139 D13: a full load IS a use (the curator's input).
 			if full {
@@ -259,4 +252,33 @@ func (s *Server) ListSkills(ctx context.Context, _ *pb.ListSkillsRequest) (*pb.L
 		})
 	}
 	return &pb.ListSkillsResponse{Skills: out}, nil
+}
+
+// logSkillGrantClips reports the tools a skill could not confer (ADR-0085 D4).
+// A clip by policy or by the principal's restricted ceiling is a warning, one
+// per tool. Tools left out because the run is bound to a step's or subtask's
+// tools are expected, not a fault (ENG-3250: an agent_form step's fresh
+// instance loads the agent's skill, whose grants lie outside the block's
+// tools), so they are one info line naming them all.
+func logSkillGrantClips(ctx context.Context, skill, agentID string, clipped []domain.AccessDecision) {
+	var bound []string
+	for _, c := range clipped {
+		if c.Detail == domain.SkillGrantOutsideRunBound {
+			bound = append(bound, c.Resource.ID)
+			continue
+		}
+		slog.WarnContext(ctx, "ADR-0085 D4: skill grant clipped",
+			slog.String("event", "skill_grant_clipped"),
+			slog.String("skill", skill),
+			slog.String("agent_id", agentID),
+			slog.String("tool", c.Resource.ID),
+			slog.String("detail", c.Detail))
+	}
+	if len(bound) > 0 {
+		slog.InfoContext(ctx, "skill grants left out of a run bound to a step's or subtask's tools",
+			slog.String("event", "skill_grant_outside_run_bound"),
+			slog.String("skill", skill),
+			slog.String("agent_id", agentID),
+			slog.Any("tools", bound))
+	}
 }
