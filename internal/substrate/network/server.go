@@ -367,6 +367,10 @@ type Server struct {
 	// it (domain.ToolCallRecorder, ENG-3244); a recording error refuses the
 	// call. Required NewServer argument; nil only in a test's Server literal.
 	toolCalls domain.ToolCallRecorder
+	// intake runs before the single-agent lane's agent takes its first step
+	// (domain.RequestIntake, ENG-3271); an error refuses the request.
+	// Required NewServer argument; nil only in a test's Server literal.
+	intake domain.RequestIntake
 
 	// runWaits holds each single-agent run's tool wait budget by lease
 	// (tool_wait.go, ENG-3240); ExecuteTool stamps it on the lease's calls.
@@ -422,6 +426,9 @@ func NewServer(
 	// toolCalls: the tool call recorders (ENG-3244). Required;
 	// domain.ToolCallRecorders{} (none) is the explicit OSS default.
 	toolCalls domain.ToolCallRecorder,
+	// intake: the request intakes (ENG-3271). Required;
+	// domain.RequestIntakes{} (none) is the explicit OSS default.
+	intake domain.RequestIntake,
 ) (*Server, error) {
 	if answerCheck == nil {
 		return nil, errors.New("network: NewServer needs the final-answer checks (pass domain.FinalAnswerChecks{} for none)")
@@ -429,9 +436,13 @@ func NewServer(
 	if toolCalls == nil {
 		return nil, errors.New("network: NewServer needs the tool call recorders (pass domain.ToolCallRecorders{} for none)")
 	}
+	if intake == nil {
+		return nil, errors.New("network: NewServer needs the request intakes (pass domain.RequestIntakes{} for none)")
+	}
 	s := &Server{
 		answerCheck:         answerCheck,
 		toolCalls:           toolCalls,
+		intake:              intake,
 		Planner:             planner,
 		Manager:             manager,
 		Dispatcher:          dispatcher,

@@ -766,6 +766,9 @@ func (s *TurnService) Turn(ctx context.Context, req TurnRequest) (_ domain.Messa
 					AgentID:         s.leaseAgentID,
 					// Operator act-for: who opened this turn for the owner (audit).
 					ActedBy: domain.ActForActorFromContext(ctx),
+					// ENG-3271: a chat turn is its person's own request.
+					Origin:  domain.RequestOriginCaller,
+					Request: req.Text,
 				}
 				// ADR-0145 D5a: this message answers the previous turn's ask-back;
 				// Execute resumes from the pending state named here, by the kernel.

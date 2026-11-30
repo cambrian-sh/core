@@ -356,7 +356,7 @@ func TestLeaseCompletionEndsStepOutputState(t *testing.T) {
 	// NewServer installs the gateway's lease-complete hook; that hook must end the
 	// stream's per-lease state.
 	_, gw := newLeaseServer(t)
-	srv, _ := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, gw, nil, nil, domain.FinalAnswerChecks{}, domain.ToolCallRecorders{})
+	srv, _ := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, gw, nil, nil, domain.FinalAnswerChecks{}, domain.ToolCallRecorders{}, domain.RequestIntakes{})
 	srv.StepOutput = stepoutput.New(stepoutput.Options{Leases: gw})
 	lease, err := gw.Acquire(context.Background(), domain.StepAllocation{}, 4096, time.Minute)
 	if err != nil {

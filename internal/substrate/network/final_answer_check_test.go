@@ -161,15 +161,18 @@ func TestSingleAgentLane_CheckErrorFailsClosed(t *testing.T) {
 // NewServer refuses to build a server without its final-answer checks.
 func TestNewServer_RequiresFinalAnswerChecks(t *testing.T) {
 	t.Parallel()
-	if _, err := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, domain.ToolCallRecorders{}); err == nil {
+	if _, err := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, domain.ToolCallRecorders{}, domain.RequestIntakes{}); err == nil {
 		t.Fatal("NewServer without final-answer checks must fail")
 	}
-	s, err := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, domain.FinalAnswerChecks{}, domain.ToolCallRecorders{})
-	if err != nil || s.answerCheck == nil || s.toolCalls == nil {
+	s, err := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, domain.FinalAnswerChecks{}, domain.ToolCallRecorders{}, domain.RequestIntakes{})
+	if err != nil || s.answerCheck == nil || s.toolCalls == nil || s.intake == nil {
 		t.Fatalf("NewServer with the empty lists: %v", err)
 	}
-	if _, err := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, domain.FinalAnswerChecks{}, nil); err == nil {
+	if _, err := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, domain.FinalAnswerChecks{}, nil, domain.RequestIntakes{}); err == nil {
 		t.Fatal("NewServer without tool call recorders must fail")
+	}
+	if _, err := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, domain.FinalAnswerChecks{}, domain.ToolCallRecorders{}, nil); err == nil {
+		t.Fatal("NewServer without request intakes must fail")
 	}
 }
 

@@ -193,6 +193,7 @@ SpendMeter: *llm.SpendMeter
 planActions: network.planActionLedger
 answerCheck: domain.FinalAnswerChecks
 toolCalls: domain.ToolCallRecorders
+intake: domain.RequestIntakes
 runWaits: sync.Map
 
 ## Server.ToolExecutor

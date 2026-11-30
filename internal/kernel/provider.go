@@ -52,6 +52,9 @@ func ProvideServer(
 	// ENG-3244: the tool call recorders (the plugins'
 	// app.Registry.AddToolCallRecorder; empty in the OSS kernel). Required.
 	toolCalls domain.ToolCallRecorder,
+	// ENG-3271: the request intakes (the plugins'
+	// app.Registry.AddRequestIntake; empty in the OSS kernel). Required.
+	intake domain.RequestIntake,
 ) (*subnetwork.Server, error) {
 	srv, err := subnetwork.NewServer(
 		aw.Planner,
@@ -72,6 +75,7 @@ func ProvideServer(
 		contentStore,
 		answerCheck,
 		toolCalls,
+		intake,
 	)
 	if err != nil {
 		return nil, err

@@ -20,6 +20,14 @@ func (s *Server) recordToolCall(ctx context.Context, lease domain.LeaseID, agent
 	sid, _ := domain.SessionIDFromContext(ctx)
 	f := domain.ToolCallFacts{Tool: tool, Args: json.RawMessage(argsJSON), AgentID: agentID, LeaseID: lease,
 		SessionID: sid, ConversationID: domain.ConversationIDFromContext(ctx)}
+	// ENG-3271: the request of the run the lease belongs to, from its binding,
+	// and whom the run acts for.
+	if b, known := s.resolveLeaseFor(ctx, lease); known && b.Origin != "" {
+		f.Origin, f.RequestKind, f.Request = b.Origin, b.RequestKind, b.Request
+		if s.RunPrincipal != nil {
+			f.ActingFor = s.RunPrincipal(ctx, b)
+		}
+	}
 	if err := s.toolCalls.RecordToolCall(ctx, f); err != nil {
 		return "recording failure, not a denial: the platform could not record this call (" + err.Error() +
 			"), so nothing was run; try the call again"

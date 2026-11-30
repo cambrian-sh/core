@@ -98,7 +98,7 @@ func TestPg_Composition_EveryCapabilityTypedAndSessionCeilingEnforced(t *testing
 	var runs domain.RunStore = sessions
 	var checkpoints executer.CheckpointStore = sessions
 	srv, err := ProvideServer(exec, mem, &AwarenessStack{}, &MetabolismStack{}, nil, provider, nil, gw, nil, nil, nil, nil, nil,
-		runs, checkpoints, meter, domain.FinalAnswerChecks{}, domain.ToolCallRecorders{})
+		runs, checkpoints, meter, domain.FinalAnswerChecks{}, domain.ToolCallRecorders{}, domain.RequestIntakes{})
 	if err != nil {
 		t.Fatal(err)
 	}

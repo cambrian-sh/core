@@ -91,6 +91,8 @@ func (s *Server) RunSubtask(ctx context.Context, d domain.SubtaskDispatch) (out 
 			SessionID: parent.SessionID, RunID: parent.RunID, StepIndex: step, AgentID: runtime,
 			ConversationID: parent.ConversationID, OriginMessageID: parent.OriginMessageID,
 			ActedBy: parent.ActedBy, DelegationDepth: parent.DelegationDepth, PlanGeneration: parent.PlanGeneration,
+			// ENG-3271: a child serves its parent's request.
+			Origin: parent.Origin, RequestKind: parent.RequestKind, Request: parent.Request,
 		})
 	}
 	s.Subtasks.Bind(child, d.Binding)

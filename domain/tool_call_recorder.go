@@ -36,6 +36,14 @@ type ToolCallFacts struct {
 	LeaseID        LeaseID
 	SessionID      SessionID
 	ConversationID string
+	// Origin, RequestKind and Request are the request of the run the lease
+	// belongs to, from its binding (LeaseBinding; ENG-3271); ActingFor is the
+	// run principal. Empty when the lease carries no request (a planner-lane
+	// step, a direct call without a run).
+	Origin      RequestOrigin
+	RequestKind string
+	Request     string
+	ActingFor   string
 }
 
 // ToolCallRecorder records facts about an attempted tool call.

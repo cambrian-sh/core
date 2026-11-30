@@ -75,7 +75,8 @@ func (d *subtaskDispatcher) CallAgent(ctx context.Context, agentID string, h *do
 func TestRunSubtask_ChildLeaseBoundLikeTheParentAndComposed(t *testing.T) {
 	gw := &subtaskGateway{bindings: map[domain.LeaseID]domain.LeaseBinding{
 		"parent": {SessionID: "ses-1", RunID: "run-1", StepIndex: 0, AgentID: "composed_worker",
-			ConversationID: "conv-1", OriginMessageID: "msg-1", ActedBy: "operator:ops", DelegationDepth: 0},
+			ConversationID: "conv-1", OriginMessageID: "msg-1", ActedBy: "operator:ops", DelegationDepth: 0,
+			Origin: domain.RequestOriginCaller, RequestKind: "question", Request: "why did yield drop?"},
 	}}
 	sub := domain.NewSubtasks(0, nil)
 	sub.RegisterParent("parent", "composed_worker")
@@ -103,7 +104,9 @@ func TestRunSubtask_ChildLeaseBoundLikeTheParentAndComposed(t *testing.T) {
 	child := domain.LeaseID("child-1")
 	b := gw.bindings[child]
 	if b.SessionID != "ses-1" || b.RunID != "run-1" || b.ConversationID != "conv-1" || b.OriginMessageID != "msg-1" ||
-		b.ActedBy != "operator:ops" || b.AgentID != "composed_worker" {
+		b.ActedBy != "operator:ops" || b.AgentID != "composed_worker" ||
+		// ENG-3271: a child serves its parent's request.
+		b.Origin != domain.RequestOriginCaller || b.RequestKind != "question" || b.Request != "why did yield drop?" {
 		t.Fatalf("child lease must be bound like the parent's: %+v", b)
 	}
 	if disp.agent != "composed_worker" || !disp.dedicated {

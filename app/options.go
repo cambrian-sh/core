@@ -221,6 +221,11 @@ type Options struct {
 	// ENG-3244); a recording error refuses the call. Plugins contribute through
 	// Registry.AddToolCallRecorder. OSS default nil (none).
 	ToolCallRecorders []domain.ToolCallRecorder
+	// RequestIntakes run when a single-agent request starts, before its agent's
+	// first step (domain.RequestIntake; ENG-3271); an error refuses the
+	// request. Plugins contribute through Registry.AddRequestIntake. OSS
+	// default nil (none).
+	RequestIntakes []domain.RequestIntake
 	// HookObserver receives every hook invocation record (the D7 event-log seam).
 	// Observation only; must return promptly. Plugins contribute through
 	// Registry.AddHookObserver. OSS default nil (invocations are still logged).

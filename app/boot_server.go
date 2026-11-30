@@ -240,7 +240,8 @@ func (b *kernelBuild) buildServer() error {
 	// ENG-3236: the single-agent lane's final-answer checks are a constructor
 	// argument; the empty list (no plugin registered one) accepts every answer.
 	cambrianServer, err := kernel.ProvideServer(cfg.Execution, mem, aw, meta, watcher, llmProvider, sessionMgr, llmGateway, observer, storeHandle.ContentStore, storeHandle.StepCache, signalRcv, watchHandler, runStore, checkpointStore, spendMeter,
-		domain.FinalAnswerChecks(opts.FinalAnswerChecks), domain.ToolCallRecorders(opts.ToolCallRecorders))
+		domain.FinalAnswerChecks(opts.FinalAnswerChecks), domain.ToolCallRecorders(opts.ToolCallRecorders),
+		domain.RequestIntakes(opts.RequestIntakes))
 	if err != nil {
 		return fmt.Errorf("kernel server: %w", err)
 	}

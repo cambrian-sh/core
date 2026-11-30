@@ -131,6 +131,8 @@ func (s *Server) executeSingleAgent(ctx context.Context, in *pb.Handoff, rawInpu
 	// principal); a caller's metadata copied above cannot assert it.
 	actingForID, actingForName := s.actingForRun(ctx, sessionID, runID)
 	domain.StampActingFor(handoff.Context, actingForID, actingForName)
+	// ENG-3271: who ordered this run, on its lease (request_intake.go).
+	origin, kind := requestOrigin(authored != nil, domain.DelegationDepthFrom(ctx), in.GetMetadata())
 
 	// Mirror stepFn's session-token acquisition so cognitive agents can call
 	// GenerateViaModelStream exactly as a plan step does: an empty allocation, so
@@ -148,6 +150,9 @@ func (s *Server) executeSingleAgent(ctx context.Context, in *pb.Handoff, rawInpu
 					StepIndex:       0,
 					AgentID:         agent,
 					DelegationDepth: domain.DelegationDepthFrom(ctx),
+					Origin:          origin,
+					RequestKind:     kind,
+					Request:         userInput,
 				})
 			}
 		}
@@ -198,6 +203,23 @@ func (s *Server) executeSingleAgent(ctx context.Context, in *pb.Handoff, rawInpu
 	// beating the run's liveness while it waits (tool_wait.go).
 	defer s.registerRunWait(domain.LeaseID(handoff.Context["_session_token_id"]), laneRunWait(callCtx, time.Now(),
 		time.Duration(s.ExecCfg.Lane.WallSeconds())*time.Second, idleTimeout, callerDeadlineReserve(s.ExecCfg.Plan), act.touch))()
+
+	// ENG-3271 (layer 1): the request intakes run before the agent's first
+	// step; a refusal refuses the request (fail closed), a notice is appended
+	// to the request the agent reads.
+	if s.intake != nil {
+		note, ierr := s.intake.OpenRequest(s.withRunPrincipal(ctx, domain.LeaseID(handoff.Context["_session_token_id"])), domain.RequestFacts{
+			Origin: origin, Kind: kind, Text: userInput, ActingFor: actingForID,
+			SessionID: sessionID, RunID: runID, LeaseID: domain.LeaseID(handoff.Context["_session_token_id"]),
+			ConversationID: s.conversationOfSession(ctx, sessionID), AgentID: agentID,
+		})
+		if ierr != nil {
+			return nil, status.Errorf(codes.FailedPrecondition, "single-agent lane: the request could not be opened: %v", ierr)
+		}
+		if note.Notice != "" {
+			handoff.Payload.Data = []byte(userInput + "\n\n" + note.Notice)
+		}
+	}
 
 	slog.Info("⚡ SINGLE-AGENT LANE (ADR-0150 D1)", "agent", agentID, "run", runID, "session", sessionID,
 		"acting_for", actingForID)
@@ -417,4 +439,17 @@ func (s *Server) ComposeLease(ctx context.Context, lease domain.LeaseID, brief s
 	// lower: third-party professions stay out of it (ENG-2083).
 	_, err := s.RequestComposer.ComposeTurnRequest(cctx, lease, brief)
 	return err
+}
+
+// requestOrigin is who ordered a single-agent run (ENG-3271): an authored plan,
+// a worker's delegation, or the caller's own request, which alone may declare
+// a kind (domain.HandoffKeyRequestKind).
+func requestOrigin(authored bool, depth int, md map[string]string) (domain.RequestOrigin, string) {
+	switch {
+	case authored:
+		return domain.RequestOriginAuthored, ""
+	case depth > 0:
+		return domain.RequestOriginDelegated, ""
+	}
+	return domain.RequestOriginCaller, strings.TrimSpace(md[domain.HandoffKeyRequestKind])
 }

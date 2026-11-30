@@ -407,6 +407,10 @@ func TestTurn_BindsConversationOntoTheLease(t *testing.T) {
 	if b.OriginMessageID == "" {
 		t.Error("OriginMessageID must name the ordering turn — that is the causation half")
 	}
+	// ENG-3271: a chat turn is its person's own request, with its text.
+	if b.Origin != domain.RequestOriginCaller || b.Request != "book a flight" {
+		t.Errorf("request on the turn lease = %q %q", b.Origin, b.Request)
+	}
 	// ADR-0139 D8: the turn lease names the pool's worker agent, so any other agent
 	// presenting it is refused by the transport.
 	if b.AgentID != "chat_agent" {

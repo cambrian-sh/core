@@ -72,6 +72,14 @@ type LeaseBinding struct {
 	// replacing anything a caller sent. Written by the kernel, never by the agent.
 	AskBackRound      int
 	AskBackPendingRef string
+	// Origin, RequestKind and Request are the run's request (ENG-3271,
+	// request_intake.go): who ordered it, the kind its caller declared and
+	// its text. Set where the single-agent lane and the chat turn bind the
+	// lease, copied onto a run_subtasks child's lease; empty on other leases.
+	// Written by the kernel, never by the agent.
+	Origin      RequestOrigin
+	RequestKind string
+	Request     string
 }
 
 // IsZero reports whether the binding carries no identity at all. A zero binding must never

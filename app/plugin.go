@@ -248,6 +248,7 @@ type Registry struct {
 	hookObs          []domain.HookObserver
 	answerChecks     []domain.FinalAnswerCheck
 	toolRecorders    []domain.ToolCallRecorder
+	intakes          []domain.RequestIntake
 	transformers     []domain.EvidenceTransformer
 	erasureParts     []domain.ErasureParticipant
 	repairParts      []domain.InputsRepairedParticipant
@@ -815,6 +816,18 @@ func (r *Registry) AddToolCallRecorder(owner string, rec domain.ToolCallRecorder
 	return nil
 }
 
+// AddRequestIntake contributes a request intake (domain.RequestIntake;
+// ENG-3271). Add-many; every intake runs when a single-agent request starts,
+// before its agent's first step, and an error refuses the request. A nil or
+// nameless intake is refused.
+func (r *Registry) AddRequestIntake(owner string, i domain.RequestIntake) error {
+	if i == nil || strings.TrimSpace(i.Name()) == "" {
+		return fmt.Errorf("AddRequestIntake(%s): a request intake needs a name", owner)
+	}
+	r.intakes = append(r.intakes, i)
+	return nil
+}
+
 // AddHookObserver receives every hook invocation record (ADR-0139 D11; the D7
 // event-log seam). Add-many. MUST return promptly and MUST NOT panic.
 func (r *Registry) AddHookObserver(o domain.HookObserver) {
@@ -1368,6 +1381,8 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 	opts.FinalAnswerChecks = append(opts.FinalAnswerChecks, reg.answerChecks...)
 	// ENG-3244: tool call recorders, appended; the server runs them all.
 	opts.ToolCallRecorders = append(opts.ToolCallRecorders, reg.toolRecorders...)
+	// ENG-3271: request intakes, appended; the lane runs them all.
+	opts.RequestIntakes = append(opts.RequestIntakes, reg.intakes...)
 	if len(reg.hookObs) > 0 {
 		fan := make(domain.MultiHookObserver, 0, len(reg.hookObs)+1)
 		if opts.HookObserver != nil {

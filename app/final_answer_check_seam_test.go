@@ -70,3 +70,35 @@ func TestToolCallRecorder_PluginRecorderReachesOptions(t *testing.T) {
 		t.Fatal("a nameless recorder must be refused")
 	}
 }
+
+type namedIntake struct{ name string }
+
+func (i namedIntake) Name() string { return i.name }
+func (namedIntake) OpenRequest(context.Context, domain.RequestFacts) (domain.RequestIntakeNote, error) {
+	return domain.RequestIntakeNote{}, nil
+}
+
+type intakePlugin struct{ intake domain.RequestIntake }
+
+func (p *intakePlugin) Manifest() PluginManifest {
+	return PluginManifest{ID: "intake-test", DisplayName: "intake-test", Version: "test"}
+}
+
+func (p *intakePlugin) Register(r *Registry) error {
+	return r.AddRequestIntake("intake-test", p.intake)
+}
+
+// ENG-3271: a plugin's request intake reaches Options (and from there the
+// server's required constructor argument); a nameless one is refused.
+func TestRequestIntake_PluginIntakeReachesOptions(t *testing.T) {
+	composed, err := applyPlugins(Options{Plugins: []Plugin{&intakePlugin{intake: namedIntake{"investigations"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := composed.opts.RequestIntakes; len(got) != 1 || got[0].Name() != "investigations" {
+		t.Fatalf("RequestIntakes = %v", got)
+	}
+	if _, err := applyPlugins(Options{Plugins: []Plugin{&intakePlugin{intake: namedIntake{""}}}}); err == nil {
+		t.Fatal("a nameless intake must be refused")
+	}
+}

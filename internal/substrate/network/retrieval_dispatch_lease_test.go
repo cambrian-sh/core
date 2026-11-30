@@ -41,7 +41,7 @@ func TestRetrievalDispatch_LeaseIsSessionBoundChargedAndCleared(t *testing.T) {
 	t.Parallel()
 	meter := llm.NewSpendMeter(0, nil, nil)
 	gw := meteredGateway(meter, &usageStreamer{text: "x", prompt: 40, compl: 10})
-	s, _ := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, gw, nil, nil, domain.FinalAnswerChecks{}, domain.ToolCallRecorders{})
+	s, _ := NewServer(nil, nil, nil, config.ExecutionConfig{}, nil, nil, nil, nil, nil, nil, gw, nil, nil, domain.FinalAnswerChecks{}, domain.ToolCallRecorders{}, domain.RequestIntakes{})
 	overlay := domain.NewRunGrantOverlay()
 	s.ToolExecutor = &domain.ToolExecutor{Overlay: overlay}
 
