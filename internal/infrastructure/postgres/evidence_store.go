@@ -121,9 +121,9 @@ func insertEvidence(ctx context.Context, tx evidenceTxQuerier, ev domain.Evidenc
 	err = tx.QueryRow(ctx, `
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, source_revision_key, source_revision,
 			source_time, ingested_at, content_hash_key, content_hash, content_bytes, classification,
-			parties, cursor, trace_id, revises_id, derived_from)
+			parties, cursor, trace_id, revises_id, derived_from, history_load)
 		VALUES ($1::text::uuid,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz, `+clock+`),$9,$10,$11,$12,$13,$14,$15,
-			$16::text::uuid,$17::text::uuid)
+			$16::text::uuid,$17::text::uuid,`+historyLoadLiteral(ctx)+`)
 		ON CONFLICT ON CONSTRAINT evidence_source_revision_unique DO NOTHING
 		RETURNING id::text`,
 		r.args()...,
@@ -474,4 +474,16 @@ func (s *PgEvidenceStore) MarkProcessed(ctx context.Context, outboxID int64) (bo
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// historyLoadLiteral is the evidence row's history_load (ENG-3262, ADR-0192
+// D2, migration 0095): true when the capture runs for a declared history load
+// (domain.WithHistoryLoad on ctx: an ingress's history lane or an operator's
+// initial-load window). A literal, never a caller's value, so it is set only
+// by the capture's own context.
+func historyLoadLiteral(ctx context.Context) string {
+	if domain.HistoryLoadFrom(ctx) {
+		return "TRUE"
+	}
+	return "FALSE"
 }

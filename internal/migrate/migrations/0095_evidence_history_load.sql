@@ -1,0 +1,12 @@
+-- 0095_evidence_history_load.sql — an evidence row says whether it arrived as a declared history load
+-- (ENG-3262, ADR-0192 D2; owner decision 2026-11-30, Telegram 491: option b).
+-- cambrian:not-destructive: adds one column with a default to evidence; no stored value is changed or dropped.
+-- ADDITIVE: an older binary neither writes nor reads the column (its rows stay false, read as before).
+--
+-- A delivery that came through an ingress's history lane (ADR-0119: a poller fill, a file export,
+-- bulk history) or inside an operator-declared initial-load window is a declared history load.
+-- Its evidence row carries history_load = true, set by the capture from the request's context
+-- (domain.WithHistoryLoad). The known view's `history` option (ADR-0161 D6 revision 7, ADR-0192 D3)
+-- reads a typed row of such evidence that has no recording time from its event time. Every other
+-- row keeps the strict rule. Rows written before this migration are false: unknown is not history.
+ALTER TABLE evidence ADD COLUMN IF NOT EXISTS history_load boolean NOT NULL DEFAULT false;

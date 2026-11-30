@@ -66,7 +66,7 @@ func viewAdmission(a, t, view string) string {
 		return eventBound(a, t) + " AND " + a + ".created_at <= " + t + " AND " + learnedExpr(a) + " <= " + t
 	case domain.ObjectViewReconstructed:
 		return eventBound(a, t) + " AND " + learnedExpr(a) + " <= " + t
-	case viewKnownExclude, viewKnownEstimate:
+	case viewKnownExclude, viewKnownEstimate, viewKnownHistory:
 		return eventBound(a, t) + " AND " + knownCountsFrom(a, view) + " <= " + t
 	case viewKnownAdmit: // "counts whatever T" (D6 revision 7): no event-time bound either
 		return " AND " + knownCountsFrom(a, view) + " <= " + t
@@ -83,7 +83,7 @@ func viewRetirement(a, t, view string) string {
 	switch viewBase(view) {
 	case domain.ObjectViewObserved:
 		return " AND (" + neverRetired(a) + " OR TRUE" + NotRetiredAt(a, t) + ")"
-	case domain.ObjectViewReconstructed, viewKnownExclude, viewKnownEstimate, viewKnownAdmit:
+	case domain.ObjectViewReconstructed, viewKnownExclude, viewKnownEstimate, viewKnownAdmit, viewKnownHistory:
 		return currentRevisionRetirements(a, t)
 	default:
 		return NotRetired(a)
@@ -120,6 +120,7 @@ const (
 	viewKnownExclude  = domain.ObjectViewKnown
 	viewKnownEstimate = domain.ObjectViewKnown + ":" + domain.ObjectUnrecordedEstimate
 	viewKnownAdmit    = domain.ObjectViewKnown + ":" + domain.ObjectUnrecordedAdmit
+	viewKnownHistory  = domain.ObjectViewKnown + ":" + domain.ObjectUnrecordedHistory
 )
 
 // historyView validates a public (view, unrecorded) pair and returns the
@@ -139,9 +140,11 @@ func historyView(view, unrecorded string) (string, error) {
 			return viewKnownEstimate, nil
 		case domain.ObjectUnrecordedAdmit:
 			return viewKnownAdmit, nil
+		case domain.ObjectUnrecordedHistory:
+			return viewKnownHistory, nil
 		}
-		return "", invalid("unrecorded %q is not %q, %q or %q", unrecorded,
-			domain.ObjectUnrecordedExclude, domain.ObjectUnrecordedEstimate, domain.ObjectUnrecordedAdmit)
+		return "", invalid("unrecorded %q is not %q, %q, %q or %q", unrecorded,
+			domain.ObjectUnrecordedExclude, domain.ObjectUnrecordedEstimate, domain.ObjectUnrecordedAdmit, domain.ObjectUnrecordedHistory)
 	}
 	return "", invalid("view %q is not %q, %q or %q", view, domain.ObjectViewObserved, domain.ObjectViewReconstructed, domain.ObjectViewKnown)
 }
@@ -156,13 +159,15 @@ func publicView(view string) (string, string) {
 		return domain.ObjectViewKnown, domain.ObjectUnrecordedEstimate
 	case viewKnownAdmit:
 		return domain.ObjectViewKnown, domain.ObjectUnrecordedAdmit
+	case viewKnownHistory:
+		return domain.ObjectViewKnown, domain.ObjectUnrecordedHistory
 	}
 	return view, ""
 }
 
 func isKnownView(view string) bool {
 	v := viewBase(view)
-	return v == viewKnownExclude || v == viewKnownEstimate || v == viewKnownAdmit
+	return v == viewKnownExclude || v == viewKnownEstimate || v == viewKnownAdmit || v == viewKnownHistory
 }
 
 // The estimate option's availability delays (ADR-0165 D1; owner decision
@@ -190,8 +195,9 @@ func historyViewWithDelays(view, unrecorded string, delays []domain.ObjectAvaila
 	if err != nil || len(delays) == 0 {
 		return v, err
 	}
-	if v != viewKnownEstimate {
-		return "", invalid("availability_delays apply to the %q view's %q option only", domain.ObjectViewKnown, domain.ObjectUnrecordedEstimate)
+	if v != viewKnownEstimate && v != viewKnownHistory {
+		return "", invalid("availability_delays apply to the %q view's %q and %q options only", domain.ObjectViewKnown,
+			domain.ObjectUnrecordedEstimate, domain.ObjectUnrecordedHistory)
 	}
 	if len(delays) > domain.ObjectsBatchMaxDelays {
 		return "", invalid("availability_delays: %d entries, at most %d", len(delays), domain.ObjectsBatchMaxDelays)
@@ -219,7 +225,7 @@ func historyViewWithDelays(view, unrecorded string, delays []domain.ObjectAvaila
 		return strings.Compare(a.P, b.P)
 	})
 	raw, _ := json.Marshal(es) // plain data; always marshals
-	return viewKnownEstimate + estimateDelaySep + string(raw), nil
+	return v + estimateDelaySep + string(raw), nil
 }
 
 // viewBase is the history view without its delay table.
@@ -298,6 +304,13 @@ func delayedEventTime(a string, es []delayEntry) string {
 // only the quote is special; NUL is refused by historyViewWithDelays).
 func sqlText(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
+// historyLoadExpr renders "the typed row aliased a came from a declared
+// history load": its evidence row's history_load (migration 0095, ADR-0192
+// D2). A row whose evidence is gone is not one.
+func historyLoadExpr(a string) string {
+	return "COALESCE((SELECT hlev.history_load FROM evidence hlev WHERE hlev.id = " + a + ".evidence_id), FALSE)"
+}
+
 // knownCountsFrom renders the time the typed row aliased a counts from in a
 // known view: its recording time when it has one, else — by the option —
 // its learned time (exclude), its event time (plus its declared availability
@@ -307,6 +320,12 @@ func knownCountsFrom(a, view string) string {
 	switch viewBase(view) {
 	case viewKnownEstimate:
 		return "COALESCE(" + rec + ", LEAST(" + delayedEventTime(a, viewDelays(view)) + ", " + learnedExpr(a) + "))"
+	case viewKnownHistory:
+		// ADR-0192 D3: only a row of a declared history load (its evidence
+		// says so, migration 0095) is dated by its event time; a live row
+		// keeps its learned time, the strict rule.
+		return "COALESCE(" + rec + ", CASE WHEN " + historyLoadExpr(a) + " THEN LEAST(" + delayedEventTime(a, viewDelays(view)) + ", " +
+			learnedExpr(a) + ") ELSE " + learnedExpr(a) + " END)"
 	case viewKnownAdmit:
 		return "COALESCE(" + rec + ", '-infinity'::timestamptz)"
 	}
@@ -320,7 +339,7 @@ func knownCountsFrom(a, view string) string {
 func knownAtExpr(a, t, view string) string {
 	learned := learnedExpr(a)
 	fallback := learned
-	if viewBase(view) == viewKnownEstimate {
+	if v := viewBase(view); v == viewKnownEstimate || v == viewKnownHistory {
 		fallback = "CASE WHEN " + learned + " <= " + t + " THEN " + learned + " ELSE LEAST(" + delayedEventTime(a, viewDelays(view)) + ", " + learned + ") END"
 	}
 	return "COALESCE(" + a + ".source_recorded_at, " + fallback + ")"
@@ -341,10 +360,15 @@ func knownOf(c Candidate, at time.Time, view string) (*time.Time, string) {
 	if !learned.After(at) {
 		return &learned, domain.KnownBasisLearned
 	}
-	if viewBase(view) == viewKnownEstimate {
+	if v := viewBase(view); v == viewKnownEstimate || v == viewKnownHistory {
 		t := c.At.UTC().Add(delayOf(viewDelays(view), c.Source, c.Predicate))
 		if learned.Before(t) {
 			t = learned
+		}
+		if v == viewKnownHistory {
+			// Counted while learned after T: only a declared history load's
+			// row is (knownCountsFrom), so its basis says so.
+			return &t, domain.KnownBasisHistoryLoad
 		}
 		return &t, domain.KnownBasisEstimated
 	}

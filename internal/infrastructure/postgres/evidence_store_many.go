@@ -188,7 +188,7 @@ func insertEvidenceMany(ctx context.Context, tx pgx.Tx, evs []domain.Evidence) (
 		sb.WriteString(`
 		INSERT INTO evidence (id, namespace_id, source_id, source_key, source_revision_key, source_revision,
 			source_time, ingested_at, content_hash_key, content_hash, content_bytes, classification,
-			parties, cursor, trace_id, revises_id, derived_from)
+			parties, cursor, trace_id, revises_id, derived_from, history_load)
 		VALUES `)
 		args := make([]any, 0, (hi-lo)*17)
 		for k, n := range send[lo:hi] {
@@ -200,7 +200,7 @@ func insertEvidenceMany(ctx context.Context, tx pgx.Tx, evs []domain.Evidence) (
 			sb.WriteString("(" + p(1) + "::text::uuid," + p(2) + "," + p(3) + "," + p(4) + "," + p(5) + "," + p(6) + "," +
 				p(7) + ",COALESCE(" + p(8) + "::timestamptz, clock_timestamp() + interval '" + strconv.Itoa(lo+k) + " microseconds')," +
 				p(9) + "," + p(10) + "," + p(11) + "," + p(12) + "," + p(13) + "," + p(14) + "," + p(15) + "," +
-				p(16) + "::text::uuid," + p(17) + "::text::uuid)")
+				p(16) + "::text::uuid," + p(17) + "::text::uuid," + historyLoadLiteral(ctx) + ")")
 			args = append(args, rows[n].args()...)
 		}
 		sb.WriteString(` ON CONFLICT ON CONSTRAINT evidence_source_revision_unique DO NOTHING RETURNING id::text`)

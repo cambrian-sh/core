@@ -48,6 +48,13 @@ const (
 	ObjectUnrecordedEstimate = "estimate"
 	// ObjectUnrecordedAdmit: such a row counts whatever T, labelled unrecorded.
 	ObjectUnrecordedAdmit = "admit"
+	// ObjectUnrecordedHistory (ADR-0192 D3; ENG-3262): such a row counts
+	// from its event time (plus a declared availability delay, never later
+	// than its learned_at) when its evidence is a declared history load
+	// (evidence.history_load: an ingress's history lane or an operator's
+	// initial-load window), labelled history_load; any other such row counts
+	// by its learned_at, as under exclude. Live rows keep the strict rule.
+	ObjectUnrecordedHistory = "history"
 )
 
 // The basis of a value's known_at in the `known` view (ADR-0161 D6 revision 7).
@@ -56,6 +63,10 @@ const (
 	KnownBasisLearned    = "learned"    // known_at = learned_at (no recording time)
 	KnownBasisEstimated  = "estimated"  // known_at = the event time (+ its declared availability delay; unrecorded=estimate)
 	KnownBasisUnrecorded = "unrecorded" // admitted whatever T (unrecorded=admit); known_at = learned_at
+	// KnownBasisHistoryLoad: known_at = the event time (+ its declared
+	// availability delay) of a row from a declared history load
+	// (unrecorded=history; ADR-0192 D3).
+	KnownBasisHistoryLoad = "history_load"
 )
 
 // The bounds an as-of list resolves through (ADR-0161 D6, owner decision: an
