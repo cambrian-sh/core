@@ -1050,6 +1050,12 @@ type KernelServices struct {
 	OperatorCaller      func(ctx context.Context) (principal string, isOperator bool, ok bool)
 	RunOperatorMutation func(ctx context.Context, commandID, reason, action, targetType, targetID string, apply func() error) (deduped bool, err error)
 	RecordAudit         func(ctx context.Context, e domain.AuditEntry) error
+
+	// Calendar is the kernel's one calendar (domain.Calendar): today in the
+	// organisation's timezone, and that timezone when the operator declared
+	// one (DeclaredZone). A study's anchor grid takes the declared zone
+	// (ENG-3254). Nil in a kernel built without it: no zone is declared.
+	Calendar *domain.Calendar
 }
 
 // SessionScopeReader returns the caller term persisted on a session record. It is

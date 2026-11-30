@@ -247,6 +247,9 @@ func (b *kernelBuild) buildKernelServices() {
 	eventStore, entityStore, linkStore, identityScans, queryPlane := b.eventStore, b.entityStore, b.linkStore, b.identityScans, b.queryPlane
 	ontologyDrafts, evStore, evIngestor, credSeams := b.ontologyDrafts, b.evStore, b.evIngestor, b.credSeams
 	kernelSvc := KernelServices{
+		// ENG-3254: the kernel's calendar, with the organisation's declared
+		// timezone, for plugins that need a declared zone (a study's grid).
+		Calendar:   b.calendar,
 		Principals: idStores.registry,
 		// ENG-2135: closed right before GRPC.Serve; boot-time daemon spawns wait
 		// on it through AwaitSpawnReady.

@@ -44,6 +44,18 @@ func NewCalendar(loc *time.Location, now func() time.Time) *Calendar {
 	return &Calendar{now: now, loc: loc}
 }
 
+// DeclaredZone is the organisation's declared timezone (config
+// organisation.timezone), and whether one was declared: a Calendar built
+// with a nil location dates in UTC by default, which is no declaration.
+// A study's anchor grid takes a declared zone instead of asking for one
+// (ENG-3254, owner decision 2026-11-30).
+func (c *Calendar) DeclaredZone() (*time.Location, bool) {
+	if c == nil || c.loc == nil {
+		return nil, false
+	}
+	return c.loc, true
+}
+
 // Location is the timezone the calendar's dates are in.
 func (c *Calendar) Location() *time.Location {
 	if c == nil || c.loc == nil {

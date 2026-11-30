@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/cambrian-sh/core/domain"
@@ -379,13 +380,18 @@ func wirePlannerRouting(cfg *config.Config, aw *kernel.AwarenessStack, sup *kern
 }
 
 // organisationLocation is the timezone of the kernel's calendar: organisation.timezone,
-// else UTC. Load validates the zone, so an error here means a config that skipped
-// validation; it is logged, never silent, and the calendar falls back to UTC.
+// else nil, which the calendar dates in UTC. Nil, not UTC, so the calendar can tell a
+// declared zone from the default (Calendar.DeclaredZone; ENG-3254). Load validates the
+// zone, so an error here means a config that skipped validation; it is logged, never
+// silent, and the calendar falls back to UTC.
 func organisationLocation(cfg *config.Config) *time.Location {
+	if strings.TrimSpace(cfg.Organisation.Timezone) == "" {
+		return nil
+	}
 	loc, err := cfg.Organisation.Location()
 	if err != nil {
 		slog.Error("organisation.timezone unusable; dating prompts in UTC", "err", err)
-		return time.UTC
+		return nil
 	}
 	return loc
 }

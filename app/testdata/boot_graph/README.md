@@ -126,3 +126,6 @@ History of golden updates:
 - ENG-2968: `+ Embed: func(context.Context, domain.PrincipalRef, []string) (domain.EmbedResult, error)`
   (KernelServices, both goldens) — the versioned embed seam (ADR-0182 D10): the kernel's embedder
   with its identity, for the platform's novelty-check similarity scores.
+- ENG-3254: `+ Calendar: *domain.Calendar` (KernelServices, both goldens) — the kernel's one
+  calendar, whose DeclaredZone reports the operator's organisation.timezone, so a study's anchor
+  grid takes the declared zone (owner decision 2026-11-30).

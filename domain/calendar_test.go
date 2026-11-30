@@ -98,3 +98,23 @@ func TestStampCurrentDate(t *testing.T) {
 		t.Error("an empty block must remove the key")
 	}
 }
+
+// ENG-3254: the calendar tells a declared organisation zone from the UTC
+// default, so a study's anchor grid takes only a zone the operator declared.
+func TestCalendar_DeclaredZone(t *testing.T) {
+	ist, err := time.LoadLocation("Europe/Istanbul")
+	if err != nil {
+		t.Skip("no tz database here")
+	}
+	if loc, ok := NewCalendar(ist, nil).DeclaredZone(); !ok || loc.String() != "Europe/Istanbul" {
+		t.Fatalf("declared Europe/Istanbul: %v %v", loc, ok)
+	}
+	for name, c := range map[string]*Calendar{"no location": NewCalendar(nil, nil), "nil calendar": nil, "zero value": {}} {
+		if loc, ok := c.DeclaredZone(); ok || loc != nil {
+			t.Fatalf("%s: declared %v %v; want none", name, loc, ok)
+		}
+		if c.Location() != time.UTC {
+			t.Fatalf("%s: dates in %v; want UTC", name, c.Location())
+		}
+	}
+}

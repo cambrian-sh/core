@@ -380,6 +380,7 @@ OrgCredentials: func() domain.OrgCredentialWriter
 OperatorCaller: func(context.Context) (string, bool, bool)
 RunOperatorMutation: func(context.Context, string, string, string, string, string, func() error) (bool, error)
 RecordAudit: func(context.Context, domain.AuditEntry) error
+Calendar: *domain.Calendar
 
 ## gRPC services after startKernelServices
 cambrian.OperatorConsole
