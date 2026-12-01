@@ -908,7 +908,7 @@ func (s *TurnService) Turn(ctx context.Context, req TurnRequest) (_ domain.Messa
 	}
 	// ENG-3238: the reply ends the turn only when every final-answer check
 	// accepts it; a refusal goes back to the agent (answer_check.go).
-	reply = s.enforceAnswer(turnCtx, req.ConversationID, h, reply, lease, lang)
+	reply = s.enforceAnswer(turnCtx, req.ConversationID, h, reply, domain.AnswerClaims(resp), req.Text, lease, lang)
 	// ADR-0145 D8: the reply check (observe or enforce) over the turn's evidence,
 	// then the evidence markers are stripped. The runs the turn delegated are read
 	// kernel-side, before the turn's end forgets them.

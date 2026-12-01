@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -37,11 +38,14 @@ const answerDraftRunes = 4000
 // enforceAnswer returns the reply the turn ends with: the first one every
 // check accepts, or the refusal statement.
 func (s *TurnService) enforceAnswer(turnCtx context.Context, convID string, h *domain.Handoff, reply string,
-	lease domain.LeaseID, lang string) string {
+	claims json.RawMessage, request string, lease domain.LeaseID, lang string) string {
 	repeats := s.Lane.Limits.SameResultRepeats
 	seen := map[string]int{}
 	for round := 0; ; round++ {
-		v, err := s.answerCheck.CheckFinalAnswer(turnCtx, domain.FinalAnswer{LeaseID: lease, ConversationID: convID, AgentID: s.leaseAgentID, Text: reply})
+		// ENG-3274: the reply's own claims (raw) and the turn's request: a chat
+		// turn is its person's own request (ENG-3271).
+		v, err := s.answerCheck.CheckFinalAnswer(turnCtx, domain.FinalAnswer{LeaseID: lease, ConversationID: convID, AgentID: s.leaseAgentID,
+			Text: reply, Claims: claims, Origin: domain.RequestOriginCaller, Request: request})
 		if err != nil {
 			v = domain.FinalAnswerVerdict{Check: s.answerCheck.Name(),
 				Refusal: fmt.Sprintf("the platform could not check this answer (%v), so it cannot end the turn yet", err)}
@@ -63,6 +67,7 @@ func (s *TurnService) enforceAnswer(turnCtx context.Context, convID string, h *d
 			slog.Warn("chat: the answer check's retry did not run", "conversation", convID, "err", err)
 			return refusedStatement(v, lang)
 		}
+		claims = domain.AnswerClaims(resp)
 		next := unwrapFinalAnswer(strings.TrimSpace(string(resp.Payload.Data)))
 		if looksLikeControlEnvelope(next) {
 			next = ""

@@ -210,3 +210,26 @@ func (a *changingAgent) CallAgent(ctx context.Context, _ string, _ *domain.Hando
 	}
 	return textReply(fmt.Sprintf("answer %d", n)), nil
 }
+
+// ENG-3274: the lane's check sees the answer's claims raw, each round's own,
+// and the run's request (ENG-3271's origin).
+func TestSingleAgentLane_TheCheckSeesTheAnswersClaimsAndRequest(t *testing.T) {
+	t.Parallel()
+	first := textReply("tool wear caused it")
+	first.Context = map[string]string{domain.HandoffKeyAnswerClaims: `[{"text":"tool wear caused it","type":"causal","backed_by":{}}]`}
+	second := textReply("study study:abc reported: tool wear")
+	second.Context = map[string]string{domain.HandoffKeyAnswerClaims: `[{"text":"tool wear","type":"causal","backed_by":{"study":"study:abc"}}]`}
+	agent := &scriptedAgent{replies: []*domain.Handoff{first, second}}
+	check := &citeCheck{want: "study:abc"}
+	runLane(t, laneServer(agent, check, 0))
+	if len(check.seen) != 2 {
+		t.Fatalf("checks = %d", len(check.seen))
+	}
+	if string(check.seen[0].Claims) != first.Context[domain.HandoffKeyAnswerClaims] ||
+		string(check.seen[1].Claims) != second.Context[domain.HandoffKeyAnswerClaims] {
+		t.Fatalf("claims seen: %s / %s", check.seen[0].Claims, check.seen[1].Claims)
+	}
+	if a := check.seen[0]; a.Origin != domain.RequestOriginCaller || a.Request != "why did yield drop?" {
+		t.Fatalf("request facts: %q %q", a.Origin, a.Request)
+	}
+}

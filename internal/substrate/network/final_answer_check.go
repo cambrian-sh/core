@@ -55,6 +55,7 @@ func (s *Server) enforceFinalAnswer(ctx, callCtx context.Context, agentID string
 		}
 		a := facts
 		a.Text = text
+		a.Claims = domain.AnswerClaims(resp) // ENG-3274: the answer's own claims, raw
 		v, err := s.answerCheck.CheckFinalAnswer(callCtx, a)
 		if err != nil {
 			// FinalAnswerChecks turns a check's error into a refusal itself; an

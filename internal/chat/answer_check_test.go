@@ -129,3 +129,30 @@ func TestNewTurnService_RequiresTheChecks(t *testing.T) {
 	}()
 	NewTurnService(newMemStore(), &seqPool{}, nil, nil)
 }
+
+// claimPool replies with a final answer whose result context carries claims,
+// as the SDK's final_answer claims do (ENG-3274).
+type claimPool struct{ claims string }
+
+func (p claimPool) Dispatch(context.Context, *domain.Handoff) (*domain.Handoff, error) {
+	return &domain.Handoff{Context: map[string]string{domain.HandoffKeyAnswerClaims: p.claims},
+		Payload: &domain.Payload{Data: []byte("study study:abc reported: worn tips")}}, nil
+}
+
+// ENG-3274: the check sees the reply's claims raw and the turn's request, a
+// caller's own.
+func TestTurn_TheCheckSeesTheReplysClaimsAndRequest(t *testing.T) {
+	claims := `[{"text":"worn tips","type":"causal","backed_by":{"study":"study:abc"}}]`
+	check := &needsStudy{want: "study:abc"}
+	svc, _ := checkedTurns(t, claimPool{claims: claims}, check, 4)
+	if _, err := svc.Turn(context.Background(), TurnRequest{ConversationID: "c1", Text: "why did yield drop?"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(check.seen) != 1 {
+		t.Fatalf("checks = %d", len(check.seen))
+	}
+	a := check.seen[0]
+	if string(a.Claims) != claims || a.Origin != domain.RequestOriginCaller || a.Request != "why did yield drop?" {
+		t.Fatalf("the check saw %+v", a)
+	}
+}

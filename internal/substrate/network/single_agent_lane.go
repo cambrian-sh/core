@@ -244,7 +244,9 @@ func (s *Server) executeSingleAgent(ctx context.Context, in *pb.Handoff, rawInpu
 		SessionID: sessionID, RunID: runID, LeaseID: domain.LeaseID(handoff.Context["_session_token_id"]), AgentID: agentID,
 		// ENG-3244: the run's lineage — its session and the conversation the
 		// session is linked to (ADR-0084 D2).
-		ConversationID: s.conversationOfSession(ctx, sessionID)})
+		ConversationID: s.conversationOfSession(ctx, sessionID),
+		// ENG-3274: the request the answer answers (ENG-3271's origin).
+		Origin: origin, Request: userInput, ActingFor: actingForID})
 	if rc, cancelled := operator.RunCancelled(ctx); cancelled {
 		return nil, status.Error(codes.Canceled, rc.Error())
 	}

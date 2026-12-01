@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -33,6 +34,11 @@ const (
 	// HandoffKeyAnswerCheckRound is the round number on a retry's handoff (1 for
 	// the first retry).
 	HandoffKeyAnswerCheckRound = "_answer_check_round"
+	// HandoffKeyAnswerClaims is the agent result's context key that carries the
+	// claims its final answer makes, as JSON (ENG-3274; the SDK's final_answer
+	// claims). The kernel carries them to the checks raw and never interprets
+	// them: what a claim type means is the checking plugin's.
+	HandoffKeyAnswerClaims = "_answer_claims"
 )
 
 // FinalAnswer is what a check sees: the answer text and the kernel's own facts
@@ -54,6 +60,27 @@ type FinalAnswer struct {
 	AgentID string
 	// Text is the final answer as the agent returned it.
 	Text string
+	// Claims are the claims the answer declares, raw as the agent's result
+	// carried them (HandoffKeyAnswerClaims); nil when it declared none. The
+	// agent's own statement: a check verifies it, never trusts it.
+	Claims json.RawMessage
+	// Origin, Request and ActingFor are the run's request (ENG-3271,
+	// request_intake.go): who ordered it, its text, and whom the run acts for.
+	Origin    RequestOrigin
+	Request   string
+	ActingFor string
+}
+
+// AnswerClaims is the raw claims a response carries (HandoffKeyAnswerClaims),
+// nil when none.
+func AnswerClaims(resp *Handoff) json.RawMessage {
+	if resp == nil {
+		return nil
+	}
+	if c := strings.TrimSpace(resp.Context[HandoffKeyAnswerClaims]); c != "" {
+		return json.RawMessage(c)
+	}
+	return nil
 }
 
 // FinalAnswerVerdict is a check's answer. The zero value accepts.
