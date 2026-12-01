@@ -66,7 +66,11 @@ from typing import List, Optional, Sequence, Union
 
 from cambrian_agent_sdk import AgentResult, CognitiveAgent, tool
 from cambrian_agent_sdk._logging import configure_logging
-from cambrian_agent_sdk.composition import ComposedScopedSubstrate, composition_from_task
+from cambrian_agent_sdk.composition import (
+    KERNEL_LEDGER_TOOLS,
+    ComposedScopedSubstrate,
+    composition_from_task,
+)
 from cambrian_agent_sdk.prompt_library import PromptLibrary, sections
 from cambrian_agent_sdk.profiles import (
     InvalidProfile,
@@ -208,6 +212,27 @@ class PlannerDelegation:
             return {"error": f"the delegated work did not finish ({why}). What it reported: {text}"}
         return text
 
+class LedgerReadingProfileSubstrate(ProfileScopedSubstrate):
+    """The profile's tool scope, plus the kernel's ledger reads.
+
+    ledger_get / ledger_find are kernel-native reads every agent has: the kernel serves
+    them before any grant, under the caller's own read predicate (domain
+    tool_executor.go, stage 2). A large tool result comes back offloaded as a led_ id
+    and the loop's resolve_cid reads it through ledger_get, so refusing ledger_get
+    locally left a profile agent unable to read its own results back (live E1 run
+    R-20261201T020722Z-e1-rerun20: get_formulation offloaded, the study-designer
+    denied, the run ended "capability missing"; ENG-3305). The composed runtime's
+    ComposedScopedSubstrate already passes them; the SDK's ProfileScopedSubstrate
+    (0.1.9) does not, so this runtime does until the SDK does (follow-up ticket).
+    Listing ledger_get in every profile instead was rejected: one missed profile is
+    the same failure again."""
+
+    def execute_tool(self, name, *args, **kwargs):
+        if name in KERNEL_LEDGER_TOOLS:
+            return self._inner.execute_tool(name, *args, **kwargs)
+        return super().execute_tool(name, *args, **kwargs)
+
+
 class WorkerAgent(PlannerDelegation, CognitiveAgent):
     """A CognitiveAgent configured entirely by a :class:`Profile`."""
 
@@ -239,7 +264,7 @@ class WorkerAgent(PlannerDelegation, CognitiveAgent):
     @substrate.setter
     def substrate(self, value) -> None:
         if value is not None and not isinstance(value, ProfileScopedSubstrate):
-            value = ProfileScopedSubstrate(value, self.profile)
+            value = LedgerReadingProfileSubstrate(value, self.profile)
         self._substrate = value
 
     def think(self, task, *, max_memory_queries=None, max_tool_rounds=None):

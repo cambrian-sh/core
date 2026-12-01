@@ -162,6 +162,51 @@ def test_out_of_profile_tool_call_is_refused_locally():
     assert kernel.executed == ["mcp:fetch/fetch"]
 
 
+def test_profile_agent_reads_its_offloaded_results_through_the_ledger():
+    """ENG-3305: a profile without ledger_get in its tools still reads a led_ result
+    back. The loop's resolve_cid calls the kernel's ledger_get for a led_ id; the
+    profile scope refused it, and the study-designer in live E1 could not read its
+    own offloaded get_formulation result."""
+    agent = wa.build_agent(["worker_agent.py", "--profile", "researcher"])
+    assert not agent.profile.allowlist.allows("ledger_get")
+    agent.substrate = kernel = _Kernel([])
+    for name in ("ledger_get", "ledger_find"):
+        assert not agent.substrate.execute_tool(name, args_json="{}").get("denied"), name
+    assert kernel.executed == ["ledger_get", "ledger_find"]
+    # Every other tool outside the allowlist is still refused locally.
+    assert agent.substrate.execute_tool("run_python", args_json="{}")["denied"]
+    assert kernel.executed == ["ledger_get", "ledger_find"]
+
+
+class _LedgerKernel(_Kernel):
+    """A kernel whose ledger holds one offloaded result."""
+
+    def execute_tool(self, name, args_json="", session_token_id="", timeout_ms=0, task_id=""):
+        if name == "ledger_get":
+            self.executed.append(name)
+            args = json.loads(args_json or "{}")
+            if args.get("id") != "led_formulation":
+                return {"result_json": json.dumps({"found": False})}
+            return {"result_json": json.dumps({"text": "formulation version 4, hash sha256:abc, sub-question sq2",
+                                               "page": 1, "pages": 1, "note": "page 1 of 1"})}
+        return super().execute_tool(name, args_json, session_token_id, timeout_ms, task_id)
+
+
+def test_profile_agent_run_reads_an_offloaded_result_back():
+    """ENG-3305 through the ReAct loop: the model re-opens an offloaded led_ result
+    with resolve_cid; the loop reads it through the kernel's ledger_get and the
+    model sees its text in the next turn, though the profile does not list
+    ledger_get."""
+    agent = wa.build_agent(["worker_agent.py", "--profile", "researcher"])
+    kernel = _LedgerKernel([_call("resolve_cid", {"cid": "led_formulation", "page": 1}), ("done", [])])
+    agent.substrate = kernel
+    res = agent.think(AgentTask(text="read the formulation", session_token_id="sess-1"))
+    assert res.text == "done"
+    assert "ledger_get" in kernel.executed
+    assert "sha256:abc" in kernel.systems[-1]
+    assert "outside profile" not in kernel.systems[-1]
+
+
 def test_limits_come_from_the_profile(monkeypatch):
     agent = wa.build_agent(["worker_agent.py", "--profile", "data-analyst"])
     seen = {}
