@@ -140,7 +140,22 @@ func (s *Server) ListSkills(ctx context.Context, _ *pb.ListSkillsRequest) (*pb.L
 	// outside it reads as denied, is never served and never opens an access
 	// request: the model may narrow what the kernel composed, never widen it.
 	compIn, composedBound := s.composedSkillAccess(ctx, agentID)
+	// ENG-3281 (decision: skills offered under a bound must grant something
+	// usable there; extends the owner's 22 Nov step-bound decision): a run
+	// bound to a tool set (an agent_form step's lease, a subtask's) is offered
+	// only the skills that grant at least one tool inside the bound. A skill
+	// granting nothing usable there is neither listed nor served, so a form
+	// step's agent never spends a round loading it. A composed worker's
+	// composition names its skills itself (ADR-0145 D12), so the composition,
+	// not this rule, decides there.
+	outOfBound := s.skillsOutsideBound(ctx)
+	if composedBound {
+		outOfBound = func(string) bool { return false }
+	}
 	accessOf := func(name string) string {
+		if outOfBound(name) {
+			return SkillAccessOutsideBound
+		}
 		if composedBound {
 			if compIn(name) {
 				return domain.SkillAccessProfile
@@ -171,10 +186,13 @@ func (s *Server) ListSkills(ctx context.Context, _ *pb.ListSkillsRequest) (*pb.L
 				continue
 			}
 			acc, detail := accessOf(n), ""
-			if composedBound && !skillInSet(acc) {
+			switch {
+			case outOfBound(n):
+				detail = "grants no tool this run's bound allows"
+			case composedBound && !skillInSet(acc):
 				detail = "outside the skills the kernel composed for this step"
 			}
-			if !skillInSet(acc) && full && !composedBound {
+			if !skillInSet(acc) && full && !composedBound && !outOfBound(n) {
 				// Outside the effective set: ask the operator. Only a Tier-2 load
 				// asks; a Tier-1 lookup just reports the skill as requestable.
 				// The request may block on the operator for its window: admitted
@@ -217,8 +235,8 @@ func (s *Server) ListSkills(ctx context.Context, _ *pb.ListSkillsRequest) (*pb.L
 			for _, n := range ranked {
 				if sk, ok := s.SkillRegistry.Get(n); ok {
 					acc := accessOf(n)
-					if composedBound && !skillInSet(acc) {
-						continue // discovery does not reach past a composition
+					if (composedBound || outOfBound(n)) && !skillInSet(acc) {
+						continue // discovery does not reach past a composition or a run's bound
 					}
 					skills = append(skills, servedSkill{sk: sk, access: acc, body: full && skillInSet(acc)})
 				}
@@ -280,5 +298,33 @@ func logSkillGrantClips(ctx context.Context, skill, agentID string, clipped []do
 			slog.String("skill", skill),
 			slog.String("agent_id", agentID),
 			slog.Any("tools", bound))
+	}
+}
+
+// SkillAccessOutsideBound is the access value ListSkills reports for a skill
+// that grants no tool inside the caller's lease bound (ENG-3281): not served,
+// and not requestable.
+const SkillAccessOutsideBound = domain.SkillAccessDenied
+
+// skillsOutsideBound returns the test of a skill being outside the caller's
+// lease bound: true when the caller presented a lease the executor bounds to a
+// tool set and the skill grants no tool inside it. Without a bound lease it is
+// never true.
+func (s *Server) skillsOutsideBound(ctx context.Context) func(string) bool {
+	lease := s.callerLease(ctx)
+	if lease == "" || s.ToolExecutor == nil || !s.ToolExecutor.LeaseBound(lease) {
+		return func(string) bool { return false }
+	}
+	return func(name string) bool {
+		sk, ok := s.SkillRegistry.Get(name)
+		if !ok {
+			return true
+		}
+		for _, t := range sk.ToolGrants {
+			if s.ToolExecutor.WithinLeaseCeiling(lease, t) {
+				return false
+			}
+		}
+		return true
 	}
 }

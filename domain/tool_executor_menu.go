@@ -19,6 +19,17 @@ func (e *ToolExecutor) WithinLeaseCeiling(sessionToken, tool string) bool {
 	return !bound || inside
 }
 
+// LeaseBound reports whether a lease ceiling bounds sessionToken to a tool set
+// (a step's, a subtask's or a composed worker's lease). ENG-3281: a skill
+// offered under a bound must grant a tool inside it.
+func (e *ToolExecutor) LeaseBound(sessionToken string) bool {
+	if e == nil || e.leaseCeiling == nil || sessionToken == "" {
+		return false
+	}
+	_, bound := e.leaseCeiling.AllowsLease(sessionToken, "")
+	return bound
+}
+
 // AvailableTools returns the system tools an agent may invoke, for building the
 // agent's ReAct prompt menu (ADR-0039 / SDK ReAct routing). It mirrors grantFor's
 // authority rules so the menu matches what Execute will actually allow: an

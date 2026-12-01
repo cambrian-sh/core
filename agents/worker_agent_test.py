@@ -517,3 +517,34 @@ def test_profile_worker_hides_delegate_to_planner_in_the_single_agent_lane():
     assert "delegate_to_planner" not in agent.tools
     agent._bind_step(AgentTask(text="x", session_token_id="l", context={}))
     assert "delegate_to_planner" in agent.tools
+
+
+class _BoundKernel(_Kernel):
+    """ENG-3281: the kernel's menu for a task whose lease is bound to a step's tools lists
+    only skills granting a tool inside the bound; for an agent_form step of the study
+    agent that is none."""
+
+    def list_skills(self, query="", k=0, names=None, full=False, session_token_id=""):
+        self.skill_calls.append({"query": query, "names": names, "full": full})
+        return []
+
+
+def test_a_form_steps_first_round_cannot_load_a_skill_the_bound_left_out():
+    # ENG-3281: with the skill the role asks for left off the menu, the loop offers no
+    # use_skill or find_skills, so the step's first model round is the form itself; the
+    # same agent with its skill on the menu is offered use_skill.
+    agent = wa.build_agent(["worker_agent.py", "--profile", "assistant"])
+    kernel = _BoundKernel([("{}", [])])
+    agent.substrate = kernel
+    agent.think(AgentTask(text="Fill the form for block \"contract\".", session_token_id="step-lease",
+                          context={"_subtask_agent_form": "contract"}))
+    assert kernel.tools_sent, "no model round"
+    first = set(kernel.tools_sent[0])
+    assert "use_skill" not in first and "find_skills" not in first, first
+    assert not any(c["full"] for c in kernel.skill_calls), "a skill was loaded"
+
+    agent = wa.build_agent(["worker_agent.py", "--profile", "assistant"])
+    kernel = _Kernel([("done", [])])
+    agent.substrate = kernel
+    agent.think(AgentTask(text="help me with this", session_token_id="sess-1"))
+    assert "use_skill" in set(kernel.tools_sent[0])

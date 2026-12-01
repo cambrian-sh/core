@@ -47,10 +47,12 @@ func TestLogSkillGrantClips_StepBoundIsInfoAndCeilingIsWarn(t *testing.T) {
 
 // ENG-3250 end to end on the agent plane: the REAL ListSkills skill load and
 // ToolExecutor with the kernel's step tool scope in its lease ceiling. An
-// agent_form step's run is bound to the block's tools; the study agent loading
-// its study-design skill there gets none of the skill's tools (the bound is
-// the kernel's, ADR-0167 I1), and the same agent's design session, which no
-// step bounds, gets every tool the skill grants and can call them.
+// agent_form step's run is bound to the block's tools (the bound is the
+// kernel's, ADR-0167 I1); since ENG-3281 a skill granting no tool inside that
+// bound is neither listed nor served there (outside the bound, no body, no
+// grants), so the step run never spends a round loading it. The same agent's
+// design session, which no step bounds, gets every tool the skill grants and
+// can call them.
 func TestSkillLoad_E2E_StepRunGetsOnlyItsBoundAndTheDesignSessionGetsTheSkill(t *testing.T) {
 	s := lifecycleServer(&fakeSkillLifecycle{})
 	reg := domain.NewInMemoryToolRegistry()
@@ -83,11 +85,12 @@ func TestSkillLoad_E2E_StepRunGetsOnlyItsBoundAndTheDesignSessionGetsTheSkill(t 
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
 	defer slog.SetDefault(prev)
 
-	if d := load("step-lease"); d.GetInstructions() != "BODY" || len(d.GetToolGrants()) != 0 {
-		t.Fatalf("the step run's load: body %q grants %v, want the body and no grants", d.GetInstructions(), d.GetToolGrants())
+	if d := load("step-lease"); d.GetAccess() != SkillAccessOutsideBound || d.GetInstructions() != "" || len(d.GetToolGrants()) != 0 {
+		t.Fatalf("the step run's load: access %q body %q grants %v, want outside the bound with no body and no grants",
+			d.GetAccess(), d.GetInstructions(), d.GetToolGrants())
 	}
-	if strings.Contains(buf.String(), `"level":"WARN"`) || !strings.Contains(buf.String(), "skill_grant_outside_run_bound") {
-		t.Fatalf("the step run's clip is expected, said once at info:\n%s", buf.String())
+	if strings.Contains(buf.String(), `"level":"WARN"`) {
+		t.Fatalf("a skill outside the step's bound is not a fault, so no warning:\n%s", buf.String())
 	}
 	if d := load("design-session"); len(d.GetToolGrants()) != 2 {
 		t.Fatalf("the design session's load: grants %v, want design_study and write_formulation", d.GetToolGrants())
