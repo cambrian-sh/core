@@ -675,7 +675,7 @@ func observationCandsSQL(scope *domain.TagPredicate, ns string, pairs []histPair
 		SELECT c.ord, c.id, c.predicate, c.value_type, c.value_date, c.value_number, c.value_text, c.value_entity_id, c.value_decimal,
 			c.occurred_at, c.src, e.classification AS ev_classification, e.parties AS ev_parties,
 			COALESCE('ev_' || c.evidence_id::text, '') AS ev_ref, c.classification, c.learned_at, c.created_at, c.mrev,
-			c.measurement, c.unit, c.source_recorded_at, c.srev
+			c.measurement, c.unit, c.source_recorded_at, c.srev, COALESCE(e.history_load, FALSE) AS ev_history_load
 		FROM p CROSS JOIN LATERAL (
 		SELECT DISTINCT ON (o.predicate, ` + rowSource("o") + `, o.value_type) ` + cols("o") + `,
 			o.namespace_id, o.base_ref, o.mapping_revision, o.source_revision_key, o.source_revision
@@ -709,7 +709,7 @@ func scanObservationCands(rows pgx.Rows, out []histRaw) error {
 		var rev string
 		if err := scanValue(rows, &c, func(v ...any) []any {
 			return append([]any{&ord, &id}, append(v, &c.At, &c.Source, &tags, &parties, &c.EvidenceID, &rowTags,
-				&learned, &c.AppliedAt, &mrev, &measurement, &c.Unit, &recorded, &rev)...)
+				&learned, &c.AppliedAt, &mrev, &measurement, &c.Unit, &recorded, &rev, &c.HistoryLoad)...)
 		}); err != nil {
 			return err
 		}

@@ -255,6 +255,12 @@ type ObjectProperty struct {
 	SourceRecordedAt *time.Time
 	KnownAt          *time.Time
 	KnownBasis       string
+	// HistoryLoad marks, on as-of answers, a winning row from a declared
+	// history load (its evidence's history_load, ADR-0192 D2), whatever its
+	// known basis: a reader that admits such rows (D4: covered from their
+	// first event time) needs the mark in every view and at every T, not
+	// only where the basis says history_load (ENG-3292).
+	HistoryLoad bool
 	// PreConnectionLastValue marks, on an event-window read, a value of a
 	// property whose source history coverage is `overwritten` with an event
 	// time before the source's connection date: the last value the source

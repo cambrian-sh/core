@@ -259,7 +259,7 @@ func objectProperty(name string, w Property) domain.ObjectProperty {
 	applied := w.AppliedAt
 	op := domain.ObjectProperty{Property: name, Value: w.Value, At: w.At, Source: w.Source, EvidenceID: w.EvidenceID,
 		Conflict: w.Conflict, LearnedAt: w.LearnedAt, MappingRevision: w.MappingRevision, Measurement: w.Measurement,
-		Unit: w.Unit}
+		Unit: w.Unit, HistoryLoad: w.HistoryLoad}
 	if !applied.IsZero() {
 		op.AppliedAt = &applied
 	}

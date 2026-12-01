@@ -81,6 +81,9 @@ type Candidate struct {
 	// = it gave none), read by the known view (D6 revision 7): the row counts
 	// from it and the answer reports it. Never ranks.
 	SourceRecordedAt *time.Time
+	// HistoryLoad is whether the row's evidence came from a declared history
+	// load (ADR-0192 D2; ENG-3292), read by the as-of history read.
+	HistoryLoad bool
 }
 
 // Property is one property's current value: the winning candidate, and whether
