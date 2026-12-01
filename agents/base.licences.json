@@ -67,7 +67,7 @@
   "cambrian-agent-sdk": {
     "licence": "Apache-2.0",
     "source": "license_expression",
-    "version": "0.1.8"
+    "version": "0.1.9"
   },
   "catalogue": {
     "licence": "OSI Approved :: MIT License",

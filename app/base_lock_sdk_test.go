@@ -20,10 +20,15 @@ import (
 // 0.1.8 is the first that sends agent heartbeats (ENG-1348): on 0.1.7 a
 // sandboxed agent sends none, so the kernel never tracks its liveness and a
 // hung pool worker is never reclaimed
-// (T-20261118-pin-the-published-agent-sdk-0-1-8-in-agents).
+// (T-20261118-pin-the-published-agent-sdk-0-1-8-in-agents). 0.1.9 is the first
+// whose reasoning loop reports a run cut off at its output limit as a partial
+// result (exit_reason output_limit, ENG-3212) and tells the model its tool
+// arguments were invalid JSON instead of asking it to shorten its output
+// (ENG-1597); on 0.1.8 a full study design cut off at the limit ends as a quiet
+// error (T-20261130-pin-the-agents-to-sdk-0-1-9-in-core-s-base-lock).
 // scripts/gen_agent_requirements.py --check verifies the wheel itself (network);
 // this is the offline floor that keeps the embedded lock from regressing.
-var minChannelSDK = [3]int{0, 1, 8}
+var minChannelSDK = [3]int{0, 1, 9}
 
 func TestEmbeddedBaseLockPinsAnSDKWithTheChannel(t *testing.T) {
 	b, err := core.AgentsFS.ReadFile(baseLockPath)
@@ -59,7 +64,7 @@ func TestEmbeddedBaseLockPinsAnSDKWithTheChannel(t *testing.T) {
 		if got[i] != minChannelSDK[i] {
 			if got[i] < minChannelSDK[i] {
 				t.Fatalf("base lock pins cambrian-agent-sdk==%s, older than %d.%d.%d: sandboxed agents "+
-					"would lack the kernel channel, the task lease on menus and artifacts, or heartbeats",
+					"would lack the kernel channel, the task lease on menus and artifacts, heartbeats or the output-limit report",
 					ver, minChannelSDK[0], minChannelSDK[1], minChannelSDK[2])
 			}
 			return
