@@ -3,6 +3,7 @@ package objects
 import (
 	"context"
 	"sort"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -10,19 +11,22 @@ import (
 )
 
 // HistoryLoads answers domain.ObjectHistoryLoads for a resolved predicate
-// (ENG-3359; ADR-0192 D2, D4): per source and property of one kind, how many
-// observations still in force came in a declared history load
-// (evidence.history_load, migration 0095), and their event-time span.
+// (ENG-3359, ENG-3367; ADR-0192 D2, D4): per source and property of one kind,
+// how many observations are in force, how many of them came in a declared
+// history load (evidence.history_load, migration 0095), and those values'
+// event-time span. With no sources named it lists every source that holds
+// values of the kind: a catalogue that listed only the declared sources and
+// the sources on a few example objects hid the source holding most of a
+// kind's history (live run w27e1).
 //
-// The statement is driven from the sources' evidence rows (the unique
-// evidence_source_revision index leads with namespace_id, source_id) to their
-// observations (idx_observations_evidence), never from a scan of the kind's
-// observations: a catalogue page reads it for each of a kind's sources. Each
+// The statement reads the kind's observations (entity ids under its id
+// prefix) in the namespace, grouped by the row's own logical_source. Each
 // counted row passes the typed-row fence (the reader sees exactly the counts
 // it would see if the rows hidden from it did not exist) and the current
-// view's retirement rule (a superseded mapping's rows are not in force).
-// Observations only: events and knowledge items carry no property values a
-// dataset reads under source history coverage.
+// view's retirement rule (a superseded mapping's rows are not in force). It
+// runs under the reader's statement timeout; a caller treats a refusal as
+// "not read". Observations only: events and knowledge items carry no
+// property values a dataset reads under source history coverage.
 func (r *Reader) HistoryLoads(ctx context.Context, scope *domain.TagPredicate, q domain.ObjectHistoryLoadQuery) ([]domain.ObjectHistoryLoad, error) {
 	if scope == nil {
 		return nil, domain.ErrQueryScopeMissing
@@ -36,7 +40,7 @@ func (r *Reader) HistoryLoads(ctx context.Context, scope *domain.TagPredicate, q
 		return nil, invalid("kind %q is not declared", q.Kind)
 	}
 	prefix := spec.ObjectPrefix()
-	if prefix == "" || len(q.Sources) == 0 {
+	if prefix == "" {
 		return nil, nil
 	}
 	sql, args := historyLoadsSQL(scope, ns, prefix, q.Sources)
@@ -49,11 +53,15 @@ func (r *Reader) HistoryLoads(ctx context.Context, scope *domain.TagPredicate, q
 		defer rows.Close()
 		for rows.Next() {
 			var h domain.ObjectHistoryLoad
-			var n int64
-			if err := rows.Scan(&h.Source, &h.Property, &n, &h.First, &h.Last); err != nil {
+			var total, hist int64
+			var first, last *time.Time
+			if err := rows.Scan(&h.Source, &h.Property, &total, &hist, &first, &last); err != nil {
 				return err
 			}
-			h.Values, h.First, h.Last = int(n), h.First.UTC(), h.Last.UTC()
+			h.Total, h.Values = int(total), int(hist)
+			if first != nil && last != nil {
+				h.First, h.Last = first.UTC(), last.UTC()
+			}
 			out = append(out, h)
 		}
 		return rows.Err()
@@ -73,20 +81,24 @@ func (r *Reader) HistoryLoads(ctx context.Context, scope *domain.TagPredicate, q
 // historyLoadsSQL is HistoryLoads's statement and its arguments. The kind's
 // objects are the entity ids "<prefix>/…" (domain.EntityKindFromID); the
 // prefix is matched with left() rather than LIKE so no character of it is a
-// pattern.
+// pattern. A row with no logical source (no evidence) belongs to no source
+// and is left out. sources empty = every source.
 func historyLoadsSQL(scope *domain.TagPredicate, ns, prefix string, sources []string) (string, []any) {
 	b := &sqlb{scope: scope}
 	nsArg := b.arg(ns)
-	srcArg := b.arg(sources)
 	stem := prefix + "/"
 	stemArg := b.arg(stem)
 	lenArg := b.arg(len([]rune(stem)))
-	sql := `SELECT e.source_id, o.predicate, count(*), min(o.occurred_at), max(o.occurred_at)
-		FROM evidence e
-		JOIN observations o ON o.evidence_id = e.id
-		WHERE e.namespace_id = ` + nsArg + ` AND e.source_id = ANY(` + srcArg + `::text[]) AND e.history_load
-		  AND o.namespace_id = ` + nsArg + ` AND left(o.entity_id, ` + lenArg + `::int) = ` + stemArg + `::text` +
-		b.typedRowVisible("o.evidence_id", "o.classification") + NotRetired("o") + `
-		GROUP BY e.source_id, o.predicate`
+	where := `o.namespace_id = ` + nsArg + ` AND left(o.entity_id, ` + lenArg + `::int) = ` + stemArg + `::text AND ` + rowSource("o") + ` <> ''`
+	if len(sources) > 0 {
+		where += ` AND ` + rowSource("o") + ` = ANY(` + b.arg(sources) + `::text[])`
+	}
+	hist := `COALESCE(e.history_load, FALSE)`
+	sql := `SELECT ` + rowSource("o") + `, o.predicate, count(*), count(*) FILTER (WHERE ` + hist + `),
+			min(o.occurred_at) FILTER (WHERE ` + hist + `), max(o.occurred_at) FILTER (WHERE ` + hist + `)
+		FROM observations o
+		LEFT JOIN evidence e ON e.id = o.evidence_id
+		WHERE ` + where + b.typedRowVisible("o.evidence_id", "o.classification") + NotRetired("o") + `
+		GROUP BY 1, 2`
 	return sql, b.args
 }

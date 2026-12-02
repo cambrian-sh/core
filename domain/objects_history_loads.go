@@ -26,22 +26,26 @@ type ObjectHistoryLoadQuery struct {
 	// objects (entity ids under its id prefix).
 	Kind string
 	// Sources are the logical sources to read (an ingress's source id); at
-	// most ObjectHistoryLoadMaxSources. Empty = none: the answer is empty.
+	// most ObjectHistoryLoadMaxSources. Empty = every source that holds
+	// values of the kind (ENG-3367).
 	Sources []string
 }
 
 // ObjectHistoryLoadMaxSources bounds one history-load read.
 const ObjectHistoryLoadMaxSources = 50
 
-// ObjectHistoryLoad is what one source's declared history loads hold of one
-// property of a kind: the observations still in force whose evidence came in
-// a declared history load, and their event-time span.
+// ObjectHistoryLoad is what one source holds of one property of a kind: the
+// observations still in force, how many of them came in a declared history
+// load, and those history-load values' event-time span.
 type ObjectHistoryLoad struct {
 	Source   string
 	Property string
-	// Values is how many such observations the reader may see.
+	// Total is how many observations from the source the reader may see.
+	Total int
+	// Values is how many of them came in a declared history load.
 	Values int
-	// First and Last are their earliest and latest event times.
+	// First and Last are the history-load values' earliest and latest event
+	// times; zero when Values is 0.
 	First time.Time
 	Last  time.Time
 }
