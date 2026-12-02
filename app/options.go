@@ -881,6 +881,14 @@ type KernelServices struct {
 	// use Objects. nil when no Postgres is configured.
 	StudyObjects domain.Objects
 
+	// HistoryLoads reads, as a principal, how many of a kind's observations
+	// from each source came in a declared history load and over what event
+	// time span (ENG-3359; ADR-0192 D2, D4: a dataset admits them whatever the
+	// source's coverage). The study layer's catalogue and answerability check
+	// read it so what an agent reads matches what a dataset will admit. nil
+	// when no Postgres is configured.
+	HistoryLoads domain.ObjectHistoryLoads
+
 	// EvidenceStore READS preserved evidence rows.
 	//
 	// The write half and the content fetch were both exposed; the row itself was

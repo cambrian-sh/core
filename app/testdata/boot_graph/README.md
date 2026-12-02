@@ -129,3 +129,6 @@ History of golden updates:
 - ENG-3254: `+ Calendar: *domain.Calendar` (KernelServices, both goldens) — the kernel's one
   calendar, whose DeclaredZone reports the operator's organisation.timezone, so a study's anchor
   grid takes the declared zone (owner decision 2026-11-30).
+- ENG-3359: `+ HistoryLoads: authz.scopedHistoryLoads` (KernelServices, both goldens) — the fenced
+  history-load read (Substrate.HistoryLoadsSeam): per source and property of a kind, the values from
+  declared history loads, so the study catalogue and answerability say what a dataset admits (ADR-0192 D4).

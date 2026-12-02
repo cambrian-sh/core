@@ -97,6 +97,26 @@ func (s *Substrate) StudyObjectsSeam(authorizer domain.Authorizer) domain.Object
 	return authz.ScopedObjects(authorizer, s.studyObjectReads(), slog.Default())
 }
 
+// HistoryLoadsSeam is the plugin seam over s.Objects's history-load read
+// (KernelServices.HistoryLoads, ENG-3359; ADR-0192 D4): per source and
+// property of a kind, the observations from declared history loads the
+// principal may see. nil when the reader is missing (no Postgres): a caller
+// then has no history-load facts and says so.
+func (s *Substrate) HistoryLoadsSeam(authorizer domain.Authorizer) domain.ObjectHistoryLoads {
+	if s.Objects == nil {
+		return nil
+	}
+	if authorizer == nil {
+		authorizer = domain.AllowAllAuthorizer{}
+	}
+	seam, err := authz.ScopedHistoryLoads(authorizer, s.Objects, slog.Default())
+	if err != nil {
+		slog.Error("ENG-3359: no history-load seam", "err", err)
+		return nil
+	}
+	return seam
+}
+
 func (s *Substrate) studyObjectReads() authz.ObjectsStore {
 	store, err := authz.ModelValuedObjects(s.StudyObjects, objectModelValuesOrDefault(s.ModelValues), slog.Default())
 	if err != nil {

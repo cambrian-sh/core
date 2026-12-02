@@ -458,6 +458,8 @@ func (b *kernelBuild) buildKernelServices() {
 		// ADR-0185 D2: the study layer's reads that may follow candidate
 		// links, under the same principal scope.
 		StudyObjects: substrate.StudyObjectsSeam(authorizer),
+		// ENG-3359: the history-load facts of a kind's sources, same scope.
+		HistoryLoads: substrate.HistoryLoadsSeam(authorizer),
 		// ADR-0161 D7: the coverage store premium drafts into and Arm reads.
 		SourceCoverage: substrate.Coverage,
 		// ADR-0161 D3: the conformance store the characteristic evaluator writes.
