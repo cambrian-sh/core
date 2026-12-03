@@ -52,7 +52,7 @@ equal `name`.
 | `tools` | yes | Allowlist globs over kernel tool names. See "Tool globs". |
 | `trust_tier` | yes | `system`, `first-party` or `third-party` (ADR-0139 D8). |
 | `model` | no | Model preference: a generator id from `configs/providers.json`, or `role:<planner\|verifier\|router\|memory\|facts>` (the generator assigned to that role, resolved per call). The kernel puts it first on the agent's model chain; an unknown or unhealthy id falls back to the step allocation and the default, with a boot WARN (`resolved=false`). |
-| `max_tool_rounds` | no | Cap on tool rounds per task, 1..64. Default: the SDK's. |
+| `max_tool_rounds` | no | Cap on tool rounds per task, 1..64. Default: the SDK's. It holds on every task except one the single-agent lane dispatched to this agent as its main agent: there the lane's runaway cap (`execution.lane.single_agent.max_tool_rounds`, default 500, stamped on the task) replaces it. A step the agent fills for a workflow, a review or a plan step keeps the profile's cap. |
 | `max_tokens` | no | Generation cap per turn, 256..131072. Default: the SDK's (4096). |
 | `version` | no | `MAJOR.MINOR.PATCH`, default `1.0.0`. Becomes the manifest version. |
 | `examples` | no | Up to 5 example tasks (one line each, at most 300 characters, no duplicates), ADR-0139 C2. Carried on the manifest and published on the agent's A2A card skills (`internal/agentcard`). |

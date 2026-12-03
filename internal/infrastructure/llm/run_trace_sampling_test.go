@@ -1,7 +1,11 @@
 package llm
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/cambrian-sh/core/domain"
@@ -81,5 +85,55 @@ func TestRunTrace_RecordsModelAndSamplingAppliedPerCall(t *testing.T) {
 	}
 	if _, ok := last["cambrian.request.temperature_applied"]; ok {
 		t.Error("no temperature asked: temperature_applied must be absent")
+	}
+}
+
+// ENG-3422: with execution.trace.enabled off (no run tracer) each call is still
+// recorded, as one llm_call_settings log line carrying the generator, its model,
+// the settings sent and whether the temperature was applied; no prompt or reply.
+func TestRunTraceOff_LogsModelAndSettingsPerCall(t *testing.T) {
+	proxySrv, _ := captureServer(t, okBody(`"ok"`, "stop"))
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	p, err := NewProvider(config.LLMProviderConfig{
+		Default: "proxy",
+		Generators: []config.GeneratorConfig{
+			{ID: "proxy", Provider: "openai", Model: "claude-haiku-5-5", Endpoint: proxySrv.URL, TimeoutMs: 5000,
+				RequestCapabilities: map[string]string{"sampling": "unsupported"}},
+		},
+		Health: config.HealthConfig{FailureThreshold: 5, CooldownMs: 60000},
+	}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp := float32(0.7)
+	req := domain.UserPrompt("a secret prompt")
+	req.Options.Temperature = &temp
+	req.Options.MaxTokens = 2048
+	if _, _, err := p.GenerateOn(context.Background(), []string{"proxy"}, req); err != nil {
+		t.Fatal(err)
+	}
+
+	var line map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "llm_call_settings" {
+			line = m
+		}
+	}
+	if line == nil {
+		t.Fatalf("no llm_call_settings line in the log:\n%s", buf.String())
+	}
+	if line["generator"] != "proxy" || line["cambrian.generator.model"] != "claude-haiku-5-5" {
+		t.Errorf("generator/model = %v / %v", line["generator"], line["cambrian.generator.model"])
+	}
+	if line[domain.GenAIRequestMaxTokens] != float64(2048) || line[domain.GenAIRequestTemperature] == nil {
+		t.Errorf("settings sent: temperature %v max_tokens %v", line[domain.GenAIRequestTemperature], line[domain.GenAIRequestMaxTokens])
+	}
+	if line["cambrian.request.temperature_applied"] != false {
+		t.Errorf("temperature_applied = %v, want false", line["cambrian.request.temperature_applied"])
+	}
+	if strings.Contains(buf.String(), "a secret prompt") {
+		t.Error("the untraced record must not carry the prompt")
 	}
 }

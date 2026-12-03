@@ -593,3 +593,30 @@ def test_a_form_steps_first_round_cannot_load_a_skill_the_bound_left_out():
     agent.substrate = kernel
     agent.think(AgentTask(text="help me with this", session_token_id="sess-1"))
     assert "use_skill" in set(kernel.tools_sent[0])
+
+
+def _fetches(n):
+    return [("", [{"id": f"c-{i}", "name": _san("mcp:fetch/fetch"),
+                   "arguments": json.dumps({"url": f"https://example.org/{i}"})}]) for i in range(n)]
+
+
+def test_round_cap_profile_outside_the_lane_lane_cap_inside_it():
+    """ENG-3422, the round cap a profile agent runs under, through the real loop: on a
+    task the single-agent lane dispatched (it stamps _lane and _lane_max_tool_rounds)
+    the lane's cap replaces the profile's max_tool_rounds; on any other task (a
+    study's form step, a review, a plan step) the profile's cap holds."""
+    from dataclasses import replace
+
+    from cambrian_agent_sdk.react import ReActLoopError
+
+    agent = wa.build_agent(["worker_agent.py", "--profile", "researcher"])
+    agent.profile = replace(agent.profile, max_tool_rounds=2)
+
+    agent.substrate = _Kernel(_fetches(4) + [("done", [])])
+    lane = {"_lane": "single_agent", "_lane_max_tool_rounds": "10", "_lane_max_wall_seconds": "3600"}
+    res = agent.think(AgentTask(text="read four pages", session_token_id="lease-lane", context=lane))
+    assert res.text == "done" and agent.substrate.executed.count("mcp:fetch/fetch") == 4
+
+    agent.substrate = _Kernel(_fetches(4) + [("done", [])])
+    with pytest.raises(ReActLoopError, match=r"budget \(2\) exceeded"):
+        agent.think(AgentTask(text="read four pages", session_token_id="lease-step"))

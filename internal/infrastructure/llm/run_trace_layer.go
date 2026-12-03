@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -16,8 +17,14 @@ import (
 // is recorded as a "chat {model}" span with its full request (system
 // instructions, messages, tools offered) and response, preceded by a start event
 // carrying the request when the call begins (so a follower sees it while it runs). Installed by decorate
-// right outside the health layer when execution.trace.enabled wired a tracer
-// (SetRunTracer); absent otherwise, so the default path is unchanged.
+// right outside the health layer on every generator.
+//
+// With execution.trace.enabled off there is no tracer (SetRunTracer was not
+// called) and the layer writes no span. It still records, per call, which model
+// served it and the settings sent and applied, as one compact kernel log line
+// (llm_call_settings), because a run must be able to say what it ran with even
+// untraced (ADR-0195 D8 as amended by the owner, 3 Dec 2026). With the tracer on
+// the span carries the same attributes and no line is written.
 //
 // Like every decorator here it forwards the legacy ports, native tool calling,
 // streaming and the C1 RequestGenerator with its capability report, or a capable
@@ -33,9 +40,12 @@ type runTraceGenerator struct {
 	// D8 as amended by the owner, 3 Dec 2026: record the model and the settings
 	// actually applied). "" when unknown.
 	model string
+	// log receives the per-call settings line when tracer is nil; nil = slog.Default.
+	log *slog.Logger
 }
 
-// SetRunTracer installs the run tracer. Bootstrap-time; nil leaves tracing off.
+// SetRunTracer installs the run tracer. Bootstrap-time; nil leaves tracing off
+// (each call is then recorded as an llm_call_settings log line only).
 func (p *Provider) SetRunTracer(t domain.RunTracer) {
 	p.runTracer = t
 }
@@ -50,19 +60,7 @@ func (g *runTraceGenerator) requestAttrs(req domain.GenerateRequest) map[string]
 		"cambrian.purpose":        g.purpose,
 		domain.GenAIInputMessages: domain.GenAIMessages(req.Messages),
 	}
-	if g.model != "" {
-		attrs["cambrian.generator.model"] = g.model
-	}
-	// The settings sent (ADR-0195 D8). Whether the provider path applied them is
-	// on the finished span: a field the generator ignored is listed in
-	// cambrian.response.ignored, and cambrian.request.temperature_applied says
-	// so for temperature directly.
-	if t := req.Options.Temperature; t != nil {
-		attrs[domain.GenAIRequestTemperature] = *t
-	}
-	if req.Options.MaxTokens > 0 {
-		attrs[domain.GenAIRequestMaxTokens] = req.Options.MaxTokens
-	}
+	g.sentSettings(attrs, req)
 	if len(req.System) > 0 {
 		sys := make([]map[string]any, 0, len(req.System))
 		for _, b := range req.System {
@@ -97,11 +95,78 @@ func (g *runTraceGenerator) requestAttrs(req domain.GenerateRequest) map[string]
 // so a follower of the trace sees the call while it runs, and returns the span id
 // and start time the finished span carries.
 func (g *runTraceGenerator) begin(ctx context.Context, req domain.GenerateRequest) (string, time.Time) {
+	if g.tracer == nil {
+		return "", time.Now()
+	}
 	return domain.StartTraceSpan(ctx, g.tracer, domain.TraceSpan{Name: "chat " + g.id, Kind: "CLIENT",
 		Attributes: g.requestAttrs(req)})
 }
 
+// sentSettings adds the model and the settings the request sent (ADR-0195 D8).
+// Whether the provider path applied them is added by appliedSettings once the
+// call returns: a field the generator ignored is listed in
+// cambrian.response.ignored, and cambrian.request.temperature_applied says so
+// for temperature directly.
+func (g *runTraceGenerator) sentSettings(attrs map[string]any, req domain.GenerateRequest) {
+	if g.model != "" {
+		attrs["cambrian.generator.model"] = g.model
+	}
+	if t := req.Options.Temperature; t != nil {
+		attrs[domain.GenAIRequestTemperature] = *t
+	}
+	if req.Options.MaxTokens > 0 {
+		attrs[domain.GenAIRequestMaxTokens] = req.Options.MaxTokens
+	}
+}
+
+// appliedSettings adds what the provider path did with the request: the model
+// the provider reports, the fields it ignored and whether the temperature asked
+// for was applied (absent when none was asked).
+func appliedSettings(attrs map[string]any, req domain.GenerateRequest, resp domain.GenerateResponse) {
+	if resp.Model != "" {
+		attrs[domain.GenAIResponseModel] = resp.Model
+	}
+	if len(resp.Ignored) > 0 {
+		attrs["cambrian.response.ignored"] = resp.Ignored
+	}
+	if req.Options.Temperature != nil {
+		attrs["cambrian.request.temperature_applied"] = !slices.Contains(resp.Ignored, domain.FieldTemperature)
+	}
+}
+
+// settingsLogKeys are the attributes the untraced record carries, in order.
+var settingsLogKeys = []string{"cambrian.generator.model", domain.GenAIResponseModel, domain.GenAIRequestTemperature,
+	domain.GenAIRequestMaxTokens, "cambrian.request.temperature_applied", "cambrian.response.ignored"}
+
+// logSettings is the untraced record of one call: the generator, its model and
+// the settings sent and applied, without the prompt or the reply.
+func (g *runTraceGenerator) logSettings(ctx context.Context, start time.Time, req domain.GenerateRequest, resp domain.GenerateResponse, err error) {
+	attrs := map[string]any{}
+	g.sentSettings(attrs, req)
+	if err == nil {
+		appliedSettings(attrs, req, resp)
+	}
+	args := []any{"generator", g.id, "purpose", g.purpose, "duration_ms", time.Since(start).Milliseconds()}
+	for _, k := range settingsLogKeys {
+		if v, ok := attrs[k]; ok {
+			args = append(args, k, v)
+		}
+	}
+	if err != nil {
+		args = append(args, "err", err.Error())
+	}
+	log := g.log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.InfoContext(ctx, "llm_call_settings", args...)
+}
+
 func (g *runTraceGenerator) span(ctx context.Context, id string, start time.Time, req domain.GenerateRequest, resp domain.GenerateResponse, err error) {
+	if g.tracer == nil {
+		g.logSettings(ctx, start, req, resp, err)
+		return
+	}
 	attrs := g.requestAttrs(req)
 	s := domain.TraceSpan{Name: "chat " + g.id, Kind: "CLIENT", Start: start, End: time.Now(), Attributes: attrs, SpanID: id}
 	if err != nil {
@@ -119,18 +184,10 @@ func (g *runTraceGenerator) span(ctx context.Context, id string, start time.Time
 		out["finish_reason"] = string(resp.StopReason)
 		attrs[domain.GenAIOutputMessages] = []map[string]any{out}
 		attrs[domain.GenAIResponseFinish] = []string{string(resp.StopReason)}
-		if resp.Model != "" {
-			attrs[domain.GenAIResponseModel] = resp.Model
-		}
 		attrs[domain.GenAIUsageInputTokens] = resp.Usage.Input
 		attrs[domain.GenAIUsageOutputTokens] = resp.Usage.Output
 		attrs[domain.GenAIUsageCacheReadInput] = resp.Usage.CacheRead
-		if len(resp.Ignored) > 0 {
-			attrs["cambrian.response.ignored"] = resp.Ignored
-		}
-		if req.Options.Temperature != nil {
-			attrs["cambrian.request.temperature_applied"] = !slices.Contains(resp.Ignored, domain.FieldTemperature)
-		}
+		appliedSettings(attrs, req, resp)
 	}
 	g.tracer.Span(ctx, s)
 }
