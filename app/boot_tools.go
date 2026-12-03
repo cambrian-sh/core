@@ -486,6 +486,11 @@ func (b *kernelBuild) buildToolExecutor() error {
 	// ENG-2117: company_records, the read-only look-up of the company's typed records
 	// (execution.tools.company_records, default on), over the substrate's query plane.
 	wireCompanyRecords(cfg.Execution.Tools.CompanyRecords, cambrianServer, b.substrate)
+	// ENG-3461: check_data_coverage, the advisory check of whether the declared
+	// ontology covers what a question names (always on: read-only, declarations only).
+	if b.onto != nil {
+		wireAnswerability(cambrianServer, b.onto)
+	}
 	// ADR-0137 D9 (ENG-411 stage C): forget_memory, the agent-facing two-phase forget
 	// over the same service as the PreviewForget/Forget RPCs. Offered on menus only with
 	// execution.erasure.enabled AND agent_erase_enabled (both default off).

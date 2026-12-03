@@ -217,6 +217,18 @@
       "static_hash": "3282b3ddd9ac3aaebec00c5c8ae0aba5ed7d96871f5a9ab5509c027425673ba4"
     },
     {
+      "id": "chat_agent",
+      "version": 8,
+      "tier": "stable",
+      "inputs": [
+        "policy",
+        "work_systems"
+      ],
+      "description": "The chat front desk's stable system text: its role, its output rule, when to answer directly and when to delegate, the work systems the planner's agents can use, its answering rules for each recall posture, the conversation's policy, and (ADR-0145 phase 3, each behind its own execution.chat key) the grounded-reply, delegation, ledger-tool, turn-index and ask-back rules.",
+      "has_schema": false,
+      "static_hash": "e2a7e41caf5a2dfb83d5e28507e6ca5a2696a2cc22056cb7571b5057528da080"
+    },
+    {
       "id": "chat_agent_turn",
       "version": 1,
       "tier": "volatile",

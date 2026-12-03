@@ -131,3 +131,52 @@ def test_chat_agent_v7_kept_every_v6_section():
     for name, sec in v6.items():
         assert v7[name].body == sec.body, f"v7 changed the planner lane's section {name}"
     assert "role-single-agent" in v7 and "rules-single-agent" in v7
+
+
+def test_chat_agent_v8_adds_only_the_coverage_rule():
+    v7 = ca.sections(ca._LIBRARY.get_version("chat_agent", 7))
+    v8 = ca.sections(ca._LIBRARY.get_version("chat_agent", 8))
+    assert set(v8) == set(v7)
+    for name, sec in v7.items():
+        if name != "rules-single-agent":
+            assert v8[name].body == sec.body, f"v8 changed section {name}"
+    added = [ln for ln in v8["rules-single-agent"].body.splitlines()
+             if ln not in v7["rules-single-agent"].body.splitlines()]
+    assert len(added) == 1 and "check_data_coverage" in added[0]
+
+
+class _CoverageStub(_LaneStub):
+    """The kernel menu carries the coverage check beside a data tool."""
+
+    def ListTools(self, req, metadata=None, timeout=None):
+        tools = list(super().ListTools(req, metadata=metadata, timeout=timeout).tools)
+        tools.append(pb.ToolDescriptor(
+            name="check_data_coverage", description="Check whether the declared data covers a question.",
+            schema_json=json.dumps({"type": "object", "properties": {
+                "entities": {"type": "array", "items": {"type": "string"}},
+                "measures": {"type": "array", "items": {"type": "string"}}}})))
+        return pb.ListToolsResponse(tools=tools)
+
+    def ExecuteTool(self, req, timeout=None, metadata=None):
+        if req.tool_name != "check_data_coverage":
+            return super().ExecuteTool(req, timeout=timeout, metadata=metadata)
+        self.tool_calls.append((req.tool_name, json.loads(req.args_json or "{}"), dict(metadata or [])))
+        return pb.ExecuteToolResponse(result_json=json.dumps({"items": [
+            {"term": "margin", "role": "measure", "coverage": "not_declared", "closest": []}]}))
+
+
+def test_the_single_agent_lane_tells_the_agent_to_check_coverage_first():
+    stub = _CoverageStub([_tool_call("check_data_coverage", {"measures": ["margin"]}),
+                          _answer("The organisation's data does not record a margin.")])
+    res = _agent(stub).run(_task("what margin did we make?"))
+    system = _system_text(stub.stream_reqs[0])
+    assert "call check_data_coverage" in system
+    assert "never fill the gap from general knowledge" in system
+    assert stub.tool_calls[0][0] == "check_data_coverage", "called through the kernel's ExecuteTool"
+    assert res.data.decode() == "The organisation's data does not record a margin."
+
+
+def test_the_planner_lane_front_desk_has_no_coverage_rule():
+    stub = _LaneStub([_answer("hi!")])
+    _agent(stub).run(_task("hello", lane=False))
+    assert "check_data_coverage" not in _system_text(stub.stream_reqs[0])

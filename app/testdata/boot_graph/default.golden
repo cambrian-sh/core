@@ -227,7 +227,7 @@ Hooks: *domain.HookChain
 History: *domain.ActionHistory
 leaseCeiling: domain.leaseCeilings
 Ledger: *ledger.EvidenceNotifier
-KernelTools: []domain.KernelTool len=12
+KernelTools: []domain.KernelTool len=13
 argValidator: toolargs.Validator
 idempotency: nil
 ReturnLedgerRef: false
@@ -264,6 +264,7 @@ calc_working_days calc.workingDaysTool
 calc_aggregate calc.aggregateTool
 calc_compare calc.compareTool
 company_records *records.tool
+check_data_coverage *answerability.tool
 forget_memory *forget.Tool
 request_python_package *pypackages.Tool
 run_python *exploratory.Tool
