@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"google.golang.org/grpc"
+
 	pb "github.com/cambrian-sh/core/api/proto"
 	"github.com/cambrian-sh/core/domain"
 )
@@ -66,5 +68,53 @@ func TestListTools_NoExecutorReturnsEmptyNotError(t *testing.T) {
 	}
 	if len(resp.Tools) != 0 {
 		t.Errorf("expected empty menu, got %d", len(resp.Tools))
+	}
+}
+
+// ENG-3548/ENG-3549: the menu names, in the x-tool-read-only header, the tools whose
+// owner declared them read-only. A tool whose read effect was only inferred, a
+// tool that also writes, and a dangerous tool are not named.
+func TestListTools_NamesDeclaredReadOnlyToolsInAHeader(t *testing.T) {
+	t.Parallel()
+	reg := domain.NewInMemoryToolRegistry()
+	reg.Register(domain.SystemTool{Name: "get_status", Effects: []domain.ToolEffect{domain.EffectRead}})
+	reg.Register(domain.SystemTool{Name: "inferred_read"})
+	reg.Register(domain.SystemTool{Name: "save_note",
+		Effects: []domain.ToolEffect{domain.EffectRead, domain.EffectWrite}})
+	reg.Register(domain.SystemTool{Name: "danger_read", Dangerous: true,
+		Effects: []domain.ToolEffect{domain.EffectRead}})
+	grants := domain.NewInMemoryGrantsStore()
+	grants.Set("agent-a", []domain.ToolGrant{{Tool: "get_status"}, {Tool: "inferred_read"},
+		{Tool: "save_note"}, {Tool: "danger_read"}})
+	srv := &Server{ToolExecutor: &domain.ToolExecutor{Registry: reg, Grants: grants}}
+
+	hs := &headerStream{}
+	ctx := grpc.NewContextWithServerTransportStream(ctxWithAgentID("agent-a"), hs)
+	resp, err := srv.ListTools(ctx, &pb.ListToolsRequest{})
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(resp.Tools) != 4 {
+		t.Fatalf("menu has %d tools, want 4", len(resp.Tools))
+	}
+	if got := hs.md.Get(ToolReadOnlyHeader); len(got) != 1 || got[0] != "get_status" {
+		t.Fatalf("%s = %v, want [get_status]", ToolReadOnlyHeader, got)
+	}
+}
+
+func TestListTools_NoReadOnlyToolSetsNoHeader(t *testing.T) {
+	t.Parallel()
+	reg := domain.NewInMemoryToolRegistry()
+	reg.Register(domain.SystemTool{Name: "inferred_read"})
+	grants := domain.NewInMemoryGrantsStore()
+	grants.Set("agent-a", []domain.ToolGrant{{Tool: "inferred_read"}})
+	srv := &Server{ToolExecutor: &domain.ToolExecutor{Registry: reg, Grants: grants}}
+	hs := &headerStream{}
+	ctx := grpc.NewContextWithServerTransportStream(ctxWithAgentID("agent-a"), hs)
+	if _, err := srv.ListTools(ctx, &pb.ListToolsRequest{}); err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if got := hs.md.Get(ToolReadOnlyHeader); len(got) != 0 {
+		t.Fatalf("%s = %v, want none", ToolReadOnlyHeader, got)
 	}
 }

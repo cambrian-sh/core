@@ -267,3 +267,25 @@ func TestToolExecutor_OperatorSystemExecutionSkipsTheEffectGate(t *testing.T) {
 type handlerFunc func(context.Context, ToolCall) ([]byte, error)
 
 func (f handlerFunc) Execute(ctx context.Context, c ToolCall) ([]byte, error) { return f(ctx, c) }
+
+func TestSystemTool_DeclaredReadOnly(t *testing.T) {
+	cases := []struct {
+		name string
+		tool SystemTool
+		want bool
+	}{
+		{"declared read", SystemTool{Effects: []ToolEffect{EffectRead}}, true},
+		{"declared read and fetch", SystemTool{Effects: []ToolEffect{EffectRead, EffectEgressRead}}, true},
+		{"no effects", SystemTool{}, false},
+		{"inferred read", SystemTool{Effects: []ToolEffect{EffectRead}, EffectsInferred: true}, false},
+		{"defaulted", SystemTool{Effects: []ToolEffect{EffectRead}, EffectsDefaulted: true}, false},
+		{"writes", SystemTool{Effects: []ToolEffect{EffectRead, EffectWrite}}, false},
+		{"sends", SystemTool{Effects: []ToolEffect{EffectRead, EffectEgressSend}}, false},
+		{"dangerous", SystemTool{Dangerous: true, Effects: []ToolEffect{EffectRead}}, false},
+	}
+	for _, c := range cases {
+		if got := c.tool.DeclaredReadOnly(); got != c.want {
+			t.Errorf("%s: DeclaredReadOnly = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

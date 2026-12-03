@@ -280,3 +280,18 @@ func EffectsBeyond(t SystemTool, allowed []ToolEffect) []ToolEffect {
 	}
 	return out
 }
+
+// DeclaredReadOnly reports whether the tool's owner DECLARED that a call only
+// observes state: effects declared (neither inferred nor the fail-closed default)
+// and none of them side-effecting (SideEffecting). Re-running such a call is safe,
+// and its answer may differ from an earlier one because the state it reads moves on
+// (a study's status, a catalogue). The agent loop uses it to re-run a repeated read
+// instead of serving a stored copy or blocking it as already done (ENG-3548,
+// ENG-3549). Inferred effects say "read" for any tool with no write evidence, so
+// they are not a declaration and never count.
+func (t SystemTool) DeclaredReadOnly() bool {
+	if len(t.Effects) == 0 || t.EffectsInferred || t.EffectsDefaulted {
+		return false
+	}
+	return !t.SideEffecting()
+}

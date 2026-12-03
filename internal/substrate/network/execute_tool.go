@@ -283,6 +283,7 @@ func (s *Server) ListTools(ctx context.Context, _ *pb.ListToolsRequest) (*pb.Lis
 	s.reportToolsOutsideStep(ctx, agentID)
 	full := toolFullFromMetadata(ctx)
 	out := make([]*pb.ToolDescriptor, 0, len(tools))
+	var readOnly []string
 	for _, t := range tools {
 		desc, schemaJSON := domain.ToolDisclosure(t, full)
 		out = append(out, &pb.ToolDescriptor{
@@ -291,8 +292,30 @@ func (s *Server) ListTools(ctx context.Context, _ *pb.ListToolsRequest) (*pb.Lis
 			SchemaJson:  schemaJSON,
 			Dangerous:   t.Dangerous,
 		})
+		if t.DeclaredReadOnly() {
+			readOnly = append(readOnly, t.Name)
+		}
 	}
+	reportReadOnlyTools(ctx, readOnly)
 	return &pb.ListToolsResponse{Tools: out}, nil
+}
+
+// ToolReadOnlyHeader is the ListTools response header naming the listed tools whose
+// owner declared them read-only (domain.SystemTool.DeclaredReadOnly; comma-separated).
+// The agent loop re-runs a repeated call of such a tool instead of serving its
+// stored earlier answer or blocking it as already done: the state it reads may
+// have moved on (ENG-3548, ENG-3549). A header, like ToolOutsideStepHeader, so the
+// proto is unchanged and a client that does not read it keeps its old behaviour.
+const ToolReadOnlyHeader = "x-tool-read-only"
+
+// reportReadOnlyTools sets ToolReadOnlyHeader; nothing when no tool qualifies.
+func reportReadOnlyTools(ctx context.Context, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	if err := grpc.SetHeader(ctx, metadata.Pairs(ToolReadOnlyHeader, strings.Join(names, ","))); err != nil {
+		slog.Debug("ListTools: read-only header not set", "err", err)
+	}
 }
 
 // ToolOutsideStepHeader is the ListTools response header naming the tools that
