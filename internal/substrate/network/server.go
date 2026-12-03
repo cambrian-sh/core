@@ -319,6 +319,12 @@ type Server struct {
 	// (subtasks.go), refuses a child lease's delegation to the planner, and a
 	// lease's completion forgets it. nil = no subtasks.
 	Subtasks *domain.Subtasks
+	// StepTools is the kernel's per-lease tool ceiling that plugins bind
+	// (domain.StepToolScope, KernelServices.StepToolScope): a step lease, or a
+	// single-agent run's own lease narrowed by a request intake (ADR-0195 D1,
+	// the investigation hand-over). A lease's completion forgets its binding,
+	// so a binding an intake made never outlives its run. nil = none bound.
+	StepTools domain.StepToolScope
 	// ComposedRuntimeID is the composed runtime's agent id; "" when composed
 	// workers are off. That agent holds nothing of its own: without a composed
 	// lease it gets no tool, no menu and no skill (composed_workers.go).
@@ -473,6 +479,12 @@ func NewServer(
 			// ADR-0150: a subtask's child lease (or a parent's) ends with it.
 			s.Subtasks.Forget(lease)
 			s.Subtasks.ForgetParent(lease)
+			// ADR-0195 D1: a request intake may bind the lane's lease to a
+			// tool list; the binding ends with the lease. Read at call time,
+			// like the executor: the composition root attaches it later.
+			if s.StepTools != nil {
+				s.StepTools.ForgetStepTools(lease)
+			}
 		})
 	}
 	return s, nil

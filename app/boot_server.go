@@ -247,6 +247,11 @@ func (b *kernelBuild) buildServer() error {
 	}
 	// ADR-0070 D3: SignalStream heartbeats feed the agent manager's liveness table.
 	cambrianServer.Heartbeats = meta.Manager
+	// ADR-0195 D1: a completed lease forgets the step-tool binding a plugin
+	// made on it (a request intake narrowing the lane's own lease).
+	if b.stepTools != nil {
+		cambrianServer.StepTools = b.stepTools
+	}
 	// ADR-0137 S6: the agent-plane PreviewForget / Forget / ListMyErasures doors.
 	cambrianServer.Forgetter = forgetSvc
 	cambrianServer.Delegations = turnDelegations

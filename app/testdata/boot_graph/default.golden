@@ -183,6 +183,7 @@ SkillLifecycle: *lifecycle.Service
 SkillAccess: *access.Service
 Compositions: *domain.ComposedLeases
 Subtasks: *domain.Subtasks
+StepTools: *domain.StepToolLeases
 ComposedRuntimeID: string(set)
 ComposedThirdPartyRuntimeID: string(set)
 RequestComposer: *compose.Composer
