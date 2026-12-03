@@ -43,7 +43,12 @@ func (p *publishingPlugin) Register(r *Registry) error {
 	read := publishedFn(func(ctx context.Context, _ json.RawMessage) (domain.PublishedToolResult, error) {
 		p.reads.Add(1)
 		p.lastCaller.Store(domain.PrincipalFromContext(ctx))
-		return domain.PublishedToolResult{Text: "2 open orders", Structured: map[string]int{"open": 2}}, nil
+		// The handler's field order, not alphabetical (ENG-3499): "refusals"
+		// sorts after "open" but is written first.
+		return domain.PublishedToolResult{Text: "2 open orders", Structured: struct {
+			Refusals []string `json:"refusals"`
+			Open     int      `json:"open"`
+		}{[]string{"none"}, 2}}, nil
 	})
 	send := publishedFn(func(context.Context, json.RawMessage) (domain.PublishedToolResult, error) {
 		p.sends.Add(1)
@@ -144,6 +149,12 @@ func TestE2E_PublishedAgentToolCallableByAllowlistedAgent(t *testing.T) {
 	resp := waitResp(t, r.call("opsbrain", "list_orders", `{}`))
 	if resp.GetDenied() || resp.GetError() != "" || !strings.Contains(resp.GetResultJson(), "2 open orders") {
 		t.Fatalf("allowlisted call: %+v", resp)
+	}
+	// ENG-3499: the agent reads the summary first, then the handler's fields
+	// in the handler's order.
+	if res := resp.GetResultJson(); !(strings.Index(res, `"text"`) < strings.Index(res, `"refusals"`) &&
+		strings.Index(res, `"refusals"`) < strings.Index(res, `"open"`)) || strings.Index(res, `"text"`) < 0 {
+		t.Fatalf("answer field order = %s; want text, refusals, open", res)
 	}
 	if got, _ := r.plugin.lastCaller.Load().(domain.PrincipalRef); got != domain.AgentPrincipal("opsbrain") {
 		t.Fatalf("the handler ran as %v, want the calling agent", got)

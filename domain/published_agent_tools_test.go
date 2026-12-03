@@ -109,11 +109,21 @@ func TestRenderPublishedResult_Shapes(t *testing.T) {
 	}{
 		{"object", PublishedToolResult{Text: "saved", ReceiptRef: "r1",
 			Structured: json.RawMessage(`{"activation":{"approval":{"ID":"a1"}}}`)},
-			`{"activation":{"approval":{"ID":"a1"}},"receipt_ref":"r1","text":"saved"}`},
+			`{"text":"saved","activation":{"approval":{"ID":"a1"}},"receipt_ref":"r1"}`},
 		{"handler text kept", PublishedToolResult{Text: "outer", Structured: map[string]string{"text": "inner"}},
 			`{"text":"inner"}`},
-		{"array", PublishedToolResult{Text: "two", Structured: []int{1, 2}}, `{"structured":[1,2],"text":"two"}`},
+		{"array", PublishedToolResult{Text: "two", Structured: []int{1, 2}}, `{"text":"two","structured":[1,2]}`},
 		{"text only", PublishedToolResult{Text: "done"}, `{"text":"done"}`},
+		// ENG-3499: the handler's field order reaches the agent, not
+		// alphabetical order; text first, receipt last.
+		{"order kept", PublishedToolResult{Text: "refused: 2 problems", ReceiptRef: "r9",
+			Structured: json.RawMessage(`{"verdict":"refused","refusals":["a","b"],"next_step":"fix","method_eligibility":[1],"method_resolutions":[2]}`)},
+			`{"text":"refused: 2 problems","verdict":"refused","refusals":["a","b"],"next_step":"fix","method_eligibility":[1],"method_resolutions":[2],"receipt_ref":"r9"}`},
+		{"struct order kept", PublishedToolResult{Structured: struct {
+			Zeta  string `json:"zeta"`
+			Alpha int    `json:"alpha"`
+		}{"z", 1}}, `{"zeta":"z","alpha":1}`},
+		{"null structured", PublishedToolResult{Text: "n", Structured: json.RawMessage(`null`)}, `{"text":"n","structured":null}`},
 	} {
 		got, err := renderPublishedResult(tc.res)
 		if err != nil || string(got) != tc.want {

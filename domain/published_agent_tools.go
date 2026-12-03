@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -90,32 +91,95 @@ func (d *PublishedToolDispatch) Empty() bool { return d == nil || len(d.handlers
 // the human rendering added as "text" and the receipt handle as "receipt_ref"
 // (a key the handler already set is never overwritten). Any other structured
 // answer is carried under "structured".
+//
+// The handler's field order is kept (ENG-3499): a handler puts what the reader
+// must see first (a verdict, its refusals, the next step) first, and a model
+// reads the answer in order. Decoding into a map and marshalling it again
+// sorted the keys, so a refusal could sit after long lists. The added "text"
+// comes first — it is the handler's own summary — and "receipt_ref" last.
 func renderPublishedResult(res PublishedToolResult) ([]byte, error) {
-	extra := map[string]any{}
-	if res.Text != "" {
-		extra["text"] = res.Text
-	}
-	if res.ReceiptRef != "" {
-		extra["receipt_ref"] = res.ReceiptRef
-	}
 	if res.Structured != nil {
 		raw, err := json.Marshal(res.Structured)
 		if err != nil {
 			return nil, fmt.Errorf("published tool result: %w", err)
 		}
-		var obj map[string]json.RawMessage
-		if json.Unmarshal(raw, &obj) == nil && obj != nil {
-			for k, v := range extra {
-				if _, taken := obj[k]; !taken {
-					b, _ := json.Marshal(v) // a string: cannot fail
-					obj[k] = b
-				}
-			}
-			return json.Marshal(obj)
+		if fields, ok := orderedObject(raw); ok {
+			return renderObjectAnswer(fields, res.Text, res.ReceiptRef), nil
 		}
-		extra["structured"] = json.RawMessage(raw)
+		return renderObjectAnswer([]objectField{{key: "structured", value: raw}}, res.Text, res.ReceiptRef), nil
 	}
-	return json.Marshal(extra)
+	return renderObjectAnswer(nil, res.Text, res.ReceiptRef), nil
+}
+
+// objectField is one top-level field of a JSON object, in document order.
+type objectField struct {
+	key   string
+	value json.RawMessage
+}
+
+// orderedObject splits a JSON object into its top-level fields in the order
+// they appear; ok is false for anything that is not one object (an array, a
+// scalar, null).
+func orderedObject(raw []byte) ([]objectField, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, false
+	}
+	var fields []objectField
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return nil, false
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, false
+		}
+		fields = append(fields, objectField{key: key, value: v})
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil, false
+	}
+	return fields, true
+}
+
+// renderObjectAnswer writes text (when set and not a handler field) first,
+// then the fields in order, then receipt_ref (when set and not a handler
+// field).
+func renderObjectAnswer(fields []objectField, text, receiptRef string) []byte {
+	taken := map[string]bool{}
+	for _, f := range fields {
+		taken[f.key] = true
+	}
+	var out []objectField
+	if text != "" && !taken["text"] {
+		out = append(out, objectField{key: "text", value: publishedJSONString(text)})
+	}
+	out = append(out, fields...)
+	if receiptRef != "" && !taken["receipt_ref"] {
+		out = append(out, objectField{key: "receipt_ref", value: publishedJSONString(receiptRef)})
+	}
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, f := range out {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.Write(publishedJSONString(f.key))
+		b.WriteByte(':')
+		b.Write(f.value)
+	}
+	b.WriteByte('}')
+	return b.Bytes()
+}
+
+func publishedJSONString(s string) []byte {
+	b, _ := json.Marshal(s) // a string: cannot fail
+	return b
 }
 
 // Execute implements ToolHandler. The executor has already authorized the
