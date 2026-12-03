@@ -675,3 +675,18 @@ func (p *Provider) chainAcquirer(candidates []string) func(excluded map[string]b
 		return nil, "", fmt.Errorf("%w: candidates %v (%s)", ErrNoHealthyModel, candidates, strings.Join(skipped, "; "))
 	}
 }
+
+// GeneratorFacts returns what generator id is configured with: the model it
+// sends and its declared request capabilities. ok=false for an unknown id.
+// The gateway records them with each call a lease makes (ADR-0195 D8).
+func (p *Provider) GeneratorFacts(id string) (model string, caps domain.Capabilities, ok bool) {
+	reg := p.tab().registry
+	if reg == nil {
+		return "", domain.Capabilities{}, false
+	}
+	entry, ok := reg.Lookup(id)
+	if !ok {
+		return "", domain.Capabilities{}, false
+	}
+	return entry.Model, capabilitiesOf(entry.Generator), true
+}

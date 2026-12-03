@@ -372,6 +372,49 @@ func addLeaseUsageLocked(ss *domain.BudgetLeaseState, u llm.TokenUsage) {
 	}
 }
 
+// GeneratorFactsSource is the optional StepModels capability that names a
+// generator's configured model and declared capabilities (llm.Provider). The
+// gateway records them with each call; without it a call records the generator
+// id and the model the provider reported only.
+type GeneratorFactsSource interface {
+	GeneratorFacts(id string) (model string, caps domain.Capabilities, ok bool)
+}
+
+var _ GeneratorFactsSource = (*llm.Provider)(nil)
+
+// maxLeaseModels bounds the per-lease model record: a lease serves one step, so
+// more than a handful of generators means a fallback storm, not information.
+const maxLeaseModels = 16
+
+// leaseModelCall is what one served call adds to its lease's model record.
+func leaseModelCall(models StepModels, generatorID string, req domain.GenerateRequest, resp *domain.GenerateResponse) domain.LeaseModelUse {
+	u := domain.LeaseModelUse{Generator: generatorID, Calls: 1}
+	if fs, ok := models.(GeneratorFactsSource); ok {
+		if model, caps, known := fs.GeneratorFacts(generatorID); known {
+			u.Model = model
+			u.SamplingUnsupported = !caps.Sampling.Sent()
+		}
+	}
+	if resp != nil && resp.Model != "" {
+		u.Model = resp.Model
+	}
+	// A stream cut before its final chunk says nothing of what was applied: its
+	// temperature is not counted either way.
+	if req.Options.Temperature != nil && resp != nil {
+		u.TemperatureSent = 1
+		if slices.Contains(resp.Ignored, domain.FieldTemperature) || u.SamplingUnsupported {
+			u.TemperatureIgnored = 1
+		}
+	}
+	return u
+}
+
+// addLeaseModelLocked adds one served call to a lease's model record (ADR-0195
+// D8). Callers hold g.mu.
+func addLeaseModelLocked(ss *domain.BudgetLeaseState, c domain.LeaseModelUse) {
+	ss.Models = domain.AddLeaseModel(ss.Models, c, maxLeaseModels)
+}
+
 // ChargeLease adds usage incurred ELSEWHERE to a live lease — the agentic
 // retrieval chain runs under its own short-lived lease and is charged back to the
 // step lease of the agent whose QueryMemory started it (ADR-0131 D3: "the agentic
@@ -479,8 +522,10 @@ func (g *SubstrateLLMGateway) GetBudgetLeaseState(id domain.LeaseID) *domain.Bud
 	if !ok {
 		return nil
 	}
-	// Return a shallow copy to avoid callers mutating the shared state.
+	// Return a shallow copy to avoid callers mutating the shared state; the model
+	// record is cloned because later calls update it in place.
 	cpy := *ss
+	cpy.Models = slices.Clone(ss.Models)
 	return &cpy
 }
 
@@ -883,9 +928,11 @@ func (g *SubstrateLLMGateway) StreamChunks(ctx context.Context, sessionID domain
 		reconciled = llm.ReconcileTokens(lc.prompt, usage.Chunk(), fullText.String())
 	}
 
+	call := leaseModelCall(lc.models, modelID, req, final)
 	g.mu.Lock()
 	if s, ok := g.sessions[sessionID]; ok {
 		addLeaseUsageLocked(s, reconciled)
+		addLeaseModelLocked(s, call)
 		s.ConsumedTokens = accumulated
 		// The Pass-1 cut is the server-authoritative overrun; it used to be a local
 		// that died here (T-20261031-taskevent-budgetoverrun-is-written-by-no-kernel).
@@ -995,11 +1042,13 @@ func (g *SubstrateLLMGateway) GenerateWithToolsObserved(ctx context.Context, ses
 	// arguments, since a turn that is ALL tool calls has no prose.
 	turnText := llm.TurnText(resp.Turn())
 	reconciled := llm.ResponseUsage(lc.prompt, resp)
+	call := leaseModelCall(lc.models, modelID, req, &resp)
 	g.mu.Lock()
 	if st, ok := g.sessions[sessionID]; ok {
 		g.touchLocked(st)
 		st.ConsumedTokens += llm.EstimateTokens(turnText)
 		addLeaseUsageLocked(st, reconciled)
+		addLeaseModelLocked(st, call)
 	}
 	g.mu.Unlock()
 	lc.meter.RecordSessionTally(lc.sid, lc.ss.Tally, g.leasePurpose(lc.ss), modelID, reconciled)

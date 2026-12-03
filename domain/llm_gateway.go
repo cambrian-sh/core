@@ -56,6 +56,70 @@ type LeaseTokenUsage struct {
 	CacheReadTokens  int  `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int  `json:"cache_write_tokens,omitempty"`
 	Estimated        bool `json:"estimated,omitempty"`
+	// Models are the generators that served the lease's calls, with the model
+	// each reported and the temperature settings applied (ADR-0195 D8): read by
+	// a layer that records which model served a step.
+	Models []LeaseModelUse `json:"models,omitempty"`
+}
+
+// LeaseModelUse is one generator that served calls under a lease, recorded by the
+// gateway from each call's request and response (ADR-0195 D8: every model call
+// records its model and the settings actually applied).
+type LeaseModelUse struct {
+	// Generator is the configured generator id that served the calls.
+	Generator string `json:"generator"`
+	// Model is the model the provider reported, else the model the generator is
+	// configured to send.
+	Model string `json:"model,omitempty"`
+	// Calls is the number of calls it served under the lease.
+	Calls int `json:"calls"`
+	// TemperatureSent counts the calls that sent a temperature;
+	// TemperatureIgnored the ones among them whose generator did not apply it.
+	TemperatureSent    int `json:"temperature_sent,omitempty"`
+	TemperatureIgnored int `json:"temperature_ignored,omitempty"`
+	// SamplingUnsupported: the generator declares it cannot apply a temperature
+	// (the claudebox proxy). An agent then sends none, so no call shows one.
+	SamplingUnsupported bool `json:"sampling_unsupported,omitempty"`
+}
+
+// AddLeaseModel adds use to models: merged into the entry for the same generator
+// and reported model, else appended while models holds fewer than max entries
+// (max <= 0: no bound). It returns the updated slice.
+func AddLeaseModel(models []LeaseModelUse, use LeaseModelUse, max int) []LeaseModelUse {
+	if use.Generator == "" {
+		return models
+	}
+	for i := range models {
+		m := &models[i]
+		if m.Generator == use.Generator && m.Model == use.Model {
+			m.Calls += use.Calls
+			m.TemperatureSent += use.TemperatureSent
+			m.TemperatureIgnored += use.TemperatureIgnored
+			m.SamplingUnsupported = m.SamplingUnsupported || use.SamplingUnsupported
+			return models
+		}
+	}
+	if max > 0 && len(models) >= max {
+		return models
+	}
+	return append(models, use)
+}
+
+// TemperatureApplied says whether the calls ran with the temperature asked for:
+// false when the generator cannot apply one or ignored one it was sent, true when
+// calls sent one and it was applied, nil when no call sent one to a generator
+// that could have applied it (the model's default served).
+func (u LeaseModelUse) TemperatureApplied() *bool {
+	var v bool
+	switch {
+	case u.SamplingUnsupported || u.TemperatureIgnored > 0:
+		v = false
+	case u.TemperatureSent > 0:
+		v = true
+	default:
+		return nil
+	}
+	return &v
 }
 
 // BudgetLeaseState holds the server-side mutable accounting state for a single BudgetLease.
@@ -98,6 +162,9 @@ type BudgetLeaseState struct {
 	// the person is told "the AI service is busy" rather than shown the provider's
 	// error — whatever the worker that made the call reported. Server-side only.
 	LastFault ProviderFault
+	// Models are the generators that served the lease's calls (ADR-0195 D8), in
+	// first-use order; one entry per generator and reported model.
+	Models []LeaseModelUse
 	// Binding is the execution identity the kernel attached at dispatch (session, run,
 	// step, agent). It is what lets a transport resolve an agent's opaque lease back to
 	// the session that owns it, instead of trusting the agent's own header. Written

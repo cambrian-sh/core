@@ -637,6 +637,7 @@ func kernelLeaseUsage(gw *subnetwork.SubstrateLLMGateway, tokenID string) (domai
 		CacheReadTokens:  ss.CacheReadTokensUsed,
 		CacheWriteTokens: ss.CacheWriteTokensUsed,
 		Estimated:        ss.UsageEstimated,
+		Models:           ss.Models,
 	}, true
 }
 
