@@ -620,3 +620,56 @@ def test_round_cap_profile_outside_the_lane_lane_cap_inside_it():
     agent.substrate = _Kernel(_fetches(4) + [("done", [])])
     with pytest.raises(ReActLoopError, match=r"budget \(2\) exceeded"):
         agent.think(AgentTask(text="read four pages", session_token_id="lease-step"))
+
+
+def test_profile_context_budget_is_the_agents_prompt_budget(tmp_path, monkeypatch):
+    """ENG-3547: context_budget_tokens on a profile becomes the context engine's budget
+    over the served env; the kernel's lane handoff still wins."""
+    from cambrian_agent_sdk.context_engine import ContextConfig
+
+    src = (_HERE / "profiles" / "researcher.yaml").read_text(encoding="utf-8")
+    path = tmp_path / "researcher.yaml"
+    path.write_text(src + "context_budget_tokens: 64000\n", encoding="utf-8")
+    agent = wa.build_agent(["w", "--profile", str(path), "--skills-dir", str(_SKILLS)])
+    assert agent.profile.context_budget_tokens == 64000
+    monkeypatch.setenv("CAMBRIAN_CONTEXT_BUDGET_TOKENS", "32000")
+    assert ContextConfig.resolve(agent, task=AgentTask(text="x")).budget_tokens == 64000
+    lane = AgentTask(text="x", context={"_context_budget_tokens": "48000"})
+    assert ContextConfig.resolve(agent, task=lane).budget_tokens == 48000
+
+    plain = wa.build_agent(["w", "--profile", "researcher"])
+    assert ContextConfig.resolve(plain, task=AgentTask(text="x")).budget_tokens == 32000
+
+
+class _BigKernel(_Kernel):
+    def execute_tool(self, name, args_json="", session_token_id="", timeout_ms=0, task_id=""):
+        self.executed.append(name)
+        return {"result_json": json.dumps({"hits": "h" * 2000})}
+
+
+def _budget_run(tmp_path, extra):
+    src = (_HERE / "profiles" / "researcher.yaml").read_text(encoding="utf-8")
+    path = tmp_path / "researcher.yaml"
+    path.write_text(src + extra, encoding="utf-8")
+    agent = wa.build_agent(["w", "--profile", str(path), "--skills-dir", str(_SKILLS)])
+    agent.context_config = dict(getattr(agent, "context_config", None) or {},
+                                tool_output_compact_chars=100,
+                                phase2_enabled=False)
+    kernel = _BigKernel([_call(_san("web_search"), {"query": f"q{i}"}) for i in range(5)]
+                        + [("", [{"id": "fa", "name": "final_answer",
+                                  "arguments": json.dumps({"answer": "found"})}])])
+    agent.substrate = kernel
+    # ~40k tokens of task: over the 32k default budget, under the profile's 64k.
+    agent.think(AgentTask(text="find it " + "background. " * 13000))
+    return kernel
+
+
+def test_profile_context_budget_reaches_the_loop(tmp_path, monkeypatch):
+    """Through the real loop: a prompt over the deployment's budget but under the
+    profile's is not compacted; without the profile field it is."""
+    monkeypatch.setenv("CAMBRIAN_CONTEXT_BUDGET_TOKENS", "32000")
+    marker = "compacted to keep the context within budget"
+    with_budget = _budget_run(tmp_path, "context_budget_tokens: 64000\n")
+    assert not any(marker in s for s in with_budget.systems)
+    without = _budget_run(tmp_path, "")
+    assert any(marker in s for s in without.systems)

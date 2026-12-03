@@ -31,3 +31,22 @@ func TestEffectiveContent_LaneWins(t *testing.T) {
 		t.Fatalf("AgentContext = %+v", e.AgentContext())
 	}
 }
+
+// ENG-3547: phase2_min_gain_pct is a percent (1..100, 0 = not set) and reaches the
+// handoff limits.
+func TestLaneContext_Phase2MinGainPct(t *testing.T) {
+	for _, bad := range []int{-1, 101} {
+		if errs := (LaneContextConfig{Phase2MinGainPct: bad}).validate(); len(errs) != 1 ||
+			!strings.Contains(errs[0], "phase2_min_gain_pct") {
+			t.Fatalf("phase2_min_gain_pct %d: %v", bad, errs)
+		}
+	}
+	e := ExecutionConfig{}
+	e.Lane.Context = LaneContextConfig{Phase2MinGainPct: 40}
+	if errs := e.Lane.Context.validate(); len(errs) != 0 {
+		t.Fatalf("40 is valid: %v", errs)
+	}
+	if got := e.AgentContext().Phase2MinGainPct; got != 40 {
+		t.Fatalf("AgentContext().Phase2MinGainPct = %d, want 40", got)
+	}
+}

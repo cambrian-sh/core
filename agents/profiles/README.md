@@ -54,6 +54,7 @@ equal `name`.
 | `model` | no | Model preference: a generator id from `configs/providers.json`, or `role:<planner\|verifier\|router\|memory\|facts>` (the generator assigned to that role, resolved per call). The kernel puts it first on the agent's model chain; an unknown or unhealthy id falls back to the step allocation and the default, with a boot WARN (`resolved=false`). |
 | `max_tool_rounds` | no | Cap on tool rounds per task, 1..64. Default: the SDK's. It holds on every task except one the single-agent lane dispatched to this agent as its main agent: there the lane's runaway cap (`execution.lane.single_agent.max_tool_rounds`, default 500, stamped on the task) replaces it. A step the agent fills for a workflow, a review or a plan step keeps the profile's cap. |
 | `max_tokens` | no | Generation cap per turn, 256..131072. Default: the SDK's (4096). |
+| `context_budget_tokens` | no | The agent's whole-prompt budget for its context engine (SDK `ContextConfig.budget_tokens`), 4000..1000000. Default: the deployment's `execution.content.worker_prompt_budget_tokens`. Set it for an agent whose working floor (system tier, a pinned skill, its protected recent turns, the task) is above that budget: under it every round starts over budget and compaction runs without end (ENG-3547). `worker_agent.py` applies it as the agent's own `context_config`, so a kernel-stamped `execution.lane.context.budget_tokens` still wins. |
 | `version` | no | `MAJOR.MINOR.PATCH`, default `1.0.0`. Becomes the manifest version. |
 | `examples` | no | Up to 5 example tasks (one line each, at most 300 characters, no duplicates), ADR-0139 C2. Carried on the manifest and published on the agent's A2A card skills (`internal/agentcard`). |
 | `streams_output` | no | `true` or `false` (default `false`). `true` declares that the agent pushes its own live step output over the agent-plane `EmitStepOutput` RPC (an adapter around an agent that calls its own model), so the kernel stops forwarding gateway deltas for its steps and one step never streams twice (ADR-0139 amendment 2026-11-06). Carried on the manifest and on the A2A card's Cambrian extension. A profile run by `worker_agent.py` generates through the kernel and leaves it unset. |
@@ -147,7 +148,7 @@ and the skill's procedure would break at that step.
   profile agent.
 - Agent id: `--agent-id`, then `$CAMBRIAN_AGENT_ID` (both set by the kernel), then `name`.
 - An invalid profile exits with status 2 at boot, before serving.
-- Role, `max_tool_rounds` and `max_tokens` come from the profile.
+- Role, `max_tool_rounds`, `max_tokens` and `context_budget_tokens` come from the profile.
 - Skills: the skill menu is exactly the profile's skills, as Tier-1 index lines served by
   the kernel (`ListSkills` with `x-skill-names`). A body loads on demand with `use_skill` and
   stays pinned for the run (ADR-0139 D3, Phase 0). A skill outside the profile cannot be loaded.

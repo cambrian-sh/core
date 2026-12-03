@@ -80,6 +80,7 @@ const (
 	HandoffKeyContextToolOutputCompactChars = "_context_tool_output_compact_chars"
 	HandoffKeyContextProtectTail            = "_context_protect_tail"
 	HandoffKeyContextKeepRecentToolResults  = "_context_keep_recent_tool_results"
+	HandoffKeyContextPhase2MinGainPct       = "_context_phase2_min_gain_pct"
 )
 
 // AgentContextLimits are the context-engine settings execution.lane.context sets.
@@ -91,6 +92,7 @@ type AgentContextLimits struct {
 	ToolOutputCompactChars int
 	ProtectTail            int
 	KeepRecentToolResults  int
+	Phase2MinGainPct       int
 }
 
 // IsZero reports whether no setting is set.
@@ -107,6 +109,7 @@ func (l AgentContextLimits) Stamp(ctx map[string]string) {
 		HandoffKeyContextToolOutputCompactChars: l.ToolOutputCompactChars,
 		HandoffKeyContextProtectTail:            l.ProtectTail,
 		HandoffKeyContextKeepRecentToolResults:  l.KeepRecentToolResults,
+		HandoffKeyContextPhase2MinGainPct:       l.Phase2MinGainPct,
 	} {
 		if v > 0 {
 			ctx[k] = strconv.Itoa(v)

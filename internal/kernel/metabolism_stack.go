@@ -163,7 +163,8 @@ func NewMetabolismStack(
 			"budget_tokens", transport.ContextLimits.BudgetTokens,
 			"tool_output_compact_chars", transport.ContextLimits.ToolOutputCompactChars,
 			"protect_tail", transport.ContextLimits.ProtectTail,
-			"keep_recent_tool_results", transport.ContextLimits.KeepRecentToolResults)
+			"keep_recent_tool_results", transport.ContextLimits.KeepRecentToolResults,
+			"phase2_min_gain_pct", transport.ContextLimits.Phase2MinGainPct)
 	}
 
 	// ADR-0195 D8 (amendment 1): the options the lease's generators cannot apply

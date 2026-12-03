@@ -19,7 +19,8 @@ only: the kernel's deny-by-default agent environment does not pass ``CAMBRIAN_*`
 What it does with the profile:
 
 - **Role and limits.** ``role`` is the prompt's <Role>; ``max_tool_rounds`` and
-  ``max_tokens`` bound the ReAct loop.
+  ``max_tokens`` bound the ReAct loop; ``context_budget_tokens`` is the context
+  engine's prompt budget (below a kernel-stamped execution.lane.context budget).
 - **Skills.** The skill menu is the agent's effective skill set: the profile's skills
   plus the skills an operator granted this agent id (decisions/skill-access-grants.md),
   as Tier-1 index lines served and ENFORCED by the kernel. A body loads on demand
@@ -253,6 +254,14 @@ class WorkerAgent(PlannerDelegation, CognitiveAgent):
         self.role = profile.role
         if profile.max_tokens is not None:
             self.max_tokens = profile.max_tokens
+        # ENG-3547: a profile whose working floor is above the deployment's worker
+        # prompt budget sets its own (context_budget_tokens). It is the agent's
+        # context_config, so it beats the served env (execution.content) and loses to
+        # the kernel's handoff (execution.lane.context.budget_tokens), as
+        # ContextConfig.resolve orders them.
+        budget = getattr(profile, "context_budget_tokens", None)
+        if budget is not None:
+            self.context_config = {"budget_tokens": budget}
         self._substrate = None
 
     # The substrate is wrapped on assignment, whoever assigns it (``_bind_clients`` at

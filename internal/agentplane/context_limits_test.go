@@ -41,7 +41,7 @@ func TestCallAgent_StampsContextLimitsOnTheHandoff(t *testing.T) {
 
 	d := &dedicatedDialer{lis: lis}
 	a := New(d)
-	a.ContextLimits = domain.AgentContextLimits{BudgetTokens: 48000, ProtectTail: 5}
+	a.ContextLimits = domain.AgentContextLimits{BudgetTokens: 48000, ProtectTail: 5, Phase2MinGainPct: 30}
 	in := &domain.Handoff{
 		Payload: &domain.Payload{Data: []byte("hi")},
 		Context: map[string]string{"task_id": "task-0", domain.HandoffKeyContextBudgetTokens: "1"},
@@ -55,6 +55,9 @@ func TestCallAgent_StampsContextLimitsOnTheHandoff(t *testing.T) {
 	agent.mu.Unlock()
 	if got[domain.HandoffKeyContextBudgetTokens] != "48000" || got[domain.HandoffKeyContextProtectTail] != "5" {
 		t.Fatalf("agent received %v, want the lane's budget_tokens and protect_tail", got)
+	}
+	if got[domain.HandoffKeyContextPhase2MinGainPct] != "30" {
+		t.Fatalf("agent received %v, want the lane's phase2_min_gain_pct (ENG-3547)", got)
 	}
 	if _, has := got[domain.HandoffKeyContextKeepRecentToolResults]; has {
 		t.Errorf("an unset key was stamped: %v", got)

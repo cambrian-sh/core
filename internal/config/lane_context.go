@@ -7,7 +7,9 @@ import "github.com/cambrian-sh/core/domain"
 // context-engine settings of every agent the kernel spawns, carried to the agent
 // on its handoff (domain.AgentContextLimits). Before this block an operator could
 // not tune them for a profile agent: procenv strips every CAMBRIAN_* name from a
-// spawned agent's inherited environment and a profile has no context field.
+// spawned agent's inherited environment and a profile had no context field. A
+// profile may now set its own context_budget_tokens (ENG-3547, agentprofile),
+// which the runtime applies below this block's budget_tokens.
 //
 // ONE precedence, documented once: a key set here (> 0) WINS — it overrides
 // execution.content's value of the same setting everywhere the kernel uses it
@@ -33,14 +35,22 @@ type LaneContextConfig struct {
 	// execution.content.keep_recent_tool_results. 0 here means "not set" — turn
 	// the trigger off with execution.content.keep_recent_tool_results: 0.
 	KeepRecentToolResults int `json:"keep_recent_tool_results,omitempty"`
+	// Phase2MinGainPct: the context engine's phase 2 (one summariser model call)
+	// runs only when the summary brings the prompt under budget or frees at least
+	// this percent of the budget (SDK default 25; ENG-3547). 1..100; 0 = not set.
+	Phase2MinGainPct int `json:"phase2_min_gain_pct,omitempty"`
 }
 
 // validate checks execution.lane.context.
 func (c LaneContextConfig) validate() []string {
+	var errs []string
 	if c.BudgetTokens < 0 || c.ToolOutputCompactChars < 0 || c.ProtectTail < 0 || c.KeepRecentToolResults < 0 {
-		return []string{"execution.lane.context.budget_tokens, tool_output_compact_chars, protect_tail and keep_recent_tool_results must be >= 0 (0 = not set)"}
+		errs = append(errs, "execution.lane.context.budget_tokens, tool_output_compact_chars, protect_tail and keep_recent_tool_results must be >= 0 (0 = not set)")
 	}
-	return nil
+	if c.Phase2MinGainPct < 0 || c.Phase2MinGainPct > 100 {
+		errs = append(errs, "execution.lane.context.phase2_min_gain_pct must be 1..100 (0 = not set)")
+	}
+	return errs
 }
 
 // EffectiveContent is execution.content with execution.lane.context's overrides
@@ -68,5 +78,6 @@ func (c ExecutionConfig) AgentContext() domain.AgentContextLimits {
 		ToolOutputCompactChars: l.ToolOutputCompactChars,
 		ProtectTail:            l.ProtectTail,
 		KeepRecentToolResults:  l.KeepRecentToolResults,
+		Phase2MinGainPct:       l.Phase2MinGainPct,
 	}
 }

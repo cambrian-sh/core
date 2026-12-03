@@ -48,7 +48,7 @@ var ModelRoles = []string{"planner", "verifier", "router", "memory", "facts"}
 var Fields = []string{
 	"name", "description", "capabilities", "skills", "tools", "model", "trust_tier",
 	"max_tool_rounds", "max_tokens", "role", "version", "examples", "streams_output",
-	"sandbox_paths", "python_packages",
+	"sandbox_paths", "python_packages", "context_budget_tokens",
 }
 
 // Required are the keys a profile must set.
@@ -58,6 +58,9 @@ var Required = []string{"name", "description", "capabilities", "skills", "tools"
 var (
 	MaxToolRoundsBounds = [2]int64{1, 64}
 	MaxTokensBounds     = [2]int64{256, 131072}
+	// ContextBudgetBounds bounds context_budget_tokens, the agent's whole-prompt
+	// budget (SDK ContextConfig.budget_tokens; ENG-3547).
+	ContextBudgetBounds = [2]int64{4000, 1000000}
 )
 
 // Example-task bounds (ADR-0139 C2: "3-5 example tasks"). Optional; when set,
@@ -102,7 +105,15 @@ type Profile struct {
 	Model         string   `json:"model"`
 	MaxToolRounds *int64   `json:"max_tool_rounds"`
 	MaxTokens     *int64   `json:"max_tokens"`
-	Version       string   `json:"version"`
+	// ContextBudgetTokens is the agent's whole-prompt budget for its context
+	// engine (SDK ContextConfig.budget_tokens), for an agent whose working floor
+	// (pinned skill, protected turns, task) is above the deployment's
+	// execution.content.worker_prompt_budget_tokens: under it every round started
+	// over budget and compaction ran without end (ENG-3547). The runtime applies
+	// it as the agent's own context_config, so execution.lane.context.budget_tokens
+	// still wins when an operator sets it. Optional; nil = the deployment's.
+	ContextBudgetTokens *int64 `json:"context_budget_tokens"`
+	Version             string `json:"version"`
 	// Examples are example tasks the agent is for; the A2A card publishes them
 	// on its skills (internal/agentcard). nil when the profile sets none.
 	Examples []string `json:"examples"`
@@ -296,6 +307,9 @@ func Parse(text string, opt Options) (Profile, error) {
 		return Profile{}, err
 	}
 	if p.MaxTokens, err = intField(data, "max_tokens", MaxTokensBounds); err != nil {
+		return Profile{}, err
+	}
+	if p.ContextBudgetTokens, err = intField(data, "context_budget_tokens", ContextBudgetBounds); err != nil {
 		return Profile{}, err
 	}
 
