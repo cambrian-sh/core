@@ -90,7 +90,18 @@ type FinalAnswerVerdict struct {
 	Refusal string
 	// Check names the check that refused (logs, the response metadata).
 	Check string
+	// Answer, on an accepting verdict, is the answer the caller receives in
+	// place of the agent's text: the check composed it itself, for example
+	// from the answer's structured claims and the platform's own records
+	// (ADR-0195 D6), so no sentence of it is the agent's. "" keeps the agent's
+	// text. Ignored on a refusal. The kernel delivers it without reading it.
+	Answer string
 }
+
+// HandoffKeyAnswerComposed marks a response whose answer a final-answer check
+// composed (FinalAnswerVerdict.Answer): "true". The agent's own text is not
+// delivered.
+const HandoffKeyAnswerComposed = "_answer_composed"
 
 // Refused reports whether the answer was refused.
 func (v FinalAnswerVerdict) Refused() bool { return strings.TrimSpace(v.Refusal) != "" }
@@ -123,7 +134,7 @@ func (cs FinalAnswerChecks) Name() string {
 // is told every reason in one refusal. A check's error is turned into a
 // refusal naming it, never skipped (fail closed).
 func (cs FinalAnswerChecks) CheckFinalAnswer(ctx context.Context, a FinalAnswer) (FinalAnswerVerdict, error) {
-	var refusals, names []string
+	var refusals, names, composed []string
 	for _, c := range cs {
 		if c == nil {
 			continue
@@ -136,10 +147,14 @@ func (cs FinalAnswerChecks) CheckFinalAnswer(ctx context.Context, a FinalAnswer)
 		if v.Refused() {
 			refusals = append(refusals, strings.TrimSpace(v.Refusal))
 			names = append(names, c.Name())
+		} else if s := strings.TrimSpace(v.Answer); s != "" {
+			composed = append(composed, s)
 		}
 	}
 	if len(refusals) == 0 {
-		return FinalAnswerVerdict{}, nil
+		// Composed answers of several accepting checks are joined in check
+		// order; with none the agent's text stands.
+		return FinalAnswerVerdict{Answer: strings.Join(composed, "\n\n")}, nil
 	}
 	return FinalAnswerVerdict{Refusal: strings.Join(refusals, "\n\n"), Check: strings.Join(names, "+")}, nil
 }

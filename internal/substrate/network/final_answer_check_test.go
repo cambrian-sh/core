@@ -233,3 +233,39 @@ func TestSingleAgentLane_TheCheckSeesTheAnswersClaimsAndRequest(t *testing.T) {
 		t.Fatalf("request facts: %q %q", a.Origin, a.Request)
 	}
 }
+
+// composeCheck accepts an answer that carries claims and composes the answer
+// itself from them, ignoring the agent's text (ADR-0195 D6).
+type composeCheck struct{}
+
+func (composeCheck) Name() string { return "compose" }
+
+func (composeCheck) CheckFinalAnswer(_ context.Context, a domain.FinalAnswer) (domain.FinalAnswerVerdict, error) {
+	if len(a.Claims) == 0 {
+		return domain.FinalAnswerVerdict{Refusal: "give your answer as structured claims"}, nil
+	}
+	return domain.FinalAnswerVerdict{Answer: "Composed by the platform from " + string(a.Claims)}, nil
+}
+
+// An accepted answer a check composed reaches the caller in place of the
+// agent's text, marked as composed; an answer without claims is refused first.
+func TestSingleAgentLane_ComposedAnswerReplacesTheAgentsText(t *testing.T) {
+	t.Parallel()
+	second := textReply("tool wear probably caused about half the drop")
+	second.Context = map[string]string{domain.HandoffKeyAnswerClaims: `[{"kind":"finding","study":"s1"}]`}
+	agent := &scriptedAgent{replies: []*domain.Handoff{textReply("tool wear caused it"), second}}
+	out := runLane(t, laneServer(agent, composeCheck{}, 0))
+	got := string(out.Payload.Data)
+	if got != `Composed by the platform from [{"kind":"finding","study":"s1"}]` {
+		t.Fatalf("answer = %q, want the composed text", got)
+	}
+	if strings.Contains(got, "probably") {
+		t.Fatal("the agent's free text reached the caller")
+	}
+	if out.Metadata[domain.HandoffKeyAnswerComposed] != "true" {
+		t.Errorf("the response is not marked composed: metadata %v", out.Metadata)
+	}
+	if len(agent.got) != 2 {
+		t.Fatalf("dispatches = %d, want 2 (the claim-less answer refused first)", len(agent.got))
+	}
+}

@@ -54,6 +54,11 @@ func (s *TurnService) enforceAnswer(turnCtx context.Context, convID string, h *d
 			if round > 0 {
 				slog.Info("chat: reply accepted after the answer check's refusal", "conversation", convID, "rounds", round)
 			}
+			// A check may compose the reply itself (ADR-0195 D6): the person
+			// gets the composed text, not the agent's.
+			if composed := strings.TrimSpace(v.Answer); composed != "" {
+				return composed
+			}
 			return reply
 		}
 		slog.Warn("chat: reply refused", "event", "final_answer_refused", "conversation", convID, "check", v.Check, "round", round)

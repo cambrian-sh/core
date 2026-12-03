@@ -156,3 +156,25 @@ func TestTurn_TheCheckSeesTheReplysClaimsAndRequest(t *testing.T) {
 		t.Fatalf("the check saw %+v", a)
 	}
 }
+
+// composer accepts every reply and composes the answer itself (ADR-0195 D6).
+type composer struct{}
+
+func (composer) Name() string { return "compose" }
+
+func (composer) CheckFinalAnswer(context.Context, domain.FinalAnswer) (domain.FinalAnswerVerdict, error) {
+	return domain.FinalAnswerVerdict{Answer: "Study s1 reported: the platform's sentence."}, nil
+}
+
+// A reply a check composed reaches the person in place of the agent's text.
+func TestTurn_ComposedReplyReplacesTheAgentsText(t *testing.T) {
+	pool := &seqPool{replies: []string{"worn tips probably explain most of it"}}
+	svc, _ := checkedTurns(t, pool, composer{}, 4)
+	got, err := svc.Turn(context.Background(), TurnRequest{ConversationID: "c1", Text: "why did yield drop?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Content != "Study s1 reported: the platform's sentence." {
+		t.Fatalf("reply = %q, want the composed text", got.Content)
+	}
+}

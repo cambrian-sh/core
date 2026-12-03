@@ -68,7 +68,7 @@ func (s *Server) enforceFinalAnswer(ctx, callCtx context.Context, agentID string
 				slog.Info("single-agent lane: final answer accepted after the answer check's refusal", "run", facts.RunID,
 					"agent", agentID, "rounds", round)
 			}
-			return resp, nil
+			return composedAnswer(resp, v), nil
 		}
 		slog.Warn("single-agent lane: final answer refused", "event", "final_answer_refused", "run", facts.RunID,
 			"session", facts.SessionID, "agent", agentID, "check", v.Check, "round", round)
@@ -140,6 +140,29 @@ func answerRetryHandoff(handoff *domain.Handoff, draft, refusal string, round in
 	}
 	return &domain.Handoff{FromAgent: handoff.FromAgent, ToAgent: handoff.ToAgent, Context: ctx,
 		Payload: &domain.Payload{Type: "task", Data: []byte(b.String())}}
+}
+
+// composedAnswer is the accepted response: the agent's own when no check
+// composed the answer, else a copy carrying the composed text in its place
+// (domain.FinalAnswerVerdict.Answer, ADR-0195 D6) and marked
+// HandoffKeyAnswerComposed. The agent's text is not delivered.
+func composedAnswer(resp *domain.Handoff, v domain.FinalAnswerVerdict) *domain.Handoff {
+	text := strings.TrimSpace(v.Answer)
+	if text == "" || resp == nil {
+		return resp
+	}
+	ctx := make(map[string]string, len(resp.Context)+1)
+	for k, val := range resp.Context {
+		ctx[k] = val
+	}
+	ctx[domain.HandoffKeyAnswerComposed] = "true"
+	payload := &domain.Payload{Type: "text"}
+	if resp.Payload != nil {
+		p := *resp.Payload
+		payload = &p
+	}
+	payload.Data = []byte(text)
+	return &domain.Handoff{FromAgent: resp.FromAgent, ToAgent: resp.ToAgent, Context: ctx, Payload: payload}
 }
 
 // refusedAnswer is the response of a run whose answer was still refused when
