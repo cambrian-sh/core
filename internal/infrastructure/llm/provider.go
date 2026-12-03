@@ -65,6 +65,10 @@ type Provider struct {
 	// per-call-site wrapping to forget (ADR-0042 + ADR-0019).
 	traceWrapper func(gen domain.Generator, subsystem string) domain.Generator
 
+	// replay records every model call's output, or serves recorded outputs
+	// instead of calling the model (replay_layer.go). Nil = off.
+	replay *RecordReplay
+
 	// runTracer records every call's full request and response as a JSONL span
 	// (ADR-0145 D10, run_trace_layer.go). Nil = off (execution.trace.enabled); the
 	// layer then logs each call's model and settings only.
@@ -302,6 +306,13 @@ func (p *Provider) decorate(entry GeneratorEntry, tracePurpose, meterPurpose str
 	// Health-recording (inner) so the breaker sees outcomes; tracing (outer) so
 	// every call is observed by purpose. Tracing is a no-op when unset.
 	gen := newHealthGenerator(id, client, p.breaker)
+	// ADR-0195 D8 item 3 (ENG-3423): record or replay the model's outputs right
+	// outside the health layer, so a replayed call never reaches the endpoint or
+	// the breaker, and every layer outside it runs on the replayed reply as on a
+	// live one. Off unless execution.llm.replay.mode is record or replay.
+	if p.replay != nil {
+		gen = p.replay.wrap(gen, id, entry.Model, tracePurpose)
+	}
 	// ADR-0145 D10: the run trace sits inside the schema-repair layer, so each
 	// attempt is its own span with exactly what the model was sent. Installed
 	// with the trace off too: it then records each call's model and settings as

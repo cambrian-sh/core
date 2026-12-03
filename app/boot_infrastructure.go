@@ -148,10 +148,24 @@ func (b *kernelBuild) buildInfrastructure() error {
 	if names := hookChain.Names(); len(names) > 0 {
 		slog.Info("ADR-0139 D11: lifecycle hooks installed", "hooks", names)
 	}
+	// ADR-0195 D8 item 3 (ENG-3423): record or replay model outputs
+	// (execution.llm.replay, default off). Built before the Provider so every
+	// generator it assembles carries the layer from the first call.
+	recordReplay, err := llm.NewRecordReplay(cfg.Execution.LLM.Replay.Active(), cfg.Execution.LLM.Replay.Dir, slog.Default())
+	if err != nil {
+		storeHandle.Close()
+		return fmt.Errorf("execution.llm.replay: %w", err)
+	}
+	if recordReplay != nil {
+		// Loud: a replaying kernel never calls the model, a recording one writes
+		// every prompt and reply to disk.
+		slog.Warn("llm replay: on", "mode", recordReplay.Mode(), "dir", cfg.Execution.LLM.Replay.Dir)
+	}
 	// The final-answer tool/arg name the native tool lane's deliverable, which the
 	// post_model hooks see and may rewrite (T-20261106-post-model-hooks-never-see-
 	// native-tool-call) — the same keys the live step-output stream extracts.
 	llmProvider, err := llm.NewProvider(cfg.LLMProvider, slog.Default(), llm.WithHooks(hookChain),
+		llm.WithRecordReplay(recordReplay),
 		llm.WithFinalAnswer(cfg.Execution.StepOutput.FinalAnswerToolName(), cfg.Execution.StepOutput.FinalAnswerArgName()),
 		// The control-verb arguments post_model hooks guard besides the deliverable
 		// (execution.hooks.guarded_arguments; T-20261106-post-model-hooks-do-not-guard-control-verb).

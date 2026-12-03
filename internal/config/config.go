@@ -2337,6 +2337,10 @@ type LLMConfig struct {
 
 	// RETIRED in schema v3 (owner decision 2026-11-14, ENG-1502):
 	// llm_gateway_retry_backoff_ms had no reader (retiredConfigKeys).
+
+	// Replay records every model call's output or replays recorded outputs
+	// (llm_replay.go, ENG-3423). Default off.
+	Replay LLMReplayConfig `json:"replay"`
 }
 
 type ExecutionConfig struct {
@@ -5096,6 +5100,7 @@ func (c *ExecutionConfig) Validate() *ConfigError {
 		errs = append(errs, fmt.Sprintf("execution.plan.ask_back_other_paths %q must be proceed or report", c.Plan.AskBackOtherPaths))
 	}
 	errs = append(errs, c.Trace.validate()...)
+	errs = append(errs, c.LLM.Replay.validate()...)
 	if c.Facts.CardinalityMinVotes < 0 {
 		errs = append(errs, "facts.cardinality_min_votes must be >= 0 (0 = the default 3)")
 	}

@@ -504,7 +504,8 @@ func classifyForFallback(ctx context.Context, err error) fallbackClass {
 	}
 	if errors.Is(err, domain.ErrSchemaValidation) || errors.Is(err, domain.ErrUnsupported) || errors.Is(err, domain.ErrContextOverflow) ||
 		errors.Is(err, domain.ErrProviderAuth) ||
-		errors.Is(err, ErrSpendCeiling) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		errors.Is(err, ErrSpendCeiling) || errors.Is(err, ErrReplayMiss) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return noFallback
 	}
 	var pe *ProviderError
