@@ -566,6 +566,37 @@ func TestHub_AsyncItemRunsHandlerOnApproval(t *testing.T) {
 	}
 }
 
+// ENG-3534: a kind's handler runs only on approval, so an async requester
+// reads how its item ended with Latest: nothing before the raise, the
+// pending item after it, and the denial once the person declines.
+func TestHub_LatestReadsHowAnAsyncItemEnded(t *testing.T) {
+	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}})
+	ran := false
+	h.HandleKind(ApprovalKindAccountConfirm, func(context.Context, ApprovalItem) error { ran = true; return nil })
+	req := ApprovalRequest{Kind: ApprovalKindAccountConfirm, ToolName: "gmail", Object: "alice@example.com", Beneficiary: hubAlice}
+	if _, ok, err := h.Latest(context.Background(), req); err != nil || ok {
+		t.Fatalf("nothing raised yet: %v %v", ok, err)
+	}
+	it, err := h.Raise(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := h.Latest(context.Background(), req); err != nil || !ok || got.ID != it.ID || got.State != ApprovalPending {
+		t.Fatalf("latest %+v %v %v", got, ok, err)
+	}
+	if _, err := h.Answer(context.Background(), it.ID, ApprovalAnswer{Approved: false, By: Approver{Principal: hubAlice}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := h.Latest(context.Background(), req); err != nil || !ok || got.ID != it.ID || got.State != ApprovalDenied || ran {
+		t.Fatalf("latest after the denial %+v %v %v (handler ran %v)", got, ok, err, ran)
+	}
+	other := req
+	other.Object = "bob@example.com"
+	if _, ok, _ := h.Latest(context.Background(), other); ok {
+		t.Fatal("another request's item was returned")
+	}
+}
+
 func TestHub_ChooseMachineValidatesChoice(t *testing.T) {
 	h := NewAddressedHub(AddressedHubConfig{People: AllPeopleActive{}})
 	it, _ := h.Raise(context.Background(), ApprovalRequest{Kind: ApprovalKindChooseMachine, ToolName: "read_file",

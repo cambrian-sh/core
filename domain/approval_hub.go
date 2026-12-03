@@ -591,6 +591,39 @@ func (h *AddressedHub) Raise(ctx context.Context, req ApprovalRequest) (Approval
 	return it, err
 }
 
+// routedItem is req's item with its route, resource, scope and natural key,
+// as a raise of req keys it.
+func (h *AddressedHub) routedItem(ctx context.Context, req ApprovalRequest) (ApprovalItem, ApprovalRoute, error) {
+	it := itemFromRequest(req)
+	route, err := h.Policy().Route(ctx, it)
+	if err != nil {
+		return it, route, fmt.Errorf("approvals: route: %w", err)
+	}
+	it.ActionClass = route.ActionClass
+	it.Rules = route.Rules
+	if it.Resource == "" {
+		it.Resource = defaultResource(it)
+	}
+	if it.Scope == "" {
+		it.Scope = defaultScope(it)
+	}
+	it.NaturalKey = naturalKey(it)
+	return it, route, nil
+}
+
+// Latest returns the latest item raised for req: the one a Raise of the same
+// request joins or follows, found by its natural key; ok is false when none
+// was raised. An async requester reads how its item ended with it, since a
+// kind's handler runs only on approval (ENG-3534: a declined or expired
+// formulation confirmation).
+func (h *AddressedHub) Latest(ctx context.Context, req ApprovalRequest) (ApprovalItem, bool, error) {
+	it, _, err := h.routedItem(ctx, req)
+	if err != nil {
+		return ApprovalItem{}, false, err
+	}
+	return h.store.LatestByKey(ctx, it.NaturalKey)
+}
+
 func (h *AddressedHub) windowFor(req ApprovalRequest) time.Duration {
 	if req.Timeout > 0 {
 		return req.Timeout
@@ -604,19 +637,16 @@ func (h *AddressedHub) windowFor(req ApprovalRequest) time.Duration {
 
 // raise does everything up to blocking. done=true means dec is final.
 func (h *AddressedHub) raise(ctx context.Context, req ApprovalRequest, async bool) (ApprovalItem, ApprovalDecision, bool, error) {
-	it := itemFromRequest(req)
+	it, route, err := h.routedItem(ctx, req)
+	if err != nil {
+		return it, ApprovalDecision{}, true, err
+	}
 	it.Async = async
 	// The intent rides only on an item that is persisted PENDING for a blocking
 	// requester (below): a standing-approved, fail-closed or async item has no
 	// requester to outlive, so nothing would ever carry it out or clear it.
 	intent := it.Intent
 	it.Intent = nil
-	route, err := h.Policy().Route(ctx, it)
-	if err != nil {
-		return it, ApprovalDecision{}, true, fmt.Errorf("approvals: route: %w", err)
-	}
-	it.ActionClass = route.ActionClass
-	it.Rules = route.Rules
 	if it.Binding != nil {
 		if err := it.Binding.Validate(); err != nil {
 			return it, ApprovalDecision{}, true, fmt.Errorf("approvals: %w", err)
@@ -635,13 +665,6 @@ func (h *AddressedHub) raise(ctx context.Context, req ApprovalRequest, async boo
 	}
 	it.AllowStanding = route.AllowStanding
 	it.NeverSelf = route.NeverSelf
-	if it.Resource == "" {
-		it.Resource = defaultResource(it)
-	}
-	if it.Scope == "" {
-		it.Scope = defaultScope(it)
-	}
-	it.NaturalKey = naturalKey(it)
 	now := h.now()
 	it.RaisedAt = now
 	window := h.windowFor(req)
