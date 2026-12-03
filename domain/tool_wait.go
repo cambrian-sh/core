@@ -48,3 +48,14 @@ func ToolWaitFromContext(ctx context.Context) (ToolWait, bool) {
 	}
 	return w, true
 }
+
+// ToolWaitSpent reports whether the call had a wait budget and it has run
+// out: the run's time to wait is over and only its time to answer is left.
+// It tells that apart from a call that never had a budget (a plan step, a
+// subtask), whose tools must not block but whose run has not ended
+// (ENG-3550: a study tool that cannot wait any more hands over to the
+// platform's ending instead of saying "read it again later").
+func ToolWaitSpent(ctx context.Context) bool {
+	w, ok := ctx.Value(toolWaitKey{}).(ToolWait)
+	return ok && !w.Until.IsZero() && !time.Now().Before(w.Until)
+}
