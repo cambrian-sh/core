@@ -50,6 +50,10 @@ type AgentSandbox struct {
 	kernelState  []string
 	runtimeRead  []string
 	modelCache   string
+	// traceDir is the kernel's run-trace directory (execution.trace.dir) when
+	// the run trace is on, else "": where an exited instance's scratch traces
+	// are collected (agent_traces.go).
+	traceDir string
 
 	// owner is this kernel's claim on the work root (agent_workroot.go,
 	// ENG-2088): set by OwnWorkRoot at boot; nil ⇒ launches claim nothing.
@@ -79,6 +83,10 @@ type AgentSandboxOptions struct {
 	// to every instance at its own path, writable for first-party and system
 	// agents, read-only for third-party. "" ⇒ none.
 	ModelCache string
+	// TraceDir is the kernel's run-trace directory when execution.trace is on,
+	// "" when off. A sandboxed instance then traces into its own scratch and the
+	// kernel collects the files at exit (agent_traces.go).
+	TraceDir string
 	// FirstPartyLimits / ThirdPartyLimits are each tier's process, task and
 	// scratch limits (execution.agents.sandbox.<tier>.max_processes,
 	// max_tasks, scratch_mb; ENG-2112). The memory cap travels per launch
@@ -137,7 +145,7 @@ func NewAgentSandbox(o AgentSandboxOptions) *AgentSandbox {
 				ScratchMB: o.ThirdPartyLimits.ScratchMB},
 		},
 		WorkRoot:     workRoot,
-		WorkdirEnv:   agentWorkdirEnv(goruntime.GOOS),
+		WorkdirEnv:   agentWorkdirEnv(goruntime.GOOS, o.TraceDir != ""),
 		BwrapPath:    o.BwrapPath,
 		DockerPath:   o.DockerPath,
 		CgroupParent: o.CgroupParent,
@@ -150,7 +158,20 @@ func NewAgentSandbox(o AgentSandboxOptions) *AgentSandbox {
 		allowlistCap: expandAll(o.AllowlistCap), kernelState: state,
 		runtimeRead: dedupePaths(o.RuntimeReadPaths),
 		modelCache:  o.ModelCache,
+		traceDir:    absTraceDir(o.TraceDir),
 	}
+}
+
+// absTraceDir anchors the run-trace directory as the kernel's run tracer opens
+// it (relative to the kernel's working directory); "" stays "".
+func absTraceDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
 }
 
 // modelCacheBind is the shared model cache as this agent is shown it (ADR-0157
@@ -169,7 +190,10 @@ func (s *AgentSandbox) modelCacheBind(def *domain.AgentDefinition) (sandbox.Bind
 // agentWorkdirEnv is the environment every sandboxed agent instance gets
 // pointed into its private scratch directory: TEMP/TMP/TMPDIR and HOME, and
 // CAMBRIAN_AGENT_OUT, the instance's out/ folder (ADR-0157 D5.1) whose files
-// the kernel collects into the run ledger when it exits.
+// the kernel collects into the run ledger when it exits. With the run trace on
+// (trace), CAMBRIAN_TRACE_DIR too: the instance's trace/ folder, which the
+// kernel copies into its run-trace directory when it exits (agent_traces.go) —
+// the kernel's own directory is outside the sandbox.
 //
 // On Windows the user profile is named by USERPROFILE, APPDATA and
 // LOCALAPPDATA, not HOME: Python's Path.home() / os.path.expanduser read
@@ -179,9 +203,12 @@ func (s *AgentSandbox) modelCacheBind(def *domain.AgentDefinition) (sandbox.Bind
 // the ADR-0157 S7 live run: the SDK's host_facts() raised PermissionError on
 // C:\Users\<user> and failed every chat turn). So the profile moves into the
 // scratch too, as HOME does on Unix.
-func agentWorkdirEnv(goos string) map[string]string {
+func agentWorkdirEnv(goos string, trace bool) map[string]string {
 	env := map[string]string{"TEMP": "tmp", "TMP": "tmp", "TMPDIR": "tmp", "HOME": "home",
 		AgentOutEnv: AgentOutDir}
+	if trace {
+		env[AgentTraceEnv] = AgentTraceDir
+	}
 	if goos == "windows" {
 		env["USERPROFILE"] = "home"
 		env["APPDATA"] = "home/AppData/Roaming"
@@ -613,6 +640,7 @@ func (im *InstanceManager) startSandboxed(ctx context.Context, def *domain.Agent
 	im.mu.Unlock()
 	collectCtx := context.WithoutCancel(ctx) // outlives the boot request (AGENTS.md §2.7)
 	agentID, instanceID := def.ID, inst.ID
+	launchSB := im.containment.Sandbox
 	cleanup := func() {
 		_ = l.Kill() // normally already exited; the collection must see no writer
 		// ENG-2112: a limit the sandbox killed the instance over (scratch
@@ -631,6 +659,7 @@ func (im *InstanceManager) startSandboxed(ctx context.Context, def *domain.Agent
 				"agent", agentID, "instance", instanceID, "dir", l.Workdir(), "err", err)
 		}
 		im.collectOutputs(collectCtx, agentID, instanceID, l.Workdir())
+		launchSB.collectTraces(agentID, instanceID, l.Workdir())
 		l.Release()
 		// A scratch Release kept (a failed docker reclaim) stays on disk
 		// unclaimed: the next boot sweep removes it.

@@ -15,6 +15,16 @@ func traceEnv(c config.TraceConfig) []string {
 	return []string{"CAMBRIAN_TRACE_DIR=" + c.Dir, fmt.Sprintf("CAMBRIAN_TRACE_MAX_CHARS=%d", c.ContentCap())}
 }
 
+// agentTraceDir is the run-trace directory the agent sandbox collects
+// sandboxed agents' trace files into: execution.trace.dir when the run trace
+// is on (the same condition traceEnv sets the agents' variable on), else "".
+func agentTraceDir(c config.TraceConfig) string {
+	if !c.Enabled || c.Dir == "" {
+		return ""
+	}
+	return c.Dir
+}
+
 // ComposedMaxToolRoundsEnv is the variable agents/worker_agent.py's composed runtime
 // reads for its per-step tool-call budget (execution.workers.max_tool_rounds).
 const ComposedMaxToolRoundsEnv = "CAMBRIAN_COMPOSED_MAX_TOOL_ROUNDS"

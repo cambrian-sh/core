@@ -308,6 +308,9 @@ func agentSandboxFromConfig(cfg *config.Config) *agentmgr.AgentSandbox {
 		CgroupParent:     cfg.MCP.Sandbox.CgroupParent,
 		KernelOnlyAll:    sb.KernelOnlyAll(),
 		ModelCache:       cfg.Execution.Agents.ModelCache,
+		// The run trace under the sandbox: agents trace into their scratch and
+		// the kernel collects the files at exit (agentmgr/agent_traces.go).
+		TraceDir: agentTraceDir(cfg.Execution.Trace),
 		// ENG-2112: per-tier resource limits; exceeding one kills the instance.
 		FirstPartyLimits: agentmgr.AgentTierLimits{MaxProcesses: sb.FirstParty.Processes(),
 			MaxTasks: sb.FirstParty.Tasks(), ScratchMB: sb.FirstParty.Scratch()},

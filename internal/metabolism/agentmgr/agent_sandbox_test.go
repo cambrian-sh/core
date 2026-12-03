@@ -254,14 +254,14 @@ func TestNewAgentSandbox_PolicyAndHideList(t *testing.T) {
 // (USERPROFILE/APPDATA/LOCALAPPDATA, which Path.home() and the cache libraries
 // read), as HOME does everywhere; Unix gets no Windows variables.
 func TestAgentWorkdirEnv_ProfileInScratch(t *testing.T) {
-	win := agentWorkdirEnv("windows")
+	win := agentWorkdirEnv("windows", false)
 	for k, want := range map[string]string{"HOME": "home", "USERPROFILE": "home", "APPDATA": "home/AppData/Roaming",
 		"LOCALAPPDATA": "home/AppData/Local", "TEMP": "tmp", "TMP": "tmp", AgentOutEnv: AgentOutDir} {
 		if win[k] != want {
 			t.Errorf("windows %s = %q, want %q", k, win[k], want)
 		}
 	}
-	lin := agentWorkdirEnv("linux")
+	lin := agentWorkdirEnv("linux", false)
 	for _, k := range []string{"USERPROFILE", "APPDATA", "LOCALAPPDATA"} {
 		if _, ok := lin[k]; ok {
 			t.Errorf("linux env sets %s", k)

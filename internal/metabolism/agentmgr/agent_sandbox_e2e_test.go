@@ -52,6 +52,8 @@ type probeReport struct {
 	// Pid is the probe's process id (the ENG-2088 e2e reaps an agent whose
 	// kernel it killed).
 	Pid int `json:"pid,omitempty"`
+	// Trace is the CAMBRIAN_TRACE_DIR the probe saw (ENG-3497).
+	Trace string `json:"trace,omitempty"`
 }
 
 // runProbeAgent is the probe agent (TestMain, AGENTMGR_CHAOS_HELPER=probe).
@@ -89,6 +91,12 @@ func runProbeAgent() {
 	if out := os.Getenv(AgentOutEnv); out != "" {
 		_ = os.MkdirAll(filepath.Join(out, "sub"), 0o700)
 		_ = os.WriteFile(filepath.Join(out, "sub", "result.txt"), []byte("probe result"), 0o600)
+	}
+	// ENG-3497: the run trace goes where CAMBRIAN_TRACE_DIR points — the
+	// scratch trace/ folder under the sandbox — and the kernel collects it.
+	if dir := os.Getenv(AgentTraceEnv); dir != "" {
+		rep.Trace = dir
+		_ = os.WriteFile(filepath.Join(dir, "agent-probe-1.jsonl"), []byte("{\"name\":\"probe span\"}\n"), 0o600)
 	}
 	b, _ := json.Marshal(rep)
 	// 0644: under the docker runner the agent's uid (65534) is not the

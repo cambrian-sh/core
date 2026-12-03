@@ -27,3 +27,32 @@ func TestWorkersEnv(t *testing.T) {
 		t.Errorf("on: %v", got)
 	}
 }
+
+// ENG-3497: the run trace reaches the agent sandbox the composition root
+// builds. On, sandboxed agents are pointed at their scratch trace/ folder (the
+// kernel collects it at exit); off, the variable is not set by the sandbox.
+func TestAgentSandboxFromConfig_CarriesTheTraceDir(t *testing.T) {
+	if got := agentTraceDir(config.TraceConfig{Dir: "/tmp/tr"}); got != "" {
+		t.Errorf("trace off: %q", got)
+	}
+	if got := agentTraceDir(config.TraceConfig{Enabled: true, Dir: "/tmp/tr"}); got != "/tmp/tr" {
+		t.Errorf("trace on: %q", got)
+	}
+	for _, on := range []bool{true, false} {
+		cfg := config.DefaultConfig()
+		cfg.Execution.Agents.Sandbox.Enabled = true
+		cfg.Execution.Agents.Sandbox.WorkRoot = t.TempDir()
+		cfg.MCP.Sandbox.WorkRoot = t.TempDir()
+		cfg.Execution.Trace.Enabled = on
+		cfg.Execution.Trace.Dir = t.TempDir()
+		sb := agentSandboxFromConfig(cfg)
+		if sb == nil {
+			t.Fatal("sandbox enabled but not built")
+		}
+		sb.ReleaseWorkRoot()
+		got, set := sb.Policy().WorkdirEnv["CAMBRIAN_TRACE_DIR"]
+		if set != on || (on && got != "trace") {
+			t.Errorf("trace enabled=%v: sandbox CAMBRIAN_TRACE_DIR = %q (set %v)", on, got, set)
+		}
+	}
+}
