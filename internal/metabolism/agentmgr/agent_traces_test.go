@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"go.uber.org/goleak"
+
 	"github.com/cambrian-sh/core/domain"
 )
 
@@ -31,69 +33,160 @@ func TestAgentWorkdirEnv_TraceInScratchOnlyWhenOn(t *testing.T) {
 	}
 }
 
-// The kernel copies only regular top-level *.jsonl files, names them itself
-// (agent-<agent>-<instance>-…), and never overwrites a file already there.
-func TestCopyTraceFiles_RegularJSONLOnlyUnderKernelNames(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
-	write := func(p, body string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+// writeTraceFile writes (or appends to) a file, creating its folder.
+func writeTraceFile(t *testing.T, p, body string, appendTo bool) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	write(filepath.Join(src, "agent-worker-20261203T110000Z-42.jsonl"), `{"name":"chat"}`+"\n")
-	write(filepath.Join(src, "notes.txt"), "not a trace")
-	write(filepath.Join(src, "sub", "deep.jsonl"), "nested: not collected")
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if appendTo {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	}
+	f, err := os.OpenFile(p, flags, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readTraceFile(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The kernel copies only regular top-level *.jsonl files, names them itself
+// (agent-<agent>-<instance>-…), and never writes into a file already there.
+func TestTraceCopier_RegularJSONLOnlyUnderKernelNames(t *testing.T) {
+	work, dst := t.TempDir(), t.TempDir()
+	src := filepath.Join(work, AgentTraceDir)
+	const chat = "{\"name\":\"chat\"}\n"
+	writeTraceFile(t, filepath.Join(src, "agent-worker-20261203T110000Z-42.jsonl"), chat, false)
+	writeTraceFile(t, filepath.Join(src, "notes.txt"), "not a trace", false)
+	writeTraceFile(t, filepath.Join(src, "sub", "deep.jsonl"), "nested: not collected", false)
 	secret := filepath.Join(t.TempDir(), "secret.jsonl")
-	write(secret, "kernel secret")
+	writeTraceFile(t, secret, "kernel secret", false)
 	linked := os.Symlink(secret, filepath.Join(src, "link.jsonl")) == nil
 
-	n, err := copyTraceFiles(src, dst, "worker", "1234abcd-ef56-7890")
-	if err != nil {
-		t.Fatalf("copy: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("copied %d files, want 1", n)
+	n, err := newTraceCopier(dst, 0).finish("worker", "1234abcd-ef56-7890", work)
+	if err != nil || n != 1 {
+		t.Fatalf("copy: n=%d err=%v, want 1 file", n, err)
 	}
 	want := filepath.Join(dst, "agent-worker-1234abcd-worker-20261203T110000Z-42.jsonl")
-	body, err := os.ReadFile(want)
-	if err != nil {
-		t.Fatalf("collected file: %v", err)
+	if got := readTraceFile(t, want); got != chat {
+		t.Fatalf("collected body %q", got)
 	}
-	if !strings.Contains(string(body), `"chat"`) {
-		t.Fatalf("collected body %q", body)
-	}
-	entries, _ := os.ReadDir(dst)
-	if len(entries) != 1 {
+	if entries, _ := os.ReadDir(dst); len(entries) != 1 {
 		t.Fatalf("trace dir holds %d files, want 1 (links=%v)", len(entries), linked)
 	}
 
-	// A second collection under the same name never overwrites the first.
-	write(filepath.Join(src, "agent-worker-20261203T110000Z-42.jsonl"), "replaced")
-	if n, err := copyTraceFiles(src, dst, "worker", "1234abcd-ef56-7890"); n != 0 || err == nil {
+	// Another copier (a second kernel, a replayed exit) finds the name taken:
+	// it is refused, the first file untouched.
+	writeTraceFile(t, filepath.Join(src, "agent-worker-20261203T110000Z-42.jsonl"), "replaced\n", false)
+	if n, err := newTraceCopier(dst, 0).finish("worker", "1234abcd-ef56-7890", work); n != 0 || err == nil {
 		t.Fatalf("second copy: n=%d err=%v, want 0 and an error", n, err)
 	}
-	if body, _ := os.ReadFile(want); !strings.Contains(string(body), `"chat"`) {
-		t.Fatalf("the first file was overwritten: %q", body)
+	if got := readTraceFile(t, want); got != chat {
+		t.Fatalf("the first file was written into: %q", got)
+	}
+}
+
+// ENG-3500: while the instance runs, each copy appends the complete new lines
+// only; at exit the rest, an unfinished last line included; after that the
+// instance is forgotten.
+func TestTraceCopier_LiveLinesThenTheRestAtExit(t *testing.T) {
+	work, dst := t.TempDir(), t.TempDir()
+	src := filepath.Join(work, AgentTraceDir, "agent-w-1.jsonl")
+	got := filepath.Join(dst, traceFileName("w", "inst-0001", "agent-w-1.jsonl"))
+	c := newTraceCopier(dst, time.Hour)
+	c.watch("w", "inst-0001", work)
+
+	c.copyLive() // no folder yet: nothing, no error
+	if b := readTraceFile(t, got); b != "" {
+		t.Fatalf("copied before anything was written: %q", b)
+	}
+	writeTraceFile(t, src, "{\"a\":1}\n{\"b\":", false)
+	c.copyLive()
+	if b := readTraceFile(t, got); b != "{\"a\":1}\n" {
+		t.Fatalf("after the first copy: %q; want the complete line only", b)
+	}
+	writeTraceFile(t, src, "2}\n{\"c\":3}\n", true)
+	c.copyLive()
+	c.copyLive() // nothing new: nothing appended
+	if b := readTraceFile(t, got); b != "{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n" {
+		t.Fatalf("after the second copy: %q", b)
+	}
+	writeTraceFile(t, src, "{\"d\"", true)
+	if n, err := c.finish("w", "inst-0001", work); n != 1 || err != nil {
+		t.Fatalf("exit copy: n=%d err=%v", n, err)
+	}
+	const all = "{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n{\"d\""
+	if b := readTraceFile(t, got); b != all {
+		t.Fatalf("after the exit copy: %q", b)
+	}
+	// Forgotten after its exit: the live copy no longer reads it.
+	writeTraceFile(t, src, "\n", true)
+	c.copyLive()
+	if b := readTraceFile(t, got); b != all {
+		t.Fatalf("the instance was copied again after its exit: %q", b)
+	}
+}
+
+// The copy loop is one goroutine the caller owns: it copies on its interval
+// and ends on Stop (and on its context), leaking nothing.
+func TestTraceCopier_StartStopNoLeak(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	work, dst := t.TempDir(), t.TempDir()
+	sb := NewAgentSandbox(AgentSandboxOptions{WorkRoot: t.TempDir(), TraceDir: dst, TraceCopyInterval: 10 * time.Millisecond})
+	sb.watchTraces("w", "inst-0002", work)
+	done := make(chan error, 1)
+	go func() { done <- sb.RunTraceCopy(context.Background()) }()
+	writeTraceFile(t, filepath.Join(work, AgentTraceDir, "x.jsonl"), "{}\n", false)
+	target := filepath.Join(dst, traceFileName("w", "inst-0002", "x.jsonl"))
+	deadline := time.Now().Add(5 * time.Second)
+	for readTraceFile(t, target) == "" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if readTraceFile(t, target) != "{}\n" {
+		t.Fatal("the running copy did not copy the line")
+	}
+	sb.StopTraceCopy()
+	sb.StopTraceCopy() // twice is fine
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunTraceCopy did not return after StopTraceCopy")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := NewAgentSandbox(AgentSandboxOptions{TraceDir: dst}).RunTraceCopy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewAgentSandbox(AgentSandboxOptions{}).RunTraceCopy(context.Background()); err != nil {
+		t.Fatal("trace off: RunTraceCopy must return at once")
 	}
 }
 
 // No trace folder is no trace, and no error; a sandbox with the trace off
 // collects nothing.
 func TestCollectTraces_MissingOrOff(t *testing.T) {
-	if n, err := copyTraceFiles(filepath.Join(t.TempDir(), "none"), t.TempDir(), "a", "i"); n != 0 || err != nil {
+	if n, err := newTraceCopier(t.TempDir(), 0).finish("a", "i", filepath.Join(t.TempDir(), "none")); n != 0 || err != nil {
 		t.Fatalf("missing folder: n=%d err=%v", n, err)
 	}
 	work := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(work, AgentTraceDir), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(work, AgentTraceDir, "x.jsonl"), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTraceFile(t, filepath.Join(work, AgentTraceDir, "x.jsonl"), "{}", false)
 	if n := NewAgentSandbox(AgentSandboxOptions{}).collectTraces("a", "i", work); n != 0 {
 		t.Fatalf("trace off: collected %d", n)
 	}

@@ -28,8 +28,12 @@ import (
 //   - the agent opens its trace writer (live runs 26 and 27 logged
 //     run_trace_open_failed: the sandbox hides the kernel's directory) and
 //     writes its span into its scratch trace/ folder, not the kernel's dir;
-//   - once the instance is evicted, the span is in the kernel's run-trace
-//     directory in an agent-* file the kernel named.
+//   - while the instance still runs, the kernel's live copy
+//     (AgentSandbox.RunTraceCopy, execution.trace.agent_copy_interval_ms;
+//     ENG-3500) has put the span into the kernel's run-trace directory, in an
+//     agent-* file the kernel named;
+//   - once the instance is evicted, that is still the one file, the span in
+//     it once (the exit copy adds only what is new).
 //
 // Needs the kernel-managed env's interpreter with the SDK (KERNEL_ONLY_E2E_PY,
 // as the AppContainer e2e; python-env status prints it).
@@ -73,14 +77,22 @@ func TestE2E_SandboxedSDKAgentTraceReachesKernelTraceDir(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Execution.Trace.Enabled = true
 	cfg.Execution.Trace.Dir = kernelTrace
+	cfg.Execution.Trace.AgentCopyIntervalMS = 100
 	workRoot := filepath.Join(root, "w")
 	sb := agentmgr.NewAgentSandbox(agentmgr.AgentSandboxOptions{
-		WorkRoot:         workRoot,
-		KernelDir:        kernelDir,
-		KernelStatePaths: []string{filepath.Join(kernelDir, "configs")},
-		FirstPartyRefuse: true,
-		TraceDir:         kernelTrace,
+		WorkRoot:          workRoot,
+		KernelDir:         kernelDir,
+		KernelStatePaths:  []string{filepath.Join(kernelDir, "configs")},
+		FirstPartyRefuse:  true,
+		TraceDir:          kernelTrace,
+		TraceCopyInterval: cfg.Execution.Trace.AgentCopyInterval(),
 	})
+	copyDone := make(chan error, 1)
+	go func() { copyDone <- sb.RunTraceCopy(context.Background()) }()
+	defer func() {
+		sb.StopTraceCopy()
+		<-copyDone
+	}()
 	im := instanceManagerWithPython(t, agentmgr.NewInstanceManager(tcp.Addr().String()), py)
 	im.SetAgentContainment(agentmgr.AgentContainment{Sandbox: sb})
 	im.SetAgentTransport(agentmgr.AgentTransport{KernelSocket: sockets.Open})
@@ -113,27 +125,35 @@ func TestE2E_SandboxedSDKAgentTraceReachesKernelTraceDir(t *testing.T) {
 		t.Fatalf("the sandboxed agent traced to %s; want its scratch trace folder", got)
 	}
 
-	im.EvictInstance(inst.ID)
-	evicted = true
+	// Live: the span reaches the kernel's directory while the agent runs.
 	pattern := filepath.Join(kernelTrace, "agent-trace_probe-*.jsonl")
+	spanIn := func() (string, bool) {
+		files, _ := filepath.Glob(pattern)
+		if len(files) != 1 {
+			return strings.Join(files, ","), false
+		}
+		b, _ := os.ReadFile(files[0])
+		return string(b), strings.Contains(string(b), `"probe span"`)
+	}
 	deadline := time.Now().Add(30 * time.Second)
-	var files []string
 	for time.Now().Before(deadline) {
-		if files, _ = filepath.Glob(pattern); len(files) > 0 {
+		if _, ok := spanIn(); ok {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
-	if len(files) != 1 {
+	if body, ok := spanIn(); !ok {
 		all, _ := os.ReadDir(kernelTrace)
-		t.Fatalf("agent trace files in the kernel's directory = %v (it holds %v)", files, all)
+		t.Fatalf("the running agent's span is not in the kernel's directory: %q (it holds %v)", body, all)
 	}
-	body, err := os.ReadFile(files[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(body), `"probe span"`) || !strings.Contains(string(body), `"agent-trace_probe"`) {
-		t.Fatalf("collected trace body: %s", body)
+
+	im.EvictInstance(inst.ID)
+	evicted = true
+	// The exit copy adds nothing new: one file, the span once.
+	time.Sleep(2 * time.Second)
+	body, ok := spanIn()
+	if !ok || strings.Count(body, `"probe span"`) != 1 || !strings.Contains(body, `"agent-trace_probe"`) {
+		t.Fatalf("after the exit, the kernel's trace file: %s", body)
 	}
 }
 

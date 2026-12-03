@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cambrian-sh/core/domain"
 	"github.com/cambrian-sh/core/internal/procenv"
@@ -50,10 +51,10 @@ type AgentSandbox struct {
 	kernelState  []string
 	runtimeRead  []string
 	modelCache   string
-	// traceDir is the kernel's run-trace directory (execution.trace.dir) when
-	// the run trace is on, else "": where an exited instance's scratch traces
-	// are collected (agent_traces.go).
-	traceDir string
+	// traces copies sandboxed instances' scratch trace files into the
+	// kernel's run-trace directory (execution.trace.dir) while they run and
+	// when they exit (agent_traces.go); nil when the run trace is off.
+	traces *traceCopier
 
 	// owner is this kernel's claim on the work root (agent_workroot.go,
 	// ENG-2088): set by OwnWorkRoot at boot; nil ⇒ launches claim nothing.
@@ -85,8 +86,11 @@ type AgentSandboxOptions struct {
 	ModelCache string
 	// TraceDir is the kernel's run-trace directory when execution.trace is on,
 	// "" when off. A sandboxed instance then traces into its own scratch and the
-	// kernel collects the files at exit (agent_traces.go).
+	// kernel copies the files while it runs and at exit (agent_traces.go).
 	TraceDir string
+	// TraceCopyInterval is how often a running instance's new trace lines are
+	// copied (execution.trace.agent_copy_interval_ms); 0 ⇒ the default.
+	TraceCopyInterval time.Duration
 	// FirstPartyLimits / ThirdPartyLimits are each tier's process, task and
 	// scratch limits (execution.agents.sandbox.<tier>.max_processes,
 	// max_tasks, scratch_mb; ENG-2112). The memory cap travels per launch
@@ -158,20 +162,21 @@ func NewAgentSandbox(o AgentSandboxOptions) *AgentSandbox {
 		allowlistCap: expandAll(o.AllowlistCap), kernelState: state,
 		runtimeRead: dedupePaths(o.RuntimeReadPaths),
 		modelCache:  o.ModelCache,
-		traceDir:    absTraceDir(o.TraceDir),
+		traces:      traceCopierFor(o.TraceDir, o.TraceCopyInterval),
 	}
 }
 
-// absTraceDir anchors the run-trace directory as the kernel's run tracer opens
-// it (relative to the kernel's working directory); "" stays "".
-func absTraceDir(dir string) string {
+// traceCopierFor is the copier for the run-trace directory, anchored as the
+// kernel's run tracer opens it (relative to the kernel's working directory);
+// nil when the run trace is off.
+func traceCopierFor(dir string, interval time.Duration) *traceCopier {
 	if dir == "" {
-		return ""
+		return nil
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
-		return abs
+		dir = abs
 	}
-	return dir
+	return newTraceCopier(dir, interval)
 }
 
 // modelCacheBind is the shared model cache as this agent is shown it (ADR-0157
@@ -641,6 +646,8 @@ func (im *InstanceManager) startSandboxed(ctx context.Context, def *domain.Agent
 	collectCtx := context.WithoutCancel(ctx) // outlives the boot request (AGENTS.md §2.7)
 	agentID, instanceID := def.ID, inst.ID
 	launchSB := im.containment.Sandbox
+	// ENG-3500: its trace lines reach the run-trace directory while it runs.
+	launchSB.watchTraces(agentID, instanceID, l.Workdir())
 	cleanup := func() {
 		_ = l.Kill() // normally already exited; the collection must see no writer
 		// ENG-2112: a limit the sandbox killed the instance over (scratch

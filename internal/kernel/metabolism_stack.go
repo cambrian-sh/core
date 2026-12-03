@@ -232,6 +232,9 @@ func (s *MetabolismStack) Start(ctx context.Context) error {
 	g, gCtx := errgroup.WithContext(ctx)
 	g.Go(func() error { return s.ProfileSeeder.Start(gCtx) })
 	g.Go(func() error { return s.VerificationWorker.Start(gCtx) })
+	// ENG-3500: running sandboxed agents' trace lines reach the run-trace
+	// directory while they run (returns at once with the run trace off).
+	g.Go(func() error { return s.agentSandbox.RunTraceCopy(gCtx) })
 	return g.Wait()
 }
 
@@ -255,6 +258,8 @@ func (s *MetabolismStack) Shutdown(ctx context.Context) {
 	// ENG-2088: give the agent work root up; an instance whose cleanup has not
 	// run yet keeps its claim, and the next boot sweeps it.
 	s.agentSandbox.ReleaseWorkRoot()
+	// The agents' exit copies ran in their cleanups above; the live copy ends.
+	s.agentSandbox.StopTraceCopy()
 	slog.Info("🔥 MetabolismStack: shutdown complete")
 }
 
@@ -310,7 +315,8 @@ func agentSandboxFromConfig(cfg *config.Config) *agentmgr.AgentSandbox {
 		ModelCache:       cfg.Execution.Agents.ModelCache,
 		// The run trace under the sandbox: agents trace into their scratch and
 		// the kernel collects the files at exit (agentmgr/agent_traces.go).
-		TraceDir: agentTraceDir(cfg.Execution.Trace),
+		TraceDir:          agentTraceDir(cfg.Execution.Trace),
+		TraceCopyInterval: cfg.Execution.Trace.AgentCopyInterval(),
 		// ENG-2112: per-tier resource limits; exceeding one kills the instance.
 		FirstPartyLimits: agentmgr.AgentTierLimits{MaxProcesses: sb.FirstParty.Processes(),
 			MaxTasks: sb.FirstParty.Tasks(), ScratchMB: sb.FirstParty.Scratch()},
