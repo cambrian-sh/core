@@ -1,6 +1,7 @@
 package objects
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -23,18 +24,6 @@ func orDefault(ns string) string {
 		return defaultNamespace
 	}
 	return ns
-}
-
-// opsByType is which operators apply to which declared type.
-var opsByType = map[string]map[string]bool{
-	"number":                set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpLt, domain.ObjectOpLe, domain.ObjectOpGt, domain.ObjectOpGe, domain.ObjectOpIn, domain.ObjectOpIsNull),
-	"date":                  set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpLt, domain.ObjectOpLe, domain.ObjectOpGt, domain.ObjectOpGe, domain.ObjectOpIn, domain.ObjectOpIsNull),
-	"text":                  set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpIn, domain.ObjectOpPrefix, domain.ObjectOpIsNull),
-	"entity":                set(domain.ObjectOpEq, domain.ObjectOpIn, domain.ObjectOpIsNull),
-	domain.ValueTypeDecimal: set(domain.ObjectOpEq, domain.ObjectOpNe, domain.ObjectOpLt, domain.ObjectOpLe, domain.ObjectOpGt, domain.ObjectOpGe, domain.ObjectOpIn, domain.ObjectOpIsNull),
-	// No spatial predicates in core reads (ADR-0175 D7): a shape is present
-	// or not; spatial questions are sandbox methods.
-	domain.ValueTypeGeometry: set(domain.ObjectOpIsNull),
 }
 
 func set(xs ...string) map[string]bool {
@@ -368,33 +357,16 @@ func validate(q domain.ObjectsQuery, kinds domain.KindSource, relations domain.R
 	return c, nil
 }
 
-// checkCond checks one condition's operator and literals against p's type.
+// checkCond checks one condition's operator and literals against p's type
+// with the exported literal rule (domain.CheckObjectCondition, ENG-3232), so a
+// plugin checking a condition before it reads applies exactly this rule.
 func checkCond(p prop, w domain.ObjectCondition, what string) (cond, error) {
-	if !opsByType[p.Type][w.Op] {
-		return cond{}, invalid("%s: operator %q does not apply to %s property %q", what, w.Op, p.Type, p.Name)
-	}
-	switch {
-	case w.Op == domain.ObjectOpIsNull:
-		if len(w.Values) != 0 {
-			return cond{}, invalid("%s: is_null takes no value", what)
+	if err := domain.CheckObjectCondition(p.Name, p.Type, w); err != nil {
+		var ce *domain.ObjectConditionError
+		if errors.As(err, &ce) {
+			return cond{}, invalid("%s: %s", what, ce.Reason)
 		}
-	case w.Op == domain.ObjectOpIn:
-		if len(w.Values) == 0 || len(w.Values) > domain.ObjectsMaxInValues {
-			return cond{}, invalid("%s: in takes 1 to %d values, got %d", what, domain.ObjectsMaxInValues, len(w.Values))
-		}
-	case len(w.Values) != 1:
-		return cond{}, invalid("%s: %s takes exactly one value, got %d", what, w.Op, len(w.Values))
-	}
-	for _, v := range w.Values {
-		if v.Type != p.Type {
-			return cond{}, invalid("%s: a %q literal for %s property %q", what, v.Type, p.Type, p.Name)
-		}
-		if w.Op == domain.ObjectOpPrefix && v.Text == "" {
-			return cond{}, invalid("%s: prefix needs a non-empty value", what)
-		}
-		if p.Type == "entity" && strings.TrimSpace(v.EntityRef) == "" {
-			return cond{}, invalid("%s: an empty entity ref", what)
-		}
+		return cond{}, fmt.Errorf("%s: %w", what, err)
 	}
 	return cond{Prop: p, Op: w.Op, Values: w.Values}, nil
 }
