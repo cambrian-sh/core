@@ -303,6 +303,66 @@ func (p *Provider) capabilitiesFor(lr domain.LLMRequest) domain.Capabilities {
 	return capabilitiesOf(entry.Generator)
 }
 
+// IgnoredOptionsOn returns the request options (temperature, max_tokens, stop) that
+// every generator able to serve candidates declares it does not send, in that order.
+// "Able to serve" is chainAcquirer's rule without breaker health: a registered
+// candidate admitted as a fallback of the chain's first registered one. Health is
+// left out on purpose: an open breaker closes again, and the answer must hold for
+// every call on the lease. A chain with no registered candidate reports nothing.
+//
+// The SDK leaves these options off a lease's calls from the first one (ADR-0195 D8,
+// amendment 1): a setting the generator cannot apply is not asked for.
+func (p *Provider) IgnoredOptionsOn(candidates []string) []string {
+	reg := p.tab().registry
+	if reg == nil {
+		return nil
+	}
+	first := ""
+	for _, id := range candidates {
+		if _, ok := reg.Lookup(id); id != "" && ok {
+			first = id
+			break
+		}
+	}
+	if first == "" {
+		return nil
+	}
+	type option struct {
+		field string
+		level func(domain.Capabilities) domain.Level
+	}
+	options := []option{
+		{domain.FieldTemperature, func(c domain.Capabilities) domain.Level { return c.Sampling }},
+		{domain.FieldMaxTokens, func(c domain.Capabilities) domain.Level { return c.MaxTokens }},
+		{domain.FieldStop, func(c domain.Capabilities) domain.Level { return c.Stop }},
+	}
+	ignored := make([]bool, len(options))
+	for i := range ignored {
+		ignored[i] = true
+	}
+	seen := map[string]bool{}
+	for _, id := range candidates {
+		entry, ok := reg.Lookup(id)
+		if id == "" || !ok || seen[id] || !p.fallback.admits(first, id) {
+			continue
+		}
+		seen[id] = true
+		caps := capabilitiesOf(entry.Generator)
+		for i, o := range options {
+			if o.level(caps).Sent() {
+				ignored[i] = false
+			}
+		}
+	}
+	var out []string
+	for i, o := range options {
+		if ignored[i] {
+			out = append(out, o.field)
+		}
+	}
+	return out
+}
+
 var (
 	_ domain.RequestGenerator = (*purposeGenerator)(nil)
 	_ domain.RequestGenerator = (*modelGenerator)(nil)

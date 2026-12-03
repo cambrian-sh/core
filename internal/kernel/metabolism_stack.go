@@ -166,6 +166,12 @@ func NewMetabolismStack(
 			"keep_recent_tool_results", transport.ContextLimits.KeepRecentToolResults)
 	}
 
+	// ADR-0195 D8 (amendment 1): the options the lease's generators cannot apply
+	// ride the handoff, so an agent's first model call already leaves them off.
+	if r, ok := leases.(domain.LeaseOptionsReporter); ok {
+		transport.LeaseOptions = r
+	}
+
 	vPool := verify.NewVerifierPool(reg, profileStore, cfg.Execution.Verification.VerifierPoolThreshold, cfg.Execution.Verification.VerifierRecencyWindow)
 	// Verifier admission runs the gatekeeper's L1 declaration gate (one policy), so
 	// it reads the same canonical-vocabulary switch the gatekeeper does.

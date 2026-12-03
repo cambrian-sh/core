@@ -63,6 +63,17 @@ type ObservedStepModels interface {
 
 var _ ObservedStepModels = (*llm.Provider)(nil)
 
+// OptionsStepModels is the optional StepModels capability that says which request
+// options every generator able to serve a chain declares it does not apply
+// (llm.Provider.IgnoredOptionsOn). A StepModels without it reports nothing.
+type OptionsStepModels interface {
+	IgnoredOptionsOn(candidates []string) []string
+}
+
+var _ OptionsStepModels = (*llm.Provider)(nil)
+
+var _ domain.LeaseOptionsReporter = (*SubstrateLLMGateway)(nil)
+
 // ObservedToolGateway is the optional LLMGateway capability the GenerateWithTools
 // RPC uses to forward a turn's live output to the step-output stream while the
 // RPC itself stays unary.
@@ -542,6 +553,38 @@ func (g *SubstrateLLMGateway) beginLeaseCall(ctx context.Context, sessionID doma
 		return nil, err
 	}
 	return lc, nil
+}
+
+// LeaseIgnoredOptions reports the request options no generator able to serve the
+// lease applies (domain.LeaseOptionsReporter), for the lease about to be handed to
+// agentID. The chain is built as beginLeaseCall builds it, with agentID's model
+// preference first: the caller names the agent because the hand-off may not have
+// bound it yet. Unknown lease, no model source or no capability report: nil.
+func (g *SubstrateLLMGateway) LeaseIgnoredOptions(leaseID domain.LeaseID, agentID string) []string {
+	if g == nil || leaseID == "" {
+		return nil
+	}
+	g.mu.RLock()
+	ss, ok := g.sessions[leaseID]
+	def := g.defaultModelID
+	models := g.models
+	var sa domain.StepAllocation
+	if ok {
+		sa = ss.StepAllocation
+	}
+	g.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+	om, isOM := models.(OptionsStepModels)
+	if !isOM {
+		return nil
+	}
+	pref := ""
+	if fn := g.agentModel.Load(); fn != nil && agentID != "" {
+		pref = (*fn)(agentID)
+	}
+	return om.IgnoredOptionsOn(withPreferredModel(pref, stepCandidates(sa, def)))
 }
 
 // stepCandidates is a step's model chain as generator ids: the auction's winner,

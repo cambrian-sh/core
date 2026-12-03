@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/cambrian-sh/core/internal/agentwire"
+	"strings"
 	"sync"
 
 	pb "github.com/cambrian-sh/core/api/proto"
@@ -44,6 +45,12 @@ type Transport struct {
 	// ADR-0150 D10) stamped on every handoff to a kernel-spawned agent; set by the
 	// composition root (kernel.NewMetabolismStack). Zero stamps nothing.
 	ContextLimits domain.AgentContextLimits
+
+	// LeaseOptions names the request options the generators serving a handoff's
+	// lease cannot apply; they are stamped on the handoff of a kernel-spawned agent
+	// (domain.HandoffKeyLeaseIgnores) so its first model call already leaves them
+	// off (ADR-0195 D8, amendment 1). Set by the composition root; nil stamps nothing.
+	LeaseOptions domain.LeaseOptionsReporter
 
 	// CallAgentHook, when non-nil, replaces callAgent for testing.
 	CallAgentHook func(ctx context.Context, agentID string, handoff *domain.Handoff, excludeInstanceID string) (*domain.Handoff, error)
@@ -199,6 +206,7 @@ func (a *Transport) CallAgent(ctx context.Context, agentID string, handoff *doma
 	// A local, kernel-spawned agent: its context-engine settings ride the handoff
 	// (not a remote A2A agent above, whose engine is not ours to tune).
 	handoff = a.withContextLimits(handoff)
+	handoff = a.withLeaseOptions(agent.ID, handoff)
 	if domain.DedicatedInstanceRequested(ctx) {
 		if booter, ok := a.Manager.(dedicatedBooter); ok {
 			return a.callDedicated(ctx, booter, *agent, handoff)
@@ -261,6 +269,35 @@ func (a *Transport) withContextLimits(h *domain.Handoff) *domain.Handoff {
 		cp.Context[k] = v
 	}
 	a.ContextLimits.Stamp(cp.Context)
+	return &cp
+}
+
+// handoffLeaseKey is the handoff context key that carries the step's lease (the
+// wire name predates the lease rename).
+const handoffLeaseKey = "_session_token_id"
+
+// withLeaseOptions returns the handoff with the options its lease's generators
+// cannot apply stamped under domain.HandoffKeyLeaseIgnores, on a copy of its
+// context (the caller's handoff is reused by retries). A kernel-authored key: a
+// caller's copy is removed when the kernel knows of nothing ignored.
+func (a *Transport) withLeaseOptions(agentID string, h *domain.Handoff) *domain.Handoff {
+	if h == nil || a.LeaseOptions == nil || h.Context[handoffLeaseKey] == "" {
+		return h
+	}
+	ignored := a.LeaseOptions.LeaseIgnoredOptions(domain.LeaseID(h.Context[handoffLeaseKey]), agentID)
+	if _, had := h.Context[domain.HandoffKeyLeaseIgnores]; len(ignored) == 0 && !had {
+		return h
+	}
+	cp := *h
+	cp.Context = make(map[string]string, len(h.Context)+1)
+	for k, v := range h.Context {
+		cp.Context[k] = v
+	}
+	if len(ignored) == 0 {
+		delete(cp.Context, domain.HandoffKeyLeaseIgnores)
+	} else {
+		cp.Context[domain.HandoffKeyLeaseIgnores] = strings.Join(ignored, ",")
+	}
 	return &cp
 }
 

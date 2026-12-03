@@ -129,3 +129,20 @@ type LeaseAgentBinder interface {
 	// agentID.
 	BindLeaseAgent(leaseID LeaseID, agentID string) bool
 }
+
+// HandoffKeyLeaseIgnores is the handoff context key that tells an agent, before its
+// first model call, which request options the generators able to serve its lease
+// cannot apply: a comma-separated list of option field names (FieldTemperature,
+// FieldMaxTokens, FieldStop). Kernel-authored, like every "_" key. An agent leaves
+// these options off its calls on that lease and records that it asked for them and
+// they were not applied (ADR-0195 D8, amendment 1). Absent = nothing is known to be
+// ignored; the agent sends what it asks for and reads Ignored from the reply.
+const HandoffKeyLeaseIgnores = "_lease_ignores"
+
+// LeaseOptionsReporter reports, for a lease about to be handed to agentID, the
+// request options that every generator able to serve the lease declares it does not
+// apply. It reads DECLARED capabilities (Capabilities), never a probe, so the answer
+// holds for the lease's first call. Nil or empty: nothing is known to be ignored.
+type LeaseOptionsReporter interface {
+	LeaseIgnoredOptions(leaseID LeaseID, agentID string) []string
+}
