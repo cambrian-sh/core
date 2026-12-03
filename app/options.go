@@ -221,6 +221,12 @@ type Options struct {
 	// ENG-3244); a recording error refuses the call. Plugins contribute through
 	// Registry.AddToolCallRecorder. OSS default nil (none).
 	ToolCallRecorders []domain.ToolCallRecorder
+	// OntologyDraftChecks run on every agent-drafted ontology change before it
+	// reaches its approver; their findings are stored with the draft and
+	// shown to the approver, never a condition of it (domain.OntologyDraftCheck;
+	// ENG-3462). Plugins contribute through Registry.AddOntologyDraftCheck.
+	// OSS default nil (none).
+	OntologyDraftChecks []domain.OntologyDraftCheck
 	// RequestIntakes run when a single-agent request starts, before its agent's
 	// first step (domain.RequestIntake; ENG-3271); an error refuses the
 	// request. Plugins contribute through Registry.AddRequestIntake. OSS

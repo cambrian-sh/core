@@ -50,11 +50,19 @@ func (s pgDraftStore) insertDraft(ctx context.Context, d domain.OntologyDraft) (
 	if err != nil {
 		return false, err
 	}
+	findings := d.Findings
+	if findings == nil {
+		findings = []domain.OntologyDraftFinding{}
+	}
+	checks, err := json.Marshal(findings)
+	if err != nil {
+		return false, err
+	}
 	tag, err := s.pool.Exec(ctx, `INSERT INTO ontology_drafts
-		(draft_id, namespace, change, proposer, base_version, class, changes, reason, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		(draft_id, namespace, change, proposer, base_version, class, changes, reason, created_at, checks)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (draft_id) DO NOTHING`,
-		d.ID, d.Namespace, change, d.Proposer, d.BaseVersion, string(d.Class), changes, d.Reason, d.CreatedAt)
+		d.ID, d.Namespace, change, d.Proposer, d.BaseVersion, string(d.Class), changes, d.Reason, d.CreatedAt, checks)
 	if err != nil {
 		return false, fmt.Errorf("ontology draft %s: insert: %w", d.ID, err)
 	}
@@ -64,7 +72,7 @@ func (s pgDraftStore) insertDraft(ctx context.Context, d domain.OntologyDraft) (
 // draftSelect folds the event log into the draft: the pending event names the
 // approval; the one terminal event, when present, is the state.
 const draftSelect = `
-	SELECT d.draft_id, d.namespace, d.change, d.proposer, d.base_version, d.class, d.changes, d.reason, d.created_at,
+	SELECT d.draft_id, d.namespace, d.change, d.proposer, d.base_version, d.class, d.changes, d.reason, d.created_at, d.checks,
 	       p.approval_id, p.actor, p.at,
 	       t.state, t.approval_id, t.actor, t.detail, t.applied_version, t.at
 	FROM ontology_drafts d
@@ -73,12 +81,12 @@ const draftSelect = `
 
 func scanDraft(row pgx.Row) (domain.OntologyDraft, error) {
 	var d domain.OntologyDraft
-	var change, changes []byte
+	var change, changes, checks []byte
 	var class string
 	var pApproval, pActor, tState, tApproval, tActor, tDetail *string
 	var pAt, tAt *time.Time
 	var tVersion *int64
-	if err := row.Scan(&d.ID, &d.Namespace, &change, &d.Proposer, &d.BaseVersion, &class, &changes, &d.Reason, &d.CreatedAt,
+	if err := row.Scan(&d.ID, &d.Namespace, &change, &d.Proposer, &d.BaseVersion, &class, &changes, &d.Reason, &d.CreatedAt, &checks,
 		&pApproval, &pActor, &pAt, &tState, &tApproval, &tActor, &tDetail, &tVersion, &tAt); err != nil {
 		return d, err
 	}
@@ -88,6 +96,12 @@ func scanDraft(row pgx.Row) (domain.OntologyDraft, error) {
 	}
 	if err := json.Unmarshal(changes, &d.Changes); err != nil {
 		return d, fmt.Errorf("ontology draft %s: changes: %w", d.ID, err)
+	}
+	if err := json.Unmarshal(checks, &d.Findings); err != nil {
+		return d, fmt.Errorf("ontology draft %s: checks: %w", d.ID, err)
+	}
+	if len(d.Findings) == 0 {
+		d.Findings = nil
 	}
 	d.State = domain.OntologyDraftPending
 	if pApproval != nil {

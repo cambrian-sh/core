@@ -248,6 +248,7 @@ type Registry struct {
 	hookObs          []domain.HookObserver
 	answerChecks     []domain.FinalAnswerCheck
 	toolRecorders    []domain.ToolCallRecorder
+	draftChecks      []domain.OntologyDraftCheck
 	intakes          []domain.RequestIntake
 	transformers     []domain.EvidenceTransformer
 	erasureParts     []domain.ErasureParticipant
@@ -816,6 +817,19 @@ func (r *Registry) AddToolCallRecorder(owner string, rec domain.ToolCallRecorder
 	return nil
 }
 
+// AddOntologyDraftCheck contributes a check run on every agent-drafted
+// ontology change before it reaches its approver (domain.OntologyDraftCheck;
+// ENG-3462). Add-many; the kernel names no check, and a check's findings are
+// evidence for the approver, never a condition of the draft. A nil or
+// nameless check is refused.
+func (r *Registry) AddOntologyDraftCheck(owner string, c domain.OntologyDraftCheck) error {
+	if c == nil || strings.TrimSpace(c.Name()) == "" {
+		return fmt.Errorf("AddOntologyDraftCheck(%s): an ontology draft check needs a name", owner)
+	}
+	r.draftChecks = append(r.draftChecks, c)
+	return nil
+}
+
 // AddRequestIntake contributes a request intake (domain.RequestIntake;
 // ENG-3271). Add-many; every intake runs when a single-agent request starts,
 // before its agent's first step, and an error refuses the request. A nil or
@@ -1381,6 +1395,8 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 	opts.FinalAnswerChecks = append(opts.FinalAnswerChecks, reg.answerChecks...)
 	// ENG-3244: tool call recorders, appended; the server runs them all.
 	opts.ToolCallRecorders = append(opts.ToolCallRecorders, reg.toolRecorders...)
+	// ENG-3462: ontology draft checks, appended; the drafts bridge runs them all.
+	opts.OntologyDraftChecks = append(opts.OntologyDraftChecks, reg.draftChecks...)
 	// ENG-3271: request intakes, appended; the lane runs them all.
 	opts.RequestIntakes = append(opts.RequestIntakes, reg.intakes...)
 	if len(reg.hookObs) > 0 {

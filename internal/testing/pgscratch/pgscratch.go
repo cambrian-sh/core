@@ -165,6 +165,8 @@ func Pool(t testing.TB, schema string, opt Options) (*pgxpool.Pool, context.Cont
 var followUps = map[string][]string{
 	// ADR-0172 D11 (ENG-2559): the pack@version provenance column.
 	"0040_ontology_declarations.sql": {"0089_ontology_declaration_pack.sql"},
+	// ENG-3462: the draft check findings column.
+	"0041_ontology_drafts.sql": {"0096_ontology_draft_checks.sql"},
 }
 
 // withFollowUps is names with each one's followUps appended once, after the

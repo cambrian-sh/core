@@ -86,6 +86,10 @@ type Drafts struct {
 	now    func() time.Time
 	logger *slog.Logger
 	every  time.Duration
+	// checks are the plugins' draft checks (domain.OntologyDraftCheck), run
+	// once when a draft is first recorded; their findings are evidence for
+	// the approver, never a condition of the draft.
+	checks []domain.OntologyDraftCheck
 
 	startOnce, stopOnce sync.Once
 	stopCh, done        chan struct{}
@@ -94,20 +98,31 @@ type Drafts struct {
 }
 
 // NewDrafts builds the bridge over pool and registers its approval handler on
-// hub. audit receives every transition (nil = logged only).
-func NewDrafts(pool *pgxpool.Pool, onto *Ontology, hub DraftHub, audit func(ctx context.Context, e domain.AuditEntry) error, logger *slog.Logger) (*Drafts, error) {
+// hub. audit receives every transition (nil = logged only). checks are the
+// plugins' draft checks (nil = none; the OSS default), fixed here so a draft
+// is never recorded without the checks the deployment declares (AGENTS.md
+// §2.3).
+func NewDrafts(pool *pgxpool.Pool, onto *Ontology, hub DraftHub, audit func(ctx context.Context, e domain.AuditEntry) error,
+	logger *slog.Logger, checks []domain.OntologyDraftCheck) (*Drafts, error) {
 	if pool == nil || onto == nil || hub == nil {
 		return nil, errors.New("ontology.NewDrafts: pool, ontology and approval hub are required")
 	}
-	return newDrafts(onto, pgDraftStore{pool: pool}, hub, audit, logger), nil
+	for i, c := range checks {
+		if c == nil || strings.TrimSpace(c.Name()) == "" {
+			return nil, fmt.Errorf("ontology.NewDrafts: draft check %d has no name", i)
+		}
+	}
+	return newDrafts(onto, pgDraftStore{pool: pool}, hub, audit, logger, checks...), nil
 }
 
-func newDrafts(onto draftApplier, store draftStore, hub DraftHub, audit func(ctx context.Context, e domain.AuditEntry) error, logger *slog.Logger) *Drafts {
+func newDrafts(onto draftApplier, store draftStore, hub DraftHub, audit func(ctx context.Context, e domain.AuditEntry) error,
+	logger *slog.Logger, checks ...domain.OntologyDraftCheck) *Drafts {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	d := &Drafts{onto: onto, store: store, hub: hub, audit: audit, now: time.Now, logger: logger,
-		every: DefaultDraftReconcileInterval, stopCh: make(chan struct{}), done: make(chan struct{})}
+		every: DefaultDraftReconcileInterval, stopCh: make(chan struct{}), done: make(chan struct{}),
+		checks: slices.Clone(checks)}
 	hub.HandleKind(domain.ApprovalKindOntologyChange, d.handle)
 	return d
 }
@@ -145,9 +160,12 @@ func (d *Drafts) Propose(ctx context.Context, by, forPerson domain.PrincipalRef,
 				domain.ErrOntologyDraftRefused, ns)
 		}
 		notes = res.Notes
+		// The plugins' checks run once, as the proposer, before the draft is
+		// recorded; a replay shows the findings recorded then.
+		findings := domain.RunOntologyDraftChecks(ctx, d.checks, ns, p.Change, by)
 		dr = domain.OntologyDraft{ID: id, Namespace: ns, Change: p.Change, Proposer: proposer,
 			BaseVersion: res.Version, Class: res.Class, Changes: res.Changes, Reason: p.Reason,
-			CreatedAt: d.now().UTC().Truncate(time.Microsecond), State: domain.OntologyDraftPending}
+			CreatedAt: d.now().UTC().Truncate(time.Microsecond), State: domain.OntologyDraftPending, Findings: findings}
 		inserted, err := d.store.insertDraft(ctx, dr)
 		if err != nil {
 			return DraftResult{}, err
@@ -450,10 +468,14 @@ func namedIn(doc, change domain.OntologyDoc) domain.OntologyDoc {
 // and every classified difference, then who drafted it and why.
 func draftPreview(dr domain.OntologyDraft, notes []string) string {
 	var b strings.Builder
-	if len(notes) > 0 {
-		// ADR-0187 D6: what the approver must see first (scan verdicts,
-		// synonym collisions).
-		b.WriteString("CHECK: " + strings.Join(notes, "; ") + " — ")
+	// ADR-0187 D6: what the approver must see first (scan verdicts, synonym
+	// collisions), then the plugins' draft check findings.
+	checks := slices.Clone(notes)
+	for _, f := range dr.Findings {
+		checks = append(checks, f.Line())
+	}
+	if len(checks) > 0 {
+		b.WriteString("CHECK: " + strings.Join(checks, "; ") + " — ")
 	}
 	fmt.Fprintf(&b, "%s change to ontology %q (v%d): ", dr.Class, dr.Namespace, dr.BaseVersion)
 	parts := make([]string, 0, len(dr.Changes))

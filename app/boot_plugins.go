@@ -211,7 +211,8 @@ func (b *kernelBuild) buildPluginSeams() error {
 	// through the operator audit seam, and records denials and expiries on a
 	// reconcile loop. Served on the agent plane as Orchestrator/ProposeOntologyChange
 	// (cambrianServer.OntologyDrafts below).
-	ontologyDrafts, odErr := ontology.NewDrafts(vec.Pool(), onto, toolApproval, credSeams.recordAudit, slog.Default())
+	ontologyDrafts, odErr := ontology.NewDrafts(vec.Pool(), onto, toolApproval, credSeams.recordAudit, slog.Default(),
+		b.opts.OntologyDraftChecks)
 	if odErr != nil {
 		return fmt.Errorf("ontology drafts: %w", odErr)
 	}

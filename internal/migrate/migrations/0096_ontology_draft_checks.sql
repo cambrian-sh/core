@@ -1,0 +1,14 @@
+-- 0096_ontology_draft_checks.sql — a drafted ontology change keeps the plugins' check findings
+-- (ENG-3462; ADR-0149 D2, ADR-0187).
+-- cambrian:not-destructive: adds one column with a default to ontology_drafts; no stored value is changed or dropped.
+-- ADDITIVE: an older binary neither writes nor reads the column (its rows keep the empty list).
+--
+-- When an agent drafts a change, the deployment's draft checks (domain.OntologyDraftCheck; for
+-- example a bounded probe of a drafted relation join at its source) run once, as the proposer,
+-- before the draft is recorded. Their findings are written here with the draft row, in the same
+-- append-only INSERT, and shown to the approver. A finding is evidence, never a condition: the
+-- draft is recorded whatever it says. Drafts recorded before this migration hold '[]'.
+--
+-- ADD COLUMN is not an UPDATE: the append-only trigger of 0041 does not fire on it.
+-- Rollback: ALTER TABLE ontology_drafts DROP COLUMN checks;
+ALTER TABLE ontology_drafts ADD COLUMN IF NOT EXISTS checks JSONB NOT NULL DEFAULT '[]'::jsonb;

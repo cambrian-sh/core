@@ -57,6 +57,10 @@ type OntologyDraft struct {
 	Changes     []OntologyChange
 	Reason      string
 	CreatedAt   time.Time
+	// Findings are the plugins' draft checks, run when the draft was recorded
+	// (ontology_draft_check.go): evidence for the approver, never a condition
+	// of the draft.
+	Findings []OntologyDraftFinding
 
 	// State is the latest state; ApprovalID the approval raised for it.
 	State      OntologyDraftState

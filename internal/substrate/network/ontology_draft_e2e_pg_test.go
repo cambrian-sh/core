@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -55,10 +56,13 @@ func TestPg_E2E_AgentDraftApprovedByAPersonReachesTheNextWrite(t *testing.T) {
 	}
 	hub := domain.NewAddressedHub(domain.AddressedHubConfig{Store: postgres.NewPgApprovalStore(pool)})
 	audit := operator.NewInMemoryAuditStore()
+	// A deployment's draft check (ENG-3462): it runs once as the proposer and
+	// its finding reaches the approver with the draft.
+	check := &recordingDraftCheck{}
 	drafts, err := ontology.NewDrafts(pool, onto, hub, func(ctx context.Context, e domain.AuditEntry) error {
 		_, err := audit.Record(ctx, e)
 		return err
-	}, nil)
+	}, nil, []domain.OntologyDraftCheck{check})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +122,15 @@ func TestPg_E2E_AgentDraftApprovedByAPersonReachesTheNextWrite(t *testing.T) {
 		len(view.Draft.Change.Kinds[0].Predicates["status"].Enum) != 3 || len(view.Current.Kinds) != 1 ||
 		len(view.Current.Kinds[0].Predicates["status"].Enum) != 2 || view.DryRun == nil || view.DryRunRefusal != "" {
 		t.Fatalf("approver's view: %+v found=%v %v", view, found, err)
+	}
+	// The draft check ran once, as the proposing agent; its finding is stored
+	// with the draft and leads the approval's preview.
+	if len(check.as) != 1 || check.as[0] != "agent:planner" {
+		t.Fatalf("draft check ran as %v, want once as agent:planner", check.as)
+	}
+	if len(view.Draft.Findings) != 1 || view.Draft.Findings[0].Summary != "order: 3 values" ||
+		view.Draft.Findings[0].Check != "recording" || !strings.Contains(ap.ArgsPreview, "CHECK: kind order: order: 3 values") {
+		t.Fatalf("finding: %+v preview %q", view.Draft.Findings, ap.ArgsPreview)
 	}
 	// The operator plane's own authentication: the bearer token resolves the person.
 	auth := operator.UnaryAuthInterceptor(tokenAuth{"tok-alice": {Principal: domain.UserPrincipal("alice"), Roles: []string{"member"}},
@@ -186,6 +199,21 @@ func TestPg_E2E_AgentDraftApprovedByAPersonReachesTheNextWrite(t *testing.T) {
 	if _, has := reflect.TypeOf((*pb.OrchestratorServer)(nil)).Elem().MethodByName("ApplyOntologyChange"); has {
 		t.Fatal("the agent plane must not expose ApplyOntologyChange")
 	}
+}
+
+// recordingDraftCheck is a draft check that records who it ran as.
+type recordingDraftCheck struct{ as []string }
+
+func (*recordingDraftCheck) Name() string { return "recording" }
+
+func (c *recordingDraftCheck) Check(ctx context.Context, _ string, change domain.OntologyDoc, _ domain.PrincipalRef) []domain.OntologyDraftFinding {
+	c.as = append(c.as, domain.PrincipalFromContext(ctx).String())
+	var out []domain.OntologyDraftFinding
+	for _, k := range change.Kinds {
+		out = append(out, domain.OntologyDraftFinding{Subject: "kind " + k.Kind,
+			Summary: fmt.Sprintf("%s: %d values", k.Kind, len(k.Predicates["status"].Enum))})
+	}
+	return out
 }
 
 // mustList lists only the approvals this test raises — ontology_change items

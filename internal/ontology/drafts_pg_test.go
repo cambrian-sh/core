@@ -42,7 +42,7 @@ func newPgDraftRig(t *testing.T) (pgDraftRig, context.Context) {
 	}
 	hub := domain.NewAddressedHub(domain.AddressedHubConfig{Store: postgres.NewPgApprovalStore(pool)})
 	audit := &auditLog{}
-	d, err := NewDrafts(pool, o, hub, audit.record, nil)
+	d, err := NewDrafts(pool, o, hub, audit.record, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestPg_Drafts_DenyAndExpiryWriteNoDeclaration(t *testing.T) {
 	// Expiry: a draft raised by a hub whose clock has run past the window.
 	past := time.Now().Add(-8 * 24 * time.Hour)
 	oldHub := domain.NewAddressedHub(domain.AddressedHubConfig{Store: postgres.NewPgApprovalStore(r.pool), Now: func() time.Time { return past }})
-	oldDrafts, err := NewDrafts(r.pool, r.o, oldHub, r.audit.record, nil)
+	oldDrafts, err := NewDrafts(r.pool, r.o, oldHub, r.audit.record, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

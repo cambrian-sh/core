@@ -41,7 +41,8 @@ func TestWithoutPublicAlters_KeepsAltersOfEarlierScratchTables(t *testing.T) {
 // the list.
 func TestWithFollowUps(t *testing.T) {
 	got := withFollowUps([]string{"0040_ontology_declarations.sql", "0041_ontology_drafts.sql"})
-	want := []string{"0040_ontology_declarations.sql", "0041_ontology_drafts.sql", "0089_ontology_declaration_pack.sql"}
+	want := []string{"0040_ontology_declarations.sql", "0041_ontology_drafts.sql", "0089_ontology_declaration_pack.sql",
+		"0096_ontology_draft_checks.sql"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("got %v, want %v", got, want)
 	}
