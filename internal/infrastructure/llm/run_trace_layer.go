@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,11 @@ type runTraceGenerator struct {
 	tracer  domain.RunTracer
 	id      string
 	purpose string
+	// model is the provider model id the generator is configured to send,
+	// recorded on every call so a reviewer sees which model served it (ADR-0195
+	// D8 as amended by the owner, 3 Dec 2026: record the model and the settings
+	// actually applied). "" when unknown.
+	model string
 }
 
 // SetRunTracer installs the run tracer. Bootstrap-time; nil leaves tracing off.
@@ -43,6 +49,19 @@ func (g *runTraceGenerator) requestAttrs(req domain.GenerateRequest) map[string]
 		"cambrian.generator.id":   g.id,
 		"cambrian.purpose":        g.purpose,
 		domain.GenAIInputMessages: domain.GenAIMessages(req.Messages),
+	}
+	if g.model != "" {
+		attrs["cambrian.generator.model"] = g.model
+	}
+	// The settings sent (ADR-0195 D8). Whether the provider path applied them is
+	// on the finished span: a field the generator ignored is listed in
+	// cambrian.response.ignored, and cambrian.request.temperature_applied says
+	// so for temperature directly.
+	if t := req.Options.Temperature; t != nil {
+		attrs[domain.GenAIRequestTemperature] = *t
+	}
+	if req.Options.MaxTokens > 0 {
+		attrs[domain.GenAIRequestMaxTokens] = req.Options.MaxTokens
 	}
 	if len(req.System) > 0 {
 		sys := make([]map[string]any, 0, len(req.System))
@@ -108,6 +127,9 @@ func (g *runTraceGenerator) span(ctx context.Context, id string, start time.Time
 		attrs[domain.GenAIUsageCacheReadInput] = resp.Usage.CacheRead
 		if len(resp.Ignored) > 0 {
 			attrs["cambrian.response.ignored"] = resp.Ignored
+		}
+		if req.Options.Temperature != nil {
+			attrs["cambrian.request.temperature_applied"] = !slices.Contains(resp.Ignored, domain.FieldTemperature)
 		}
 	}
 	g.tracer.Span(ctx, s)

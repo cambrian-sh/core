@@ -116,6 +116,8 @@ const (
 	GenAIOperationName       = "gen_ai.operation.name"
 	GenAIProviderName        = "gen_ai.provider.name"
 	GenAIRequestModel        = "gen_ai.request.model"
+	GenAIRequestTemperature  = "gen_ai.request.temperature"
+	GenAIRequestMaxTokens    = "gen_ai.request.max_tokens"
 	GenAIResponseModel       = "gen_ai.response.model"
 	GenAIResponseFinish      = "gen_ai.response.finish_reasons"
 	GenAIUsageInputTokens    = "gen_ai.usage.input_tokens"

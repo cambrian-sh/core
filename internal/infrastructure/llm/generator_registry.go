@@ -13,9 +13,12 @@ import (
 // GeneratorEntry is a constructed generator plus the metadata the Provider needs
 // to route to and account for it. Keyed by the stable generator id (ADR-0042 D2).
 type GeneratorEntry struct {
-	ID           string
-	Generator    domain.Generator
-	Provider     string
+	ID        string
+	Generator domain.Generator
+	Provider  string
+	// Model is the provider's model id the generator sends; the run trace records
+	// it on every call (ADR-0195 D8 as amended by the owner, 3 Dec 2026).
+	Model        string
 	Capabilities []string
 	// ContextWindowTokens and MaxTokens feed the pre-send context-window check
 	// (contextGuardGenerator); 0 window = unknown, no check.
@@ -43,6 +46,7 @@ func NewGeneratorRegistry(generators []config.GeneratorConfig) (*GeneratorRegist
 			ID:           g.ID,
 			Generator:    gen,
 			Provider:     g.Provider,
+			Model:        g.Model,
 			Capabilities: g.Capabilities,
 
 			ContextWindowTokens: g.ContextWindowTokens,

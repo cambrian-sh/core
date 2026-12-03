@@ -304,7 +304,7 @@ func (p *Provider) decorate(entry GeneratorEntry, tracePurpose, meterPurpose str
 	// ADR-0145 D10: the run trace sits inside the schema-repair layer, so each
 	// attempt is its own span with exactly what the model was sent.
 	if p.runTracer != nil {
-		gen = &runTraceGenerator{inner: gen, tracer: p.runTracer, id: id, purpose: tracePurpose}
+		gen = &runTraceGenerator{inner: gen, tracer: p.runTracer, id: id, purpose: tracePurpose, model: entry.Model}
 	}
 	if p.traceWrapper != nil {
 		gen = p.traceWrapped(gen, tracePurpose)
