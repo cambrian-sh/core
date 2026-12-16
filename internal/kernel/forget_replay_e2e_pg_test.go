@@ -38,6 +38,11 @@ func (c *countingBlobs) Put(ctx context.Context, data []byte, nodeType string, l
 // after an erase of the document: nothing reappears in any table, no evidence row
 // is re-created and no bytes are re-written to the content store. A delivery
 // accepted after the erase is a new act (Q4).
+//
+// Condition: "Given erasure is on and a document is erased, when a delivery of
+// the document from before the erase is replayed, then memory does not hold it."
+//
+// Scenario: ENGINE-REQ-9 Erased stays erased
 func TestPg_Forget_NoResurrection_ReactiveReplay(t *testing.T) {
 	g := newGate(t)
 	raw, err := storage.NewBBoltContentStore(filepath.Join(t.TempDir(), "content.db"), filepath.Join(t.TempDir(), "blobs"))
