@@ -85,6 +85,11 @@ func bindChild(sub *Subtasks, lease LeaseID, id string, effects []ToolEffect, to
 // The ceiling holds with AllowAllAuthorizer: read and egress_read run; write
 // (memory notes, schedules), egress_send, plain egress and inferred egress are
 // refused before dispatch. The same tools run on a non-subtask lease.
+//
+// Condition: "Then the engine refuses the tool call and the parent run
+// continues" - the parent's lease still runs its own calls afterwards.
+//
+// Scenario: ENGINE-REQ-22 A subtask cannot write
 func TestSubtaskEffectCeiling_EnforcedByTheKernelUnderAllowAll(t *testing.T) {
 	h := &countingHandler{result: []byte(`{"ok":true}`)}
 	e, sub := subtaskExec(t, h)
