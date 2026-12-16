@@ -207,6 +207,11 @@ func listen(t *testing.T) (string, func()) {
 // state or write outside its working directory, sees exactly its staged inputs
 // (read-only) and the parameters, runs with thread counts pinned to 1, and
 // leaves no staged or working directory behind.
+//
+// Acceptance: "Given run_python with a staged input file, When the code
+// writes to the input and opens a socket to a non-allowlisted host, Then both
+// fail."
+// Scenario: ENGINE-REQ-12 Sandbox cannot write inputs or reach the net
 func TestE2E_OfflineConfinedStagedRun(t *testing.T) {
 	env := newE2E(t, fakePython(t), nil)
 	addr, stop := listen(t)
