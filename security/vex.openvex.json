@@ -1,10 +1,203 @@
 {
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/cambrian-sh/core/security/vex.openvex.json",
-  "author": "cambrian-core maintainers (CAMBR-TK308)",
-  "timestamp": "2026-12-16T19:50:00Z",
-  "version": 1,
+  "author": "cambrian-core maintainers (CAMBR-TK308, CAMBR-TK313)",
+  "timestamp": "2026-12-16T20:45:00Z",
+  "version": 2,
   "statements": [
+    {
+      "vulnerability": {
+        "name": "GHSA-22hg-r758-rrw9",
+        "aliases": [
+          "BIT-pillow-2026-112390",
+          "CVE-2026-112390"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-24rc-8hj2-v98c",
+        "aliases": [
+          "BIT-pillow-2026-96638",
+          "CVE-2026-96638"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-254f-3936-288h",
+        "aliases": [
+          "BIT-pillow-2026-112391",
+          "CVE-2026-112391"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-27h8-gf7j-v5hc",
+        "aliases": [
+          "BIT-pillow-2026-112392",
+          "CVE-2026-112392",
+          "PYSEC-2026-4326"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-332p-7hrc-92wf",
+        "aliases": [
+          "BIT-pillow-2026-112393",
+          "CVE-2026-112393"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-3j72-p6qg-6xp7",
+        "aliases": [
+          "BIT-pillow-2026-96642",
+          "CVE-2026-96642",
+          "PYSEC-2026-4341"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-4558-3h8r-v8xp",
+        "aliases": [
+          "BIT-pillow-2026-112394",
+          "CVE-2026-112394",
+          "PYSEC-2026-4327"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-462x-pgg6-55fp",
+        "aliases": [
+          "BIT-pillow-2026-112395",
+          "CVE-2026-112395"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-4rm8-3hmm-39fg",
+        "aliases": [
+          "BIT-pillow-2026-96641",
+          "CVE-2026-96641",
+          "PYSEC-2026-4340"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-4rr5-89j8-mwwm",
+        "aliases": [
+          "BIT-pillow-2026-112396",
+          "CVE-2026-112396",
+          "PYSEC-2026-4328"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-58r4-6rv3-gfh8",
+        "aliases": [
+          "BIT-pillow-2026-112397",
+          "CVE-2026-112397",
+          "PYSEC-2026-4329"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
     {
       "vulnerability": {
         "name": "GHSA-5rjg-fvgr-3xxf",
@@ -21,7 +214,142 @@
       ],
       "status": "not_affected",
       "justification": "component_not_present",
-      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 84.2.1; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-5x8w-8jj5-q52h",
+        "aliases": [
+          "BIT-pillow-2026-112398",
+          "CVE-2026-112398",
+          "PYSEC-2026-4330"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-5xm2-6676-qcp9",
+        "aliases": [
+          "BIT-pillow-2026-112399",
+          "CVE-2026-112399"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-654x-cwwv-5j9c",
+        "aliases": [
+          "BIT-pillow-2026-114501",
+          "CVE-2026-114501",
+          "PYSEC-2026-4336"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-65pc-fj4g-8rjx",
+        "aliases": [
+          "CVE-2026-45409",
+          "PYSEC-2026-215"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/idna@3.9.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved idna 3.9.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins idna 3.22; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-65qm-jvmh-6pqg",
+        "aliases": [
+          "BIT-pillow-2026-112400",
+          "CVE-2026-112400"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-6q48-6c7w-9gw2",
+        "aliases": [
+          "CVE-2026-144304",
+          "PYSEC-2026-4320"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/certifi@2026.7.22"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved certifi 2026.7.22 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins certifi 2026.11.20; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-74r2-7ff9-mjj2",
+        "aliases": [
+          "BIT-pillow-2026-112401",
+          "CVE-2026-112401"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-78g4-xqwv-q3g8",
+        "aliases": []
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
     },
     {
       "vulnerability": {
@@ -61,6 +389,42 @@
     },
     {
       "vulnerability": {
+        "name": "GHSA-7mwm-ghpf-9vrm",
+        "aliases": [
+          "BIT-pillow-2026-112402",
+          "CVE-2026-112402",
+          "PYSEC-2026-4331"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-8g5g-8vmr-9782",
+        "aliases": [
+          "BIT-pillow-2026-112403",
+          "CVE-2026-112403",
+          "PYSEC-2026-4332"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
         "name": "GHSA-8xx6-hgc6-gc2m",
         "aliases": [
           "CVE-2026-84382",
@@ -78,6 +442,59 @@
     },
     {
       "vulnerability": {
+        "name": "GHSA-9v9v-9qvf-h2hj",
+        "aliases": [
+          "BIT-pillow-2026-96644",
+          "CVE-2026-96644",
+          "PYSEC-2026-4343"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-c6hw-5grf-ff96",
+        "aliases": [
+          "BIT-pillow-2026-112404",
+          "CVE-2026-112404"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-cp9v-662q-vvx9",
+        "aliases": [
+          "BIT-pillow-2026-112405",
+          "CVE-2026-112405",
+          "PYSEC-2026-4333"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
         "name": "GHSA-cx63-2mw6-8hw5",
         "aliases": [
           "BIT-setuptools-2024-6345",
@@ -92,7 +509,7 @@
       ],
       "status": "not_affected",
       "justification": "component_not_present",
-      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 84.2.1; that version is outside this advisory's affected versions."
     },
     {
       "vulnerability": {
@@ -113,6 +530,128 @@
     },
     {
       "vulnerability": {
+        "name": "GHSA-f2g6-542v-9j58",
+        "aliases": [
+          "BIT-pillow-2026-112406",
+          "CVE-2026-112406"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-fc9g-5qg7-mf45",
+        "aliases": [
+          "BIT-pillow-2026-112891",
+          "CVE-2026-112891"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-g4qv-2jxx-769h",
+        "aliases": [
+          "BIT-pillow-2026-96643",
+          "CVE-2026-96643",
+          "PYSEC-2026-4342"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-g7cr-3p24-7wf7",
+        "aliases": [
+          "BIT-pillow-2026-96778",
+          "CVE-2026-96778"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-g842-9rc4-69pw",
+        "aliases": [
+          "BIT-pillow-2026-96637",
+          "CVE-2026-96637",
+          "PYSEC-2026-4338"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-gg2r-wvfm-q9rx",
+        "aliases": [
+          "BIT-pillow-2026-112892",
+          "CVE-2026-112892"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-h35f-9h28-mq5c",
+        "aliases": [
+          "BIT-setuptools-2026-59890",
+          "CVE-2026-59890",
+          "PYSEC-2026-3447"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/setuptools@9.1.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 84.2.1; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
         "name": "GHSA-h4x7-gw46-3wm6",
         "aliases": [
           "CVE-2026-84379",
@@ -127,6 +666,110 @@
       "status": "not_affected",
       "justification": "component_not_present",
       "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-j4m9-6w36-pw47",
+        "aliases": [
+          "BIT-pillow-2026-112893",
+          "CVE-2026-112893"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-jg86-v3jv-hrpm",
+        "aliases": [
+          "BIT-pillow-2026-112894",
+          "CVE-2026-112894"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-mrfp-p49p-3hf2",
+        "aliases": [
+          "BIT-pillow-2026-96640",
+          "CVE-2026-96640"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-p4wg-p73j-c528",
+        "aliases": [
+          "BIT-pillow-2026-112895",
+          "CVE-2026-112895"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-p8hx-v2p6-rp84",
+        "aliases": [
+          "BIT-pillow-2026-96636",
+          "CVE-2026-96636",
+          "PYSEC-2026-4337"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-pchr-8j38-3x4p",
+        "aliases": [
+          "BIT-pillow-2026-112896",
+          "CVE-2026-112896",
+          "PYSEC-2026-4334"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
     },
     {
       "vulnerability": {
@@ -147,6 +790,23 @@
     },
     {
       "vulnerability": {
+        "name": "GHSA-q45j-58j2-45rg",
+        "aliases": [
+          "BIT-pillow-2026-112897",
+          "CVE-2026-112897"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
         "name": "GHSA-r9hx-vwmv-q579",
         "aliases": [
           "BIT-setuptools-2022-40897",
@@ -161,7 +821,128 @@
       ],
       "status": "not_affected",
       "justification": "component_not_present",
-      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 84.2.1; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-rfgq-q3w2-pmv2",
+        "aliases": [
+          "BIT-pillow-2026-112898",
+          "CVE-2026-112898"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-v9pv-5gc8-w2m6",
+        "aliases": [
+          "BIT-pillow-2026-96639",
+          "CVE-2026-96639",
+          "PYSEC-2026-4339"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-vx6w-vv9f-6gvg",
+        "aliases": [
+          "BIT-pillow-2026-112899",
+          "CVE-2026-112899"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-w889-685w-c8fh",
+        "aliases": [
+          "BIT-pillow-2026-112900",
+          "CVE-2026-112900"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-wqgw-9xfh-qf2g",
+        "aliases": [
+          "BIT-pillow-2026-128066",
+          "CVE-2026-128066"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-xcvg-w56q-r89m",
+        "aliases": [
+          "BIT-pillow-2026-128067",
+          "CVE-2026-128067"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-xgh8-jp6q-p5x8",
+        "aliases": [
+          "BIT-pillow-2026-112901",
+          "CVE-2026-112901",
+          "PYSEC-2026-4335"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
     },
     {
       "vulnerability": {
@@ -182,6 +963,24 @@
     },
     {
       "vulnerability": {
+        "name": "GHSA-xvh5-g6gv-559v",
+        "aliases": [
+          "BIT-pillow-2026-112902",
+          "CVE-2026-112902",
+          "PYSEC-2026-4363"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
         "name": "PYSEC-2022-43012",
         "aliases": [
           "BIT-setuptools-2022-40897",
@@ -196,7 +995,7 @@
       ],
       "status": "not_affected",
       "justification": "component_not_present",
-      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 84.2.1; that version is outside this advisory's affected versions."
     },
     {
       "vulnerability": {
@@ -214,7 +1013,7 @@
       ],
       "status": "not_affected",
       "justification": "component_not_present",
-      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 84.2.1; that version is outside this advisory's affected versions."
     },
     {
       "vulnerability": {
@@ -232,7 +1031,42 @@
       ],
       "status": "not_affected",
       "justification": "component_not_present",
-      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 84.2.1; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-215",
+        "aliases": [
+          "CVE-2026-45409",
+          "GHSA-65pc-fj4g-8rjx"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/idna@3.9.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved idna 3.9.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins idna 3.22; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-3447",
+        "aliases": [
+          "BIT-setuptools-2026-59890",
+          "CVE-2026-59890",
+          "GHSA-h35f-9h28-mq5c"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/setuptools@9.1.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 84.2.1; that version is outside this advisory's affected versions."
     },
     {
       "vulnerability": {
@@ -354,6 +1188,365 @@
       "status": "not_affected",
       "justification": "component_not_present",
       "impact_statement": "osv-scanner resolved transformers 5.9.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins transformers 5.13.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4320",
+        "aliases": [
+          "CVE-2026-144304",
+          "GHSA-6q48-6c7w-9gw2"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/certifi@2026.7.22"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved certifi 2026.7.22 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins certifi 2026.11.20; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4326",
+        "aliases": [
+          "BIT-pillow-2026-112392",
+          "CVE-2026-112392",
+          "GHSA-27h8-gf7j-v5hc"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4327",
+        "aliases": [
+          "BIT-pillow-2026-112394",
+          "CVE-2026-112394",
+          "GHSA-4558-3h8r-v8xp"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4328",
+        "aliases": [
+          "BIT-pillow-2026-112396",
+          "CVE-2026-112396",
+          "GHSA-4rr5-89j8-mwwm"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4329",
+        "aliases": [
+          "BIT-pillow-2026-112397",
+          "CVE-2026-112397",
+          "GHSA-58r4-6rv3-gfh8"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4330",
+        "aliases": [
+          "BIT-pillow-2026-112398",
+          "CVE-2026-112398",
+          "GHSA-5x8w-8jj5-q52h"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4331",
+        "aliases": [
+          "BIT-pillow-2026-112402",
+          "CVE-2026-112402",
+          "GHSA-7mwm-ghpf-9vrm"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4332",
+        "aliases": [
+          "BIT-pillow-2026-112403",
+          "CVE-2026-112403",
+          "GHSA-8g5g-8vmr-9782"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4333",
+        "aliases": [
+          "BIT-pillow-2026-112405",
+          "CVE-2026-112405",
+          "GHSA-cp9v-662q-vvx9"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4334",
+        "aliases": [
+          "BIT-pillow-2026-112896",
+          "CVE-2026-112896",
+          "GHSA-pchr-8j38-3x4p"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4335",
+        "aliases": [
+          "BIT-pillow-2026-112901",
+          "CVE-2026-112901",
+          "GHSA-xgh8-jp6q-p5x8"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4336",
+        "aliases": [
+          "BIT-pillow-2026-114501",
+          "CVE-2026-114501",
+          "GHSA-654x-cwwv-5j9c"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4337",
+        "aliases": [
+          "BIT-pillow-2026-96636",
+          "CVE-2026-96636",
+          "GHSA-p8hx-v2p6-rp84"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4338",
+        "aliases": [
+          "BIT-pillow-2026-96637",
+          "CVE-2026-96637",
+          "GHSA-g842-9rc4-69pw"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4339",
+        "aliases": [
+          "BIT-pillow-2026-96639",
+          "CVE-2026-96639",
+          "GHSA-v9pv-5gc8-w2m6"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4340",
+        "aliases": [
+          "BIT-pillow-2026-96641",
+          "CVE-2026-96641",
+          "GHSA-4rm8-3hmm-39fg"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4341",
+        "aliases": [
+          "BIT-pillow-2026-96642",
+          "CVE-2026-96642",
+          "GHSA-3j72-p6qg-6xp7"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4342",
+        "aliases": [
+          "BIT-pillow-2026-96643",
+          "CVE-2026-96643",
+          "GHSA-g4qv-2jxx-769h"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4343",
+        "aliases": [
+          "BIT-pillow-2026-96644",
+          "CVE-2026-96644",
+          "GHSA-9v9v-9qvf-h2hj"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-4363",
+        "aliases": [
+          "BIT-pillow-2026-112902",
+          "CVE-2026-112902",
+          "GHSA-xvh5-g6gv-559v"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@12.3.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
     }
   ]
 }

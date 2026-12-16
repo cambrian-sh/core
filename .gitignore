@@ -133,3 +133,6 @@ __pycache__/
 *~
 .*.tmp-*
 *.pre-compact
+
+# HQ test reports (CAMBR-TK306)
+.hq/out/

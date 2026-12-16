@@ -602,7 +602,9 @@ _NVIDIA = "LicenseRef-NVIDIA-Proprietary"
 _NVIDIA_WHERE = "the wheel's METADATA License-Expression, read 2026-11-25"
 LICENCE_OVERRIDES: dict[str, tuple[str, str, str]] = {
     "autograd-gamma": ("0.4.2", "MIT", "github.com/CamDavidsonPilon/autograd-gamma LICENSE, read 2026-11-25"),
-    "cuda-toolkit": ("13.0.2", _NVIDIA, "NVIDIA metapackage, no licence file; NVIDIA CUDA EULA, read 2026-11-25"),
+    # Re-checked for 13.0.3.0 (torch 2.13.0, CAMBR-TK308): still the metapackage
+    # with only METADATA, WHEEL and RECORD and no licence field.
+    "cuda-toolkit": ("13.0.3.0", _NVIDIA, "NVIDIA metapackage, no licence file; NVIDIA CUDA EULA, read 2026-12-16"),
     "nvidia-cuda-runtime": ("13.0.96", _NVIDIA, _NVIDIA_WHERE),
     "nvidia-cudnn-cu13": ("9.20.0.48", _NVIDIA, _NVIDIA_WHERE),
     "nvidia-nccl-cu13": ("2.29.7", _NVIDIA, _NVIDIA_WHERE),

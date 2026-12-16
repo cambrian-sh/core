@@ -1,0 +1,40 @@
+# HQ repository layer (CAMBR-TK306). With this file the runner runs only gates.commit below, not its
+# own gate list, so every gate this repository had is here. Gate scripts stay at the workspace root
+# (.hq-gates, owner decision CAMBR-EL95). HQ gives a repo.yaml gate no list of changed files, so
+# with-changed-files.sh computes it for the scripts that need one.
+repo: cambrian-core
+quality:
+  tests:
+    # ./internal/archlint always runs: HQ counts a report with no test case as missing results.
+    # Acceptance tests: a test function with "// Scenario: ENGINE-REQ-<n> <name>" above it.
+    - name: acceptance
+      level: unit
+      type: functional
+      command: '"C:/Program Files/Git/bin/bash.exe" C:/Users/afsin/Dev/cambrian/.hq-gates/go-acceptance-junit.sh .hq/out/junit.xml ./internal/archlint'
+      results: .hq/out/junit.xml
+      patterns: ["**/*_test.go"]
+      groups:
+        - {level: acceptance, type: functional, requirement: true}
+        - {level: unit, type: functional}
+  security:
+    # osv-scanner resolves the agents' direct-only requirements.txt itself; the agent env installs
+    # only agents/base.lock (ADR-0157 D7.4). The VEX report states the advisories that do not
+    # affect the base.lock pins (CAMBR-TK308, CAMBR-TK313).
+    - kind: vex
+      report: security/vex.openvex.json
+gates:
+  commit:
+    - name: gofmt
+      command: '"C:/Program Files/Git/bin/bash.exe" C:/Users/afsin/Dev/cambrian/.hq-gates/with-changed-files.sh go-fmt-files.sh'
+    - name: vet
+      command: '"C:/Program Files/Git/bin/bash.exe" C:/Users/afsin/Dev/cambrian/.hq-gates/with-changed-files.sh go-vet-files.sh'
+    - name: build
+      command: go build ./...
+    - name: test
+      command: '"C:/Program Files/Git/bin/bash.exe" C:/Users/afsin/Dev/cambrian/.hq-gates/with-changed-files.sh core-test-touched.sh'
+    - name: archlint
+      command: go test -count=1 ./internal/archlint/
+    - name: separability
+      command: '"C:/Program Files/Git/bin/bash.exe" scripts/check-separability.sh'
+    - name: baselock-methods
+      command: '"C:/Program Files/Git/bin/bash.exe" C:/Users/afsin/Dev/cambrian/.hq-gates/with-changed-files.sh core-baselock-methods.sh'
