@@ -60,6 +60,12 @@ func TestToolHooks_CannotWidenADangerousAsk(t *testing.T) {
 	}
 }
 
+// Condition: "Given an operator hook that returns allow for a call the policy
+// denies, when the agent makes the call, then the call is denied." The real
+// ToolExecutor refuses the ungranted call before the hook runs, so the hook's
+// allow cannot undo the denial.
+//
+// Scenario: ENGINE-REQ-31 Hook cannot grant
 func TestToolHooks_PolicyDenyIsNeverSeenOrUndone(t *testing.T) {
 	t.Parallel()
 	called := false
