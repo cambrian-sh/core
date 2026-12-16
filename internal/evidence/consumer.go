@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	// Retry jitter only; nothing secret or security-relevant comes from it (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"math/rand/v2"
 	"time"
 

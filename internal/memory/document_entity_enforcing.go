@@ -52,6 +52,9 @@ func (w *EnforcingDocumentStore) SaveDocument(ctx context.Context, doc domain.So
 	// refused, never stored with those tags dropped. The error is both
 	// ErrDocumentWriteDenied and the strict refusal (which names the tags and
 	// unwraps to authz.ErrWriteDenied, so the ingest RPC maps it to InvalidArgument).
+	// ClassifyWriteStrict returns its decision with the error on purpose: the denial log needs
+	// dec.Reason, and dec is a value, never nil (CAMBR-TK308).
+	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 	final, dec, err := authz.ClassifyWriteStrict(ctx, w.authz, principal, domain.ClassificationHint(doc.Tags))
 	if err != nil {
 		w.logger.WarnContext(ctx, "authz: document write denied",

@@ -20,15 +20,21 @@ func checkPythonDeps(ctx context.Context, pythonPath string, deps []string, extr
 	if len(deps) == 0 {
 		return nil
 	}
-	script := "import importlib.util as u,sys\n" +
-		"deps=" + pyStrList(deps) + "\n" +
-		"missing=[m for m in deps if u.find_spec(m) is None]\n" +
+	// The names travel as argv, never inside the script text: a manifest's
+	// python_deps cannot change the code Python runs (CAMBR-TK308; this replaced
+	// pyStrList, which built a Python list literal by stripping quotes).
+	const script = "import importlib.util as u,sys\n" +
+		"missing=[m for m in sys.argv[1:] if u.find_spec(m) is None]\n" +
 		"sys.stdout.write(','.join(missing))\n" +
 		"sys.exit(1 if missing else 0)\n"
 
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, pythonPath, "-c", script)
+	// The interpreter is the kernel-managed env's (ADR-0157 D7), the script is
+	// the constant above, and the dependency names are plain argv items that no
+	// shell sees.
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
+	cmd := exec.CommandContext(cctx, pythonPath, append([]string{"-c", script}, deps...)...)
 	cmd.Env = append(procenv.Allowlisted(nil), extraEnv...) // SEC-01: the check runs deny-by-default too
 
 	out, err := cmd.Output()
@@ -39,18 +45,6 @@ func checkPythonDeps(ctx context.Context, pythonPath string, deps []string, extr
 		return fmt.Errorf("missing Python dependencies: %s (pip install -r the agent's requirements.txt)", missing)
 	}
 	return fmt.Errorf("python dependency self-check could not run: %w", err)
-}
-
-// pyStrList renders a Go string slice as a Python list literal. Quotes are
-// stripped from each item so the interpolated names cannot break out of the
-// literal (the names are import identifiers, not arbitrary code).
-func pyStrList(items []string) string {
-	quoted := make([]string, 0, len(items))
-	for _, s := range items {
-		s = strings.NewReplacer("'", "", "\"", "", "\n", "", "\\", "").Replace(s)
-		quoted = append(quoted, "'"+s+"'")
-	}
-	return "[" + strings.Join(quoted, ",") + "]"
 }
 
 // verifyPythonDeps runs the PLAT-01 dependency self-check for a Python agent

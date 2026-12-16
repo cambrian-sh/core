@@ -97,3 +97,20 @@ func TestHealthzHandler_Components(t *testing.T) {
 		t.Fatalf("grpc chat lane once up: %v %v", resp.GetStatus(), err)
 	}
 }
+
+// CAMBR-TK308: the body echoes the ?component= query, so it is served as plain
+// text with nosniff and never as something a browser could read as HTML.
+func TestHealthzHandler_PlainTextNoSniff(t *testing.T) {
+	c := New(func(context.Context) error { return nil })
+	h := c.HealthzHandler()
+	for _, target := range []string{"/healthz", "/healthz?component=%3Cscript%3E"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options %q, want nosniff", target, got)
+		}
+		if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain") {
+			t.Errorf("%s: Content-Type %q, want text/plain", target, got)
+		}
+	}
+}

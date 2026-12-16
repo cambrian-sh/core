@@ -84,6 +84,8 @@ func startDockerAgent(ctx context.Context, p *Policy, spec Spec, tp TierPolicy, 
 	if err != nil {
 		return err
 	}
+	// The operator-configured docker CLI with a kernel-built agent argv (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.Command(bin, args...) //nolint:gosec // configured docker CLI and kernel-built agent command
 	cmd.Env = cliEnv
 	name := args[indexOf(args, "--name")+1]
@@ -123,6 +125,8 @@ func (h *containerHandle) reclaimScratch(ctx context.Context, workdir string) er
 	ctx, cancel := context.WithTimeout(ctx, reclaimTimeout)
 	defer cancel()
 	args := reclaimArgs(h.name, h.reclaim.image, h.reclaim.user, workdir)
+	// The operator-configured docker CLI with a kernel-built argv (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, h.bin, args...) //nolint:gosec // configured docker CLI, kernel-built argv
 	cmd.Env = procenv.Allowlisted([]string{"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"})
 	if out, err := cmd.CombinedOutput(); err != nil {

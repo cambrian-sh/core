@@ -412,6 +412,9 @@ func socketPathIn(dir, agentID, instanceID string) string {
 		// cannot start.
 		name = ""
 	} else if len(name) > budget {
+		// A short digest that keeps a shortened socket name unique, not a security hash
+		// (CAMBR-TK308).
+		// nosemgrep: go.lang.security.audit.crypto.use_of_weak_crypto.use-of-sha1
 		digest := fmt.Sprintf("%x", sha1.Sum([]byte(agentID)))[:6]
 		if budget > len(digest)+1 {
 			name = name[:budget-len(digest)-1] + "-" + digest
@@ -436,6 +439,9 @@ func (im *InstanceManager) buildAgentCmd(def *domain.AgentDefinition, inst *doma
 		if err != nil {
 			return nil, err
 		}
+		// The managed env's interpreter runs the installed agent's entry point (operator-installed
+		// package); the other args are kernel-built; argv, no shell (CAMBR-TK308).
+		// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 		cmd = exec.Command(pi.Path, def.ExecPath,
 			"--socket", sockPath,
 			"--substrate-addr", im.substrateAddr)
@@ -461,6 +467,9 @@ func (im *InstanceManager) buildAgentCmd(def *domain.AgentDefinition, inst *doma
 		if err != nil {
 			return nil, fmt.Errorf("agent %s: %w", def.ID, err)
 		}
+		// The resolved interpreter runs the installed agent's entry point (operator-installed
+		// package); the other args are kernel-built; argv, no shell (CAMBR-TK308).
+		// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 		cmd = exec.Command(interp, def.ExecPath,
 			"--socket", sockPath,
 			"--substrate-addr", im.substrateAddr)
@@ -472,6 +481,9 @@ func (im *InstanceManager) buildAgentCmd(def *domain.AgentDefinition, inst *doma
 		)
 		cmd.Env = append(cmd.Env, im.envExtras...)
 	case domain.RuntimeBinary:
+		// A binary agent's entry point comes from its operator-installed package; the other args
+		// are kernel-built; argv, no shell (CAMBR-TK308).
+		// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 		cmd = exec.Command(def.ExecPath,
 			"--socket", sockPath,
 			"--substrate-addr", im.substrateAddr)

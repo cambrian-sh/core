@@ -58,6 +58,9 @@ func runEgressForwarder(argv []string) int {
 		return 2
 	}
 	go func() { _ = egressproxy.Forward(ln, conn) }()
+	// The kernel re-execs itself as the forwarder and passes the configured server command as argv;
+	// no shell (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.Command(argv[2], argv[3:]...) //nolint:gosec // the kernel-built server command
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err = cmd.Run()

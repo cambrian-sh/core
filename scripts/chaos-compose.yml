@@ -1,8 +1,13 @@
 version: "3.8"
 
 services:
+  # A database writes its data directory, socket and temp files; this local chaos
+  # stack keeps the default writable root (CAMBR-TK308).
+  # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   postgres:
     image: pgvector/pgvector:pg16
+    security_opt:
+      - no-new-privileges:true
     # Docker's default 64 MB /dev/shm is too small for a parallel HNSW index build
     # (restores, large reindexes); see db/docker-compose.yml (ENG-2123).
     shm_size: 1g
@@ -22,6 +27,9 @@ services:
 
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.9.0
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     ports:
       - "8474:8474"
       - "5432:5432"

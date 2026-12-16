@@ -12,4 +12,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/pagerank-recompute /pagerank-recompute
 COPY --from=build /src/configs /configs
 ENV CAMBRIAN_CONFIG=/configs/config.json
+# The distroless :nonroot base already defaults to uid 65532; say so explicitly
+# so the image never runs as root if the base changes (CAMBR-TK308).
+USER nonroot:nonroot
 ENTRYPOINT ["/pagerank-recompute"]

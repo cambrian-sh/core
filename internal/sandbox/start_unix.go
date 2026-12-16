@@ -311,6 +311,10 @@ func startNative(p *Policy, spec Spec, tp TierPolicy, c Command, workdir string,
 		// wrapper, which applies the limits and execs the agent.
 		argv = append([]string{seatbeltExec(), "-p", seatbeltProfile(seatbeltInputFor(p, spec, tp, workdir))}, argv...)
 	}
+	// The kernel-built wrapper (bwrap/sandbox-exec, then sh -c with a script made only of
+	// integer ulimits, limitScript) execs the operator-configured server; its argv are
+	// positional parameters, never script text (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // operator-configured command
 	cmd.Env = env
 	cmd.Dir = workdir
@@ -508,6 +512,8 @@ func probeBwrap(configured string) (string, string) {
 	if err != nil {
 		return "", "bubblewrap (bwrap) is not installed"
 	}
+	// Probe of the operator-configured bwrap binary with fixed arguments (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	if out, err := exec.Command(path, bwrapProbeArgs(os.Geteuid() != 0)...).CombinedOutput(); err != nil { //nolint:gosec // probe of a configured binary
 		return "", "bubblewrap is installed but cannot create namespaces here: " + strings.TrimSpace(string(out)) + containerHint()
 	}

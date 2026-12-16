@@ -170,5 +170,7 @@ func writeJSON(w http.ResponseWriter, contentType string, v any) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-cache")
+	// JSON-encoded body served as application/json, not HTML (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter
 	_, _ = w.Write(b)
 }

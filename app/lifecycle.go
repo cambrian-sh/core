@@ -35,6 +35,10 @@ func probeHealth(ctx context.Context, addr string, timeout time.Duration) (healt
 	var lastErr error
 	for _, creds := range []credentials.TransportCredentials{
 		insecure.NewCredentials(),
+		// Liveness probe of the local kernel only: every caller dials localhost (RunStatus, setup's
+		// pollHealth), and a self-signed loopback cert must pass. It claims no authenticity
+		// (CAMBR-TK308).
+		// nosemgrep: problem-based-packs.insecure-transport.go-stdlib.bypass-tls-verification.bypass-tls-verification
 		credentials.NewTLS(&tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}), //nolint:gosec // loopback liveness probe, not an authenticity check
 	} {
 		conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds))
@@ -111,6 +115,9 @@ func spawnDetached(bin, dir, logDir string) (int, error) {
 		return 0, err
 	}
 	defer errf.Close()
+	// bin is the kernel binary that setup installed (setupState.binPath); it takes no arguments and
+	// no shell (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.Command(bin)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = out, errf

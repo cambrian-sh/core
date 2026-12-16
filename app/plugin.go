@@ -629,6 +629,9 @@ const premiumServicePackage = "cambrian.premium."
 // services never pass through here — AddAgentGRPCService declares them by name
 // and they are mounted separately.
 func checkOperatorPlaneServiceNames(registrars ...func(*grpc.Server)) error {
+	// A scratch server that never listens: it only reads the registrars' service names. The
+	// kernel's real server gets its TLS policy in app.go (CAMBR-TK308).
+	// nosemgrep: go.grpc.security.grpc-server-insecure-connection.grpc-server-insecure-connection
 	scratch := grpc.NewServer()
 	defer scratch.Stop()
 	for _, reg := range registrars {

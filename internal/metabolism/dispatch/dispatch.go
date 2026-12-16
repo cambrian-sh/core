@@ -19,6 +19,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	// Exploration draws for agent selection (a statistical choice), not a secret (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"math/rand"
 	"strconv"
 	"strings"

@@ -25,20 +25,31 @@ func (c *Checker) HealthzHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		// The body echoes the component name from the query: nosniff keeps a browser
+		// from reading it as HTML (CAMBR-TK308).
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if name := r.URL.Query().Get("component"); name != "" {
 			st, ok := c.Component(name)
 			switch {
 			case !ok:
 				w.WriteHeader(http.StatusNotFound)
+				// Plain-text health body (text/plain, nosniff), never HTML (CAMBR-TK308).
+				// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter
 				_, _ = fmt.Fprintf(w, "%s: unknown component\n", name)
 			case !c.Ready():
 				w.WriteHeader(http.StatusServiceUnavailable)
+				// Plain-text health body (text/plain, nosniff), never HTML (CAMBR-TK308).
+				// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter
 				_, _ = fmt.Fprintf(w, "%s: not ready: kernel not ready\n", name)
 			case !st.Ready:
 				w.WriteHeader(http.StatusServiceUnavailable)
+				// Plain-text health body (text/plain, nosniff), never HTML (CAMBR-TK308).
+				// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter
 				_, _ = fmt.Fprintln(w, componentLine(st))
 			default:
 				w.WriteHeader(http.StatusOK)
+				// Plain-text health body (text/plain, nosniff), never HTML (CAMBR-TK308).
+				// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter
 				_, _ = fmt.Fprintln(w, componentLine(st))
 			}
 			return
@@ -52,6 +63,8 @@ func (c *Checker) HealthzHandler() http.Handler {
 			_, _ = w.Write([]byte("not ready\n"))
 		}
 		for _, st := range comps {
+			// Plain-text health body (text/plain, nosniff), never HTML (CAMBR-TK308).
+			// nosemgrep: go.lang.security.audit.xss.no-fprintf-to-responsewriter.no-fprintf-to-responsewriter
 			_, _ = fmt.Fprintln(w, componentLine(st))
 		}
 	})

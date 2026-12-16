@@ -95,6 +95,9 @@ func Pool(t testing.TB, schema string, opt Options) (*pgxpool.Pool, context.Cont
 	if err != nil {
 		t.Fatalf("pgscratch: connect: %v", err)
 	}
+	// Test helper: the schema name passed validSchema and pgx.Identifier.Sanitize quotes it
+	// (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.sqli.pgx-sqli.pgx-sqli
 	_, err = admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+ident+" CASCADE; CREATE SCHEMA "+ident)
 	_ = admin.Close(ctx) // best-effort: the reset already succeeded or failed
 	if err != nil {
@@ -134,6 +137,9 @@ func Pool(t testing.TB, schema string, opt Options) (*pgxpool.Pool, context.Cont
 			return
 		}
 		defer func() { _ = c.Close(cctx) }() // best-effort close
+		// Test helper: the schema name passed validSchema and pgx.Identifier.Sanitize quotes it
+		// (CAMBR-TK308).
+		// nosemgrep: go.lang.security.audit.sqli.pgx-sqli.pgx-sqli
 		if _, err := c.Exec(cctx, "DROP SCHEMA IF EXISTS "+ident+" CASCADE"); err != nil {
 			t.Logf("pgscratch: drop schema %s: %v", schema, err)
 		}

@@ -79,6 +79,8 @@ func dockerReachable(ctx context.Context, dockerPath string) (string, string) {
 
 	pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	// The operator-configured docker CLI with a fixed argv (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	out, err := exec.CommandContext(pctx, resolved, "version", "--format", "{{.Server.Os}}").Output() //nolint:gosec // configured docker CLI
 	why := ""
 	switch {
@@ -179,6 +181,8 @@ func startEgressSidecar(ctx context.Context, bin string, p *Policy, spec Spec, b
 		"--user", "65534:65534", "--memory", "64m", "--memory-swap", "64m", "--pids-limit", "32",
 		"--label", "cambrian.sandbox=mcp-egress", "--label", "cambrian.server=" + spec.ServerID,
 		forwarderImage(p), "python3", "-I", "-c", egressproxy.PythonForwarder, strconv.Itoa(egressproxy.ListenPort)}
+	// The operator-configured docker CLI with a kernel-built argv (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.Command(bin, args...) //nolint:gosec // configured docker CLI, kernel-built argv
 	cmd.Env = procenv.Allowlisted([]string{"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"})
 	tail := &tailBuffer{max: 2048}
@@ -222,6 +226,8 @@ func (s *egressSidecar) stop() {
 	s.once.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		// The operator-configured docker CLI removes the kernel-named sidecar (CAMBR-TK308).
+		// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 		_ = exec.CommandContext(ctx, s.bin, "rm", "-f", s.name).Run() //nolint:gosec // configured docker CLI
 		if s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
@@ -318,6 +324,9 @@ func startDocker(ctx context.Context, p *Policy, spec Spec, tp TierPolicy, c Com
 	args = append(args, image, path.Base(filepath.ToSlash(stripExt(c.Path))))
 	args = append(args, c.Args...)
 
+	// The operator-configured docker CLI; the image and server command come from operator config
+	// (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.Command(bin, args...) //nolint:gosec // configured docker CLI and operator-configured command
 	cmd.Env = cliEnv
 	post := func() (osHandle, error) {
@@ -407,6 +416,8 @@ func (h *containerHandle) kill() error {
 	h.once.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		// The operator-configured docker CLI removes the kernel-named container (CAMBR-TK308).
+		// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 		out, err := exec.CommandContext(ctx, h.bin, "rm", "-f", h.name).CombinedOutput() //nolint:gosec // configured docker CLI
 		if err != nil && !strings.Contains(string(out), "No such container") {
 			h.err = fmt.Errorf("docker rm -f %s: %v: %s", h.name, err, strings.TrimSpace(string(out)))

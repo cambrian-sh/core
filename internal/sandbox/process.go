@@ -259,6 +259,9 @@ func Start(ctx context.Context, spec Spec, c Command) (*Process, Report, error) 
 		rep := Report{ServerID: spec.ServerID, Tier: spec.Tier, TierSource: spec.TierSource, Disabled: true}
 		slog.Warn("sandbox: containment disabled by config; launching with the env allowlist only",
 			"server", spec.ServerID, "tier", spec.Tier)
+		// The sandbox launches the MCP server or agent command the operator configured, as argv (no
+		// shell); the user and the model never choose it (CAMBR-TK308).
+		// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 		cmd := exec.Command(c.Path, c.Args...) //nolint:gosec // operator-configured command
 		cmd.Env = c.Env
 		proc, err := launch(cmd, plainHandle(cmd), rep, TierPolicy{})

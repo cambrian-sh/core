@@ -91,6 +91,9 @@ for a, ms in miss.items(): print('MISSING\t%s\t%s' % (a, ','.join(sorted(ms))))
 func (s *setupState) exec(ctx context.Context, timeout time.Duration, name string, args ...string) (string, bool) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// Operator-run setup: every caller passes a fixed tool (docker, ollama, bun, the managed
+	// Python) and fixed arguments as argv (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(cctx, name, args...)
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err == nil
@@ -101,6 +104,9 @@ func (s *setupState) exec(ctx context.Context, timeout time.Duration, name strin
 func (s *setupState) execEnv(ctx context.Context, env []string, timeout time.Duration, name string, args ...string) (string, bool) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// Operator-run setup: every caller passes a fixed tool and fixed arguments as argv
+	// (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(cctx, name, args...)
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
@@ -112,6 +118,9 @@ func (s *setupState) execEnv(ctx context.Context, env []string, timeout time.Dur
 func (s *setupState) execIn(ctx context.Context, dir string, timeout time.Duration, name string, args ...string) (string, bool) {
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// Operator-run setup: every caller passes a fixed tool and fixed arguments as argv
+	// (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(cctx, name, args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()

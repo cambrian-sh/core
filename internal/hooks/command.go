@@ -57,6 +57,9 @@ func (c *Command) Run(ctx context.Context, ev domain.HookEvent) (domain.HookResu
 	if err != nil {
 		return domain.HookResult{}, fmt.Errorf("encode event: %w", err)
 	}
+	// A command hook is declared by the operator in execution.hooks (FromConfig); its argv runs
+	// without a shell and with the allowlisted env (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, c.argv[0], c.argv[1:]...)
 	cmd.Env = procenv.Allowlisted(c.env)
 	cmd.Stdin = bytes.NewReader(in)

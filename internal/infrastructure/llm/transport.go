@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io"
 	"log/slog"
+	// Retry backoff jitter only; nothing secret or security-relevant comes from it (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"math/rand"
 	"net/http"
 	"strconv"

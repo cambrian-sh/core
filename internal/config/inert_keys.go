@@ -16,6 +16,8 @@ import (
 // stays as the one place a newly found unread key is declared while it waits for a
 // decision; TestEveryConfigKeyHasAConsumer fails for an unread key not listed here,
 // and TestInertConfigKeys_AreDeclaredAndUnread fails if a listed key gains a reader.
+// Ranging over it while it is empty is deliberate, as said above (CAMBR-TK308).
+// nosemgrep: trailofbits.go.iterate-over-empty-map.iterate-over-empty-map
 var inertConfigKeys = map[string]string{}
 
 // setInertConfigKeys returns the inert keys some layer above the defaults (a file, the

@@ -84,6 +84,9 @@ func classifyKnowledgeItem(ctx context.Context, a domain.Authorizer, logger *slo
 	// ENG-2115: fail closed — an item whose classification cannot be carried in full
 	// (a tag outside the writer's write ceiling, or no ceiling) is refused, never
 	// stored with those tags dropped.
+	// ClassifyWriteStrict returns its decision with the error on purpose: the denial log needs
+	// dec.Reason, and dec is a value, never nil (CAMBR-TK308).
+	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 	final, dec, err := ClassifyWriteStrict(ctx, a, principal, domain.ClassificationHint(item.Classification))
 	if err != nil {
 		logger.WarnContext(ctx, "authz: knowledge item write denied",

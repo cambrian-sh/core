@@ -104,6 +104,9 @@ type Current struct {
 type runFunc func(ctx context.Context, env []string, name string, args ...string) (string, error)
 
 func execRun(ctx context.Context, env []string, name string, args ...string) (string, error) {
+	// Every runFunc caller passes the pinned, hash-verified uv or the env's own interpreter with
+	// kernel-built argv, no shell (ADR-0157 D7, CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()

@@ -135,6 +135,9 @@ func (w *EnforcingStoreWriter) classify(ctx context.Context, doc *domain.Documen
 	// ENG-2115: fail closed — a write that cannot carry every classification tag it
 	// requested is refused with an error naming them (ClassifyWriteStrict), never
 	// stored without them.
+	// ClassifyWriteStrict returns its decision with the error on purpose: the denial log needs
+	// dec.Reason, and dec is a value, never nil (CAMBR-TK308).
+	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 	final, dec, err := ClassifyWriteStrict(ctx, w.authz, principal, domain.ClassificationHint(DocTags(doc)))
 	if err != nil {
 		w.logger.WarnContext(ctx, "authz: write denied",

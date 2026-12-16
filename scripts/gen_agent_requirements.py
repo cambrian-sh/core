@@ -541,6 +541,8 @@ def _locked_entry(base_text: str, dist: str) -> tuple[str, list[str]] | None:
 
 def _fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "cambrian-gen-agent-requirements"})
+    # Fixed https PyPI JSON and wheel URLs (CAMBR-TK308).
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
     with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 - fixed https index URL
         return r.read()
 

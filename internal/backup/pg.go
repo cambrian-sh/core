@@ -76,6 +76,9 @@ func (p PG) tool(ctx context.Context, name string, stdin bool, args ...string) (
 		return nil, fmt.Errorf("%s is not on PATH: install the PostgreSQL client tools (same major version as the server or newer), "+
 			"or set backup.pg_container to run them inside the database container", name)
 	}
+	// bin is pg_dump or pg_restore found on PATH; host, port and user come from the operator's
+	// backup config; argv, no shell (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, bin, append([]string{"-h", p.Host, "-p", p.Port, "-U", p.User}, args...)...)
 	cmd.Env = env
 	return cmd, nil

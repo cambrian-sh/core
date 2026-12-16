@@ -298,11 +298,14 @@ func serveHTTP(cfg *config.Config, port string, handler http.Handler, label stri
 	if err != nil {
 		return nil, "", fmt.Errorf("%s (%s unavailable): %w", label, addr, err)
 	}
-	lis, err = secureListener(lis, cfg, mode)
+	// Keep the raw listener until secureListener succeeds: on an error it returns
+	// nil, and the bound port must still be closed (CAMBR-TK308).
+	secured, err := secureListener(lis, cfg, mode)
 	if err != nil {
 		_ = lis.Close()
 		return nil, "", fmt.Errorf("%s: %w", label, err)
 	}
+	lis = secured
 	// The BOUND address, not the requested one: a ":0" test port resolves here.
 	addr = lis.Addr().String()
 	srv := newHTTPServer(limitBody(handler, defaultHTTPMaxBodyBytes))

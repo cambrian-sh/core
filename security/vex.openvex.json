@@ -1,0 +1,359 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/cambrian-sh/core/security/vex.openvex.json",
+  "author": "cambrian-core maintainers (CAMBR-TK308)",
+  "timestamp": "2026-12-16T19:50:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "name": "GHSA-5rjg-fvgr-3xxf",
+        "aliases": [
+          "BIT-setuptools-2025-47273",
+          "CVE-2025-47273",
+          "PYSEC-2025-49"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/setuptools@9.1.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-7mj9-2mp8-4m2p",
+        "aliases": [
+          "CVE-2026-84381",
+          "PYSEC-2026-3844",
+          "PYSEC-2026-3845"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpcore2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpcore2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpcore2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-7mj9-2mp8-4m2p",
+        "aliases": [
+          "CVE-2026-84381",
+          "PYSEC-2026-3844",
+          "PYSEC-2026-3845"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-8xx6-hgc6-gc2m",
+        "aliases": [
+          "CVE-2026-84382",
+          "PYSEC-2026-3846"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-cx63-2mw6-8hw5",
+        "aliases": [
+          "BIT-setuptools-2024-6345",
+          "CVE-2024-6345",
+          "PYSEC-2026-1918"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/setuptools@9.1.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-f2fp-rgf2-35cp",
+        "aliases": [
+          "CVE-2026-84378",
+          "PYSEC-2026-3847"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-h4x7-gw46-3wm6",
+        "aliases": [
+          "CVE-2026-84379",
+          "PYSEC-2026-3848"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-pf96-p4fj-6566",
+        "aliases": [
+          "CVE-2026-84380",
+          "PYSEC-2026-3849"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-r9hx-vwmv-q579",
+        "aliases": [
+          "BIT-setuptools-2022-40897",
+          "CVE-2022-40897",
+          "PYSEC-2022-43012"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/setuptools@9.1.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-xrqw-3rrv-vx5w",
+        "aliases": [
+          "CVE-2026-9856",
+          "PYSEC-2026-3929"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/transformers@5.9.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved transformers 5.9.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins transformers 5.13.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2022-43012",
+        "aliases": [
+          "BIT-setuptools-2022-40897",
+          "CVE-2022-40897",
+          "GHSA-r9hx-vwmv-q579"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/setuptools@9.1.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2025-49",
+        "aliases": [
+          "BIT-setuptools-2025-47273",
+          "CVE-2025-47273",
+          "GHSA-5rjg-fvgr-3xxf"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/setuptools@9.1.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-1918",
+        "aliases": [
+          "BIT-setuptools-2024-6345",
+          "CVE-2024-6345",
+          "GHSA-cx63-2mw6-8hw5"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/setuptools@9.1.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved setuptools 9.1.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins setuptools 80.9.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-3844",
+        "aliases": [
+          "CVE-2026-84381",
+          "GHSA-7mj9-2mp8-4m2p",
+          "PYSEC-2026-3845"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpcore2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpcore2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpcore2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-3845",
+        "aliases": [
+          "CVE-2026-84381",
+          "GHSA-7mj9-2mp8-4m2p",
+          "PYSEC-2026-3844"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-3846",
+        "aliases": [
+          "CVE-2026-84382",
+          "GHSA-8xx6-hgc6-gc2m"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-3847",
+        "aliases": [
+          "CVE-2026-84378",
+          "GHSA-f2fp-rgf2-35cp"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-3848",
+        "aliases": [
+          "CVE-2026-84379",
+          "GHSA-h4x7-gw46-3wm6"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-3849",
+        "aliases": [
+          "CVE-2026-84380",
+          "GHSA-pf96-p4fj-6566"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/httpx2@2.9.1"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved httpx2 2.9.1 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which does not contain httpx2 at all."
+    },
+    {
+      "vulnerability": {
+        "name": "PYSEC-2026-3929",
+        "aliases": [
+          "CVE-2026-9856",
+          "GHSA-xrqw-3rrv-vx5w"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/transformers@5.9.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved transformers 5.9.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins transformers 5.13.0; that version is outside this advisory's affected versions."
+    }
+  ]
+}

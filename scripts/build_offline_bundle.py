@@ -116,6 +116,9 @@ def fetch_archive(base_url: str, asset: dict, dest_dir: Path) -> Path:
         return dest
     url = base_url.rstrip("/") + "/" + asset["name"].replace("+", "%2B")
     tmp = dest.with_suffix(dest.suffix + ".part")
+    # Release-tool download from the pinned base_url in the bundle manifest; the sha256 is checked
+    # below (CAMBR-TK308).
+    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
     with urllib.request.urlopen(url) as r, tmp.open("wb") as f:
         while chunk := r.read(1 << 20):
             f.write(chunk)

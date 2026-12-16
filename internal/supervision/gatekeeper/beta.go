@@ -2,6 +2,8 @@ package gatekeeper
 
 import (
 	"math"
+	// Beta sampling for agent selection (a statistical draw), not a secret (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"math/rand"
 )
 

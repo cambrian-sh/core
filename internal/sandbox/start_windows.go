@@ -259,6 +259,9 @@ func startNative(p *Policy, spec Spec, tp TierPolicy, c Command, workdir string,
 		egress.close()
 		return fmt.Errorf("sandbox: job object: %w", err)
 	}
+	// The sandbox launches the MCP server or agent command the operator configured, as argv (no
+	// shell); the user and the model never choose it (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.Command(serverPath, serverArgs...) //nolint:gosec // operator-configured command (or the forwarder wrapping it)
 	cmd.Env = env
 	cmd.Dir = workdir

@@ -941,6 +941,9 @@ func (s *TurnService) Turn(ctx context.Context, req TurnRequest) (_ domain.Messa
 	// ENG-2109/ENG-2155: the reply records what the turn recalled and called and what
 	// it was given, so forgetting any of those records later redacts it.
 	refs, own := s.replyRefs(ctx, conv.ID, userMsg.ID, tc.given, reply, lang)
+	// emit returns the stored message with a delivery error on purpose: the reply is kept and
+	// logged as stored but not delivered (ADR-0090, CAMBR-TK308).
+	// nosemgrep: trailofbits.go.invalid-usage-of-modified-variable.invalid-usage-of-modified-variable
 	msg, derr := s.emit(ctx, req.ConversationID, reply, refs, own)
 	if derr != nil {
 		slog.Warn("ADR-0090: turn reply stored but not delivered",

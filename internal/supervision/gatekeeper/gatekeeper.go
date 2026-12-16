@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	// Thompson-sampling draws for agent selection, not a secret (CAMBR-TK308).
+	// nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"math/rand"
 	"sort"
 	"strings"

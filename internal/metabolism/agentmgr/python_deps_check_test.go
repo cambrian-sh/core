@@ -2,7 +2,10 @@ package agentmgr
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -38,9 +41,22 @@ func TestCheckPythonDeps(t *testing.T) {
 	}
 }
 
-func TestPyStrList_StripsQuotesForSafety(t *testing.T) {
-	got := pyStrList([]string{"docling", "to'rch\"", "a\\b"})
-	if strings.ContainsAny(got, "\"\\") || strings.Count(got, "'")%2 != 0 {
-		t.Errorf("pyStrList must produce a safe balanced literal, got %s", got)
+// CAMBR-TK308: a dependency name reaches Python as argv, not as code. A name
+// shaped like an injection is only a module name that does not exist.
+func TestCheckPythonDeps_NameIsNotCode(t *testing.T) {
+	py, err := exec.LookPath("python")
+	if err != nil {
+		if py, err = exec.LookPath("python3"); err != nil {
+			t.Skip("no python interpreter on PATH")
+		}
+	}
+	marker := filepath.Join(t.TempDir(), "pwned")
+	evil := "x']\nopen(" + strconv.Quote(marker) + ",'w')\n#"
+	err = checkPythonDeps(context.Background(), py, []string{"sys", evil})
+	if err == nil {
+		t.Fatal("expected the injection-shaped name to be reported missing")
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatalf("the dependency name ran as Python code (marker %s exists)", marker)
 	}
 }
