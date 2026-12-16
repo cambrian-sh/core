@@ -33,7 +33,7 @@ func TestReactive_AppendSignalsBatchSharesTheOneCounter(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := seqsOf(fill); fmt.Sprint(got) != fmt.Sprint(want[:2]) || string(fill[1].SignalJSON) != `{"n":2}` {
-		t.Fatalf("fill stream replay = %v %q", got, fill)
+		t.Fatalf("fill stream replay = %v %+v", got, fill)
 	}
 	if seqs, err := a.AppendReactiveSignals(nil); err != nil || seqs != nil {
 		t.Fatalf("empty page: %v %v", seqs, err)

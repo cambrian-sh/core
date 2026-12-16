@@ -14,7 +14,7 @@
 #     docker build -f cambrian-core/Dockerfile -t ghcr.io/cambrian-sh/core:dev .
 
 ########################## Go builder ##########################
-FROM golang:1.25 AS build
+FROM golang:1.26.12 AS build
 WORKDIR /src
 COPY cambrian-core/go.mod cambrian-core/go.sum ./
 RUN go mod download
