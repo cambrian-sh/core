@@ -42,7 +42,7 @@ func (l *recLedger) records() []domain.LedgerRecord {
 
 var scoreOutputs = []domain.SandboxedOutputField{
 	{Name: "n", Type: "integer"}, {Name: "sum", Type: "number"}, {Name: "model", Type: "string"},
-	{Name: "pid", Type: "integer", Optional: true},
+	{Name: "process", Type: "integer", Optional: true},
 }
 
 func rowsJSON(vals ...float64) json.RawMessage {
@@ -61,13 +61,16 @@ func batchReq(worker, version, scriptText string, rows json.RawMessage) domain.S
 		Script: scriptText, Rows: rows, Outputs: scoreOutputs}
 }
 
-func pidOf(t *testing.T, res domain.SandboxedBatchResult) int {
+// processOf is the identity of the worker process that served the batch. A
+// restart is seen by a new identity, not a new PID: under bubblewrap every
+// worker is PID 2 of its own PID namespace (CAMBR-DF187).
+func processOf(t *testing.T, res domain.SandboxedBatchResult) int64 {
 	t.Helper()
-	var pid int
-	if err := json.Unmarshal(res.Outputs["pid"], &pid); err != nil {
-		t.Fatalf("pid: %v (%v)", err, res.Outputs)
+	var id int64
+	if err := json.Unmarshal(res.Outputs["process"], &id); err != nil {
+		t.Fatalf("process: %v (%v)", err, res.Outputs)
 	}
-	return pid
+	return id
 }
 
 func batchEnforceable(t *testing.T, res domain.SandboxedBatchResult, err error) bool {
@@ -84,10 +87,10 @@ func TestE2E_WorkerServesBatchesLikeOneShotRuns(t *testing.T) {
 	addr, stop := listen(t)
 	defer stop()
 	ctx := context.Background()
-	scriptText := script("connect "+addr, "pid")
+	scriptText := script("connect "+addr, "process")
 	outs := append(append([]domain.SandboxedOutputField(nil), scoreOutputs...),
 		domain.SandboxedOutputField{Name: "connected:" + addr, Type: "boolean"})
-	firstPID := 0
+	firstProc := int64(0)
 	for i := 1; i <= 5; i++ {
 		rows := rowsJSON(float64(i), float64(2*i))
 		req := batchReq("model:m1", "v1", scriptText, rows)
@@ -102,10 +105,10 @@ func TestE2E_WorkerServesBatchesLikeOneShotRuns(t *testing.T) {
 		if res.Restarted != (i == 1) {
 			t.Errorf("batch %d restarted=%v", i, res.Restarted)
 		}
-		if p := pidOf(t, res); firstPID == 0 {
-			firstPID = p
-		} else if p != firstPID {
-			t.Errorf("batch %d ran in another process (%d, first %d)", i, p, firstPID)
+		if p := processOf(t, res); firstProc == 0 {
+			firstProc = p
+		} else if p != firstProc {
+			t.Errorf("batch %d ran in another process (%d, first %d)", i, p, firstProc)
 		}
 		if string(res.Outputs["connected:"+addr]) != "false" {
 			t.Errorf("the worker reached %s: it must be offline", addr)
@@ -115,8 +118,8 @@ func TestE2E_WorkerServesBatchesLikeOneShotRuns(t *testing.T) {
 		t.Fatalf("an idle worker must hold its slot: running=%d", env.runner.running.Load())
 	}
 	// A different artifact set restarts the worker.
-	res, err := env.runner.RunBatch(ctx, batchReq("model:m1", "v2", script("pid"), rowsJSON(1)))
-	if err != nil || !res.Restarted || pidOf(t, res) == firstPID || string(res.Outputs["model"]) != `"model-v2"` {
+	res, err := env.runner.RunBatch(ctx, batchReq("model:m1", "v2", script("process"), rowsJSON(1)))
+	if err != nil || !res.Restarted || processOf(t, res) == firstProc || string(res.Outputs["model"]) != `"model-v2"` {
 		t.Fatalf("artifact change: %+v %v", res, err)
 	}
 	if env.runner.running.Load() != 1 {
@@ -170,7 +173,7 @@ func TestE2E_WorkerFailuresRestart(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			key := "model:" + c.name
 			mk := func() domain.SandboxedBatchRequest {
-				r := batchReq(key, "v1", script(c.directive, "pid"), rowsJSON(1, 2))
+				r := batchReq(key, "v1", script(c.directive, "process"), rowsJSON(1, 2))
 				r.Limits = c.limits
 				return r
 			}
@@ -187,7 +190,7 @@ func TestE2E_WorkerFailuresRestart(t *testing.T) {
 				t.Fatalf("batch 2: status=%s cause=%q outputs=%v err=%v\n%s", bad.Status, bad.Cause, bad.Outputs, err, bad.Stderr)
 			}
 			next, err := env.runner.RunBatch(ctx, mk())
-			if err != nil || !next.Restarted || pidOf(t, next) == pidOf(t, first) {
+			if err != nil || !next.Restarted || processOf(t, next) == processOf(t, first) {
 				t.Fatalf("batch 3 must run on a restarted worker: %+v %v", next, err)
 			}
 		})

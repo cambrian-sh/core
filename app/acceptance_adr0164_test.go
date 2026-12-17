@@ -426,7 +426,7 @@ func a4Rows(vals ...float64) json.RawMessage {
 }
 
 var a4ScoreOutputs = []domain.SandboxedOutputField{{Name: "n", Type: "integer"}, {Name: "sum", Type: "number"},
-	{Name: "model", Type: "string"}, {Name: "pid", Type: "integer", Optional: true}}
+	{Name: "model", Type: "string"}, {Name: "process", Type: "integer", Optional: true}}
 
 func a4Batch(worker, version, script string, rows json.RawMessage) domain.SandboxedBatchRequest {
 	return domain.SandboxedBatchRequest{Kind: domain.SandboxedRunMethod, Label: "a4:worker", Worker: worker,
@@ -440,11 +440,14 @@ func a4BatchEnforceable(t *testing.T, res domain.SandboxedBatchResult, err error
 	return a4Enforceable(t, domain.SandboxedRunResult{Status: res.Status, Cause: res.Cause, Containment: res.Containment}, err)
 }
 
-func a4PID(t *testing.T, res domain.SandboxedBatchResult) string {
+// a4Process is the identity of the worker process that served the batch; a
+// restart is seen by a new identity, not a new PID (under bubblewrap every
+// worker is PID 2 of its own PID namespace, CAMBR-DF187).
+func a4Process(t *testing.T, res domain.SandboxedBatchResult) string {
 	t.Helper()
-	p, ok := res.Outputs["pid"]
+	p, ok := res.Outputs["process"]
 	if !ok {
-		t.Fatalf("no pid in %v", res.Outputs)
+		t.Fatalf("no process in %v", res.Outputs)
 	}
 	return string(p)
 }
@@ -458,10 +461,10 @@ func TestA4_I7_LongRunningWorker(t *testing.T) {
 	ctx := context.Background()
 	addr, stop := a4Listen(t)
 	defer stop()
-	script := a4Script("connect "+addr, "pid")
+	script := a4Script("connect "+addr, "process")
 	outs := append(append([]domain.SandboxedOutputField(nil), a4ScoreOutputs...),
 		domain.SandboxedOutputField{Name: "connected:" + addr, Type: "boolean"})
-	pid := ""
+	proc := ""
 	for i := 1; i <= 10; i++ {
 		rows := a4Rows(float64(i), 0.25, float64(3*i))
 		req := a4Batch("model:i7", "A", script, rows)
@@ -473,9 +476,9 @@ func TestA4_I7_LongRunningWorker(t *testing.T) {
 		if err != nil {
 			t.Fatalf("batch %d: %+v %v", i, res, err)
 		}
-		if p := a4PID(t, res); pid == "" {
-			pid = p
-		} else if p != pid {
+		if p := a4Process(t, res); proc == "" {
+			proc = p
+		} else if p != proc {
 			t.Fatalf("batch %d ran in another process: the worker must stay up across batches", i)
 		}
 		if string(res.Outputs["connected:"+addr]) != "false" {
@@ -495,8 +498,8 @@ func TestA4_I7_LongRunningWorker(t *testing.T) {
 		}
 	}
 	// Artifact set A replaced by B: restarted before the next batch.
-	b, err := h.run.RunBatch(ctx, a4Batch("model:i7", "B", a4Script("pid"), a4Rows(1)))
-	if err != nil || !b.Restarted || a4PID(t, b) == pid || string(b.Outputs["model"]) != `"model-B"` {
+	b, err := h.run.RunBatch(ctx, a4Batch("model:i7", "B", a4Script("process"), a4Rows(1)))
+	if err != nil || !b.Restarted || a4Process(t, b) == proc || string(b.Outputs["model"]) != `"model-B"` {
 		t.Fatalf("artifact change: %+v %v", b, err)
 	}
 	// Crash and limit breaches restart (per-batch wall clock, total memory).
@@ -510,7 +513,7 @@ func TestA4_I7_LongRunningWorker(t *testing.T) {
 	} {
 		key := "model:i7-" + c.cause
 		mk := func() domain.SandboxedBatchRequest {
-			r := a4Batch(key, "A", a4Script(c.directive, "pid"), a4Rows(1))
+			r := a4Batch(key, "A", a4Script(c.directive, "process"), a4Rows(1))
 			r.Limits = c.limits
 			return r
 		}
@@ -522,7 +525,7 @@ func TestA4_I7_LongRunningWorker(t *testing.T) {
 			t.Fatalf("%s batch 2: status=%s cause=%q", c.directive, bad.Status, bad.Cause)
 		}
 		next, err := h.run.RunBatch(ctx, mk())
-		if err != nil || !next.Restarted || a4PID(t, next) == a4PID(t, first) {
+		if err != nil || !next.Restarted || a4Process(t, next) == a4Process(t, first) {
 			t.Fatalf("%s batch 3 must run on a restarted worker: %+v %v", c.directive, next, err)
 		}
 	}
@@ -530,7 +533,7 @@ func TestA4_I7_LongRunningWorker(t *testing.T) {
 	// slot held by an idle worker, a one-shot run waits in the queue and
 	// cannot start before its deadline.
 	h2 := newA4Host(t, func(m *config.MethodsConfig) { m.MaxConcurrent = 1 })
-	if _, err := h2.run.RunBatch(ctx, a4Batch("model:slot", "A", a4Script("pid"), a4Rows(1))); err != nil {
+	if _, err := h2.run.RunBatch(ctx, a4Batch("model:slot", "A", a4Script("process"), a4Rows(1))); err != nil {
 		t.Fatal(err)
 	}
 	short, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -597,19 +600,19 @@ func TestA4_I8_ArtifactOutputsBecomeLedgerEntries(t *testing.T) {
 func TestA4_X3_WorkerCrashMidBatch(t *testing.T) {
 	h := newA4Host(t, func(m *config.MethodsConfig) { m.MaxConcurrent = 4 })
 	ctx := context.Background()
-	first, err := h.run.RunBatch(ctx, a4Batch("model:x3", "A", a4Script("crash_on 2", "pid"), a4Rows(1, 2)))
+	first, err := h.run.RunBatch(ctx, a4Batch("model:x3", "A", a4Script("crash_on 2", "process"), a4Rows(1, 2)))
 	if !a4BatchEnforceable(t, first, err) {
 		return
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	crashed, err := h.run.RunBatch(ctx, a4Batch("model:x3", "A", a4Script("crash_on 2", "pid"), a4Rows(1, 2)))
+	crashed, err := h.run.RunBatch(ctx, a4Batch("model:x3", "A", a4Script("crash_on 2", "process"), a4Rows(1, 2)))
 	if crashed.Status != domain.SandboxedRunFailed || len(crashed.Outputs) != 0 || !errors.Is(err, domain.ErrSandboxedRunFailed) {
 		t.Fatalf("crash mid-batch: the caller gets an error and no rows: %+v %v", crashed, err)
 	}
-	next, err := h.run.RunBatch(ctx, a4Batch("model:x3", "A", a4Script("crash_on 2", "pid"), a4Rows(3)))
-	if err != nil || !next.Restarted || a4PID(t, next) == a4PID(t, first) {
+	next, err := h.run.RunBatch(ctx, a4Batch("model:x3", "A", a4Script("crash_on 2", "process"), a4Rows(3)))
+	if err != nil || !next.Restarted || a4Process(t, next) == a4Process(t, first) {
 		t.Fatalf("the next batch is served by a restarted worker: %+v %v", next, err)
 	}
 	// Artifact set changed while a request is queued -> that request refused.
@@ -630,7 +633,7 @@ func TestA4_X3_WorkerCrashMidBatch(t *testing.T) {
 		queued, queuedErr = h.run.RunBatch(ctx, a4Batch("model:x3q", "A", a4Script("sleep_on 2 2"), a4Rows(1)))
 	}()
 	time.Sleep(300 * time.Millisecond)
-	b, err := h.run.RunBatch(ctx, a4Batch("model:x3q", "B", a4Script("pid"), a4Rows(1)))
+	b, err := h.run.RunBatch(ctx, a4Batch("model:x3q", "B", a4Script("process"), a4Rows(1)))
 	wg.Wait()
 	if err != nil || !b.Restarted || string(b.Outputs["model"]) != `"model-B"` {
 		t.Fatalf("set B: %+v %v", b, err)

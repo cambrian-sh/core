@@ -14,6 +14,7 @@ package main
 
 import (
 	"bufio"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -110,15 +111,7 @@ func run() int {
 			s, _ := strconv.ParseFloat(arg, 64)
 			time.Sleep(time.Duration(s * float64(time.Second)))
 		case "hog":
-			var keep [][]byte
-			for {
-				b := make([]byte, 32<<20)
-				for i := range b {
-					b[i] = 1
-				}
-				keep = append(keep, b)
-				runtime.KeepAlive(keep)
-			}
+			hog()
 		case "connect":
 			fmt.Fprintf(os.Stderr, "cambrian-sandbox: network attempt: socket.connect (%q,)\n", arg)
 			c, err := net.DialTimeout("tcp", arg, 3*time.Second)
@@ -274,7 +267,7 @@ func predict(rows, pipe []byte, inputs string) map[string]any {
 // worker is the long-running mode: say ready, then answer each batch line.
 // Directives: "connect ADDR" once at start (its result goes into every
 // batch), "crash_on N" exits mid-batch N, "sleep_on N S", "hog_on N",
-// "error_on N" answers an error, "pid" adds the process id.
+// "error_on N" answers an error, "process" adds the process identity.
 func worker(script, inputs string) int {
 	dirs := map[string]string{}
 	connected := map[string]bool{}
@@ -327,15 +320,7 @@ func worker(script, inputs string) int {
 			time.Sleep(time.Duration(sec * float64(time.Second)))
 		}
 		if _, ok := nth("hog_on"); ok {
-			var keep [][]byte
-			for {
-				b := make([]byte, 32<<20)
-				for i := range b {
-					b[i] = 1
-				}
-				keep = append(keep, b)
-				runtime.KeepAlive(keep)
-			}
+			hog()
 		}
 		var ans map[string]any
 		if _, ok := nth("error_on"); ok {
@@ -345,8 +330,8 @@ func worker(script, inputs string) int {
 			for k, v := range connected {
 				o["connected:"+k] = v
 			}
-			if _, ok := dirs["pid"]; ok {
-				o["pid"] = os.Getpid()
+			if _, ok := dirs["process"]; ok {
+				o["process"] = processID
 			}
 			ans = map[string]any{"id": q.ID, "outputs": o}
 		}
@@ -375,3 +360,42 @@ func dieOnCPUSignal() {
 		}
 	}()
 }
+
+// hog allocates memory until the run's memory limit stops it, and fails the
+// way CPython does. Under a data-segment limit (ulimit -d) CPython's
+// allocation fails and it raises MemoryError, exit 1; the Go runtime would
+// instead die with "fatal error: out of memory", exit 2 (CAMBR-DF187). So the
+// stand-in checks the limit before each allocation and raises MemoryError
+// itself. Without such a limit (Windows) the sandbox kills it from outside.
+func hog() {
+	const chunk = 8 << 20
+	limit := dataLimit()
+	var keep [][]byte
+	for {
+		if limit > 0 {
+			if dataUsed()+2*chunk > limit {
+				fmt.Fprintln(os.Stderr, "Traceback (most recent call last):\nMemoryError")
+				os.Exit(1)
+			}
+		}
+		b := make([]byte, chunk)
+		for i := range b {
+			b[i] = 1
+		}
+		keep = append(keep, b)
+		runtime.KeepAlive(keep)
+	}
+}
+
+// processID identifies this process across restarts. The PID cannot: under
+// bubblewrap every worker is PID 2 of its own PID namespace (CAMBR-DF187).
+// 48 random bits fit a JSON number exactly.
+var processID = func() int64 {
+	var b [6]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never returns an error (Go 1.24+)
+	var n int64
+	for _, c := range b {
+		n = n<<8 | int64(c)
+	}
+	return n
+}()

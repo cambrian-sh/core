@@ -177,13 +177,15 @@ func TestE2E_RealCPythonWorkerAndArtifacts(t *testing.T) {
 with open(os.path.join(os.environ["CAMBRIAN_INPUTS"], "model.txt"), encoding="utf-8") as f:
     MODEL = f.read()
 print("loading the model")  # must not break the protocol
+# A per-process identity: under bubblewrap every worker is PID 2.
+PROCESS = int.from_bytes(os.urandom(6), "big")
 def score(rows):
     if any(r.get("v") == -1 for r in rows):
         raise ValueError("planted")
     print("scoring", len(rows))
-    return {"n": len(rows), "sum": float(sum(r["v"] for r in rows)), "model": MODEL, "pid": os.getpid()}
+    return {"n": len(rows), "sum": float(sum(r["v"] for r in rows)), "model": MODEL, "process": PROCESS}
 `
-	pid := 0
+	proc := int64(0)
 	for i, rows := range []json.RawMessage{rowsJSON(1, 2), rowsJSON(3), rowsJSON(-1), rowsJSON(4)} {
 		res, err := env.runner.RunBatch(ctx, batchReq("model:real", "v1", src, rows))
 		if !batchEnforceable(t, res, err) {
@@ -194,9 +196,9 @@ def score(rows):
 			if err != nil {
 				t.Fatalf("batch %d: %+v %v", i, res, err)
 			}
-			if p := pidOf(t, res); pid == 0 {
-				pid = p
-			} else if p != pid {
+			if p := processOf(t, res); proc == 0 {
+				proc = p
+			} else if p != proc {
 				t.Errorf("batch %d in another process", i)
 			}
 		case 2:

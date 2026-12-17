@@ -246,9 +246,11 @@ func TestE2E_OfflineConfinedStagedRun(t *testing.T) {
 	if boolOut(t, res, "read:"+env.secret) {
 		t.Errorf("the run read the kernel's secret %s", env.secret)
 	}
-	if boolOut(t, res, "wrote:"+outside) {
+	if boolOut(t, res, "wrote:"+outside) && !privateTmp(res.Containment, outside) {
 		t.Errorf("the run wrote outside its working directory: %s", outside)
 	}
+	// The guarantee: nothing the run writes outside its working directory
+	// reaches the host.
 	if _, err := os.Stat(outside); err == nil {
 		t.Errorf("%s exists on the host", outside)
 	}
@@ -281,6 +283,18 @@ func TestE2E_OfflineConfinedStagedRun(t *testing.T) {
 		t.Errorf("the staged folder %s survived the run (err %v)", inputsDir, err)
 	}
 	assertNoRunFolders(t, env)
+}
+
+// privateTmp reports a path the run sees in a private, throwaway /tmp:
+// bubblewrap mounts a fresh tmpfs at /tmp, so a write to a host temp path
+// succeeds inside the sandbox and never reaches the host (CAMBR-DF187). The
+// caller still checks the host.
+func privateTmp(containment, path string) bool {
+	if !strings.Contains(containment, "bwrap") {
+		return false
+	}
+	rel, err := filepath.Rel("/tmp", path)
+	return err == nil && rel != "." && !strings.HasPrefix(rel, "..")
 }
 
 // assertNoRunFolders: no working directory and no staged folder is left.
