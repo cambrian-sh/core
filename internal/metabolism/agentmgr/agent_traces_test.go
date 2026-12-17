@@ -246,8 +246,17 @@ func TestE2E_SandboxedTraceCollectedIntoKernelTraceDir(t *testing.T) {
 	if err := json.Unmarshal(raw, &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Trace == "" || withinPath(rep.Trace, kernelTrace) || !withinPath(rep.Trace, workRoot) {
-		t.Fatalf("the sandboxed agent's %s = %q; want its scratch trace/ folder under %s", AgentTraceEnv, rep.Trace, workRoot)
+	// The agent sees its scratch at the path the sandbox shows it: the host
+	// path on Windows, the bubblewrap mount (/tmp/work) on Linux
+	// (CAMBR-DF190). Its TEMP is <scratch>/tmp, so the trace folder must be
+	// <scratch>/trace as the agent sees it, never the kernel's directory.
+	// That the file reaches the kernel's directory is checked below.
+	if want := filepath.Join(filepath.Dir(rep.Temp), AgentTraceDir); rep.Trace == "" || rep.Trace != want ||
+		withinPath(rep.Trace, kernelTrace) {
+		t.Fatalf("the sandboxed agent's %s = %q; want its scratch trace/ folder %q (TEMP %q)", AgentTraceEnv, rep.Trace, want, rep.Temp)
+	}
+	if m, _ := filepath.Glob(filepath.Join(workRoot, "first-party", "probe-*", AgentTraceDir)); len(m) != 1 {
+		t.Fatalf("the agent's scratch trace/ folder on the host, under %s: %v", workRoot, m)
 	}
 	im.mu.Lock()
 	pe := im.exits[inst.ID]
