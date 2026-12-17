@@ -214,6 +214,10 @@ var typedRowSiteInventory = []string{
 	`internal/objects/batch.go: typedRowVisible("ev.evidence_id")`,
 	`internal/objects/history.go: typedRowVisible("en.first_seen_evidence")`,
 	`internal/objects/history.go: typedRowVisible("o.evidence_id")`,
+	// observationCandsSQL fences observation alias a; historyLoadsSQL fences
+	// observation o (CAMBR-DF188).
+	`internal/objects/history.go: typedRowVisible(a + ".evidence_id")`,
+	`internal/objects/history_loads.go: typedRowVisible("o.evidence_id")`,
 	`internal/objects/series.go: typedRowVisible("o.evidence_id")`,
 	`internal/ontology/violations.go: TypedRowExists("en.first_seen_evidence")`,
 	`internal/ontology/violations.go: TypedRowExists("o.evidence_id")`,
