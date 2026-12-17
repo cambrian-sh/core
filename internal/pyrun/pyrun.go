@@ -491,7 +491,7 @@ func (r *Runner) run(ctx context.Context, req domain.SandboxedRunRequest, res do
 	if stopped != "" {
 		return failed(res, stopped)
 	}
-	if cause := exitCause(waitErr, l.KillReason(), res.Stderr); cause != "" {
+	if cause := exitCause(waitErr, l.KillReason(), res.Stderr, limits.CPUTime > 0); cause != "" {
 		return failed(res, cause)
 	}
 	out, cause := readOutputs(filepath.Join(workdir, outDirName, OutputsFile), r.o.MaxOutputBytes, req.Outputs)
@@ -639,8 +639,9 @@ func WorkdirEnv(goos string) map[string]string {
 
 // exitCause names why a finished run failed ("" when it exited 0): the
 // sandbox's kill reason (memory, cpu_time, processes, scratch_quota), a CPU
-// signal, a MemoryError, a kill, or the exit code.
-func exitCause(waitErr error, killReason, stderr string) string {
+// signal, a MemoryError, a kill, or the exit code. cpuLimited says the run
+// had a CPU-time limit.
+func exitCause(waitErr error, killReason, stderr string, cpuLimited bool) string {
 	if killReason != "" {
 		return killReason
 	}
@@ -652,12 +653,17 @@ func exitCause(waitErr error, killReason, stderr string) string {
 		return domain.SandboxedCauseKilled + ": " + waitErr.Error()
 	}
 	if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		// RLIMIT_CPU (ulimit -t) sends SIGXCPU; numbers are platform-specific,
-		// so match the name.
-		if strings.Contains(strings.ToUpper(ws.Signal().String()), "CPU TIME") {
+		if isCPUSignal(ws.Signal()) {
 			return domain.SandboxedCauseCPUTime + ": the run used its CPU-time limit"
 		}
 		return domain.SandboxedCauseKilled + ": " + ws.Signal().String()
+	}
+	// bubblewrap reports a child killed by signal N as exit 128+N, so the
+	// signal branch above never sees a run it contains (CAMBR-DF186). The
+	// limit script's soft limit sends SIGXCPU (limits_script.go); a run with
+	// no CPU-time limit keeps its plain exit code.
+	if code := ee.ExitCode(); cpuLimited && code > 128 && isCPUSignal(syscall.Signal(code-128)) {
+		return domain.SandboxedCauseCPUTime + ": the run used its CPU-time limit"
 	}
 	if strings.Contains(stderr, "MemoryError") {
 		// A per-process data limit (ulimit -d) refuses the allocation and the
@@ -665,6 +671,12 @@ func exitCause(waitErr error, killReason, stderr string) string {
 		return domain.SandboxedCauseMemory + ": the run reached its memory limit (MemoryError)"
 	}
 	return "exit " + strconv.Itoa(ee.ExitCode())
+}
+
+// isCPUSignal reports SIGXCPU, the signal RLIMIT_CPU (ulimit -t) sends at the
+// soft limit. Signal numbers are platform-specific, so it matches the name.
+func isCPUSignal(s syscall.Signal) bool {
+	return strings.Contains(strings.ToUpper(s.String()), "CPU TIME")
 }
 
 // readOutputs reads and validates outputs.json against the declared fields.

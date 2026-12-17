@@ -27,7 +27,13 @@ func limitScript(tp TierPolicy, taskCeiling bool) string {
 		lim = append(lim, "ulimit -d "+strconv.Itoa(tp.MemoryMB*1024))
 	}
 	if tp.CPUTimeSec > 0 {
-		lim = append(lim, "ulimit -t "+strconv.Itoa(tp.CPUTimeSec))
+		// The soft limit is the CPU-time limit and the hard limit one second
+		// above it. At the soft limit Linux sends SIGXCPU, which ends the
+		// process and names the cause; a process that catches it is killed at
+		// the hard limit. Equal limits send only SIGKILL, which bubblewrap
+		// reports as a bare exit 137 (CAMBR-DF186). Both limits first, then
+		// the soft one lowered: no shell must set a hard limit below the soft.
+		lim = append(lim, "ulimit -t "+strconv.Itoa(tp.CPUTimeSec+1)+"; ulimit -S -t "+strconv.Itoa(tp.CPUTimeSec))
 	}
 	if n := tp.taskCeiling(); n > 0 && taskCeiling {
 		lim = append(lim, taskCeilingStatement(n))

@@ -11,7 +11,7 @@ import (
 // agent without it.
 func TestLimitScript_TaskCeilingIsPortableAndFailsClosed(t *testing.T) {
 	got := limitScript(TierPolicy{MemoryMB: 512, CPUTimeSec: 30, MaxTasks: 64}, true)
-	want := `ulimit -d 524288; ulimit -t 30; ` +
+	want := `ulimit -d 524288; ulimit -t 31; ulimit -S -t 30; ` +
 		`{ ulimit -u 64 2>/dev/null || ulimit -p 64 2>/dev/null; } || { echo '` + taskCeilingRefusal + `' >&2; exit 126; }; ` +
 		`exec "$@"`
 	if got != want {

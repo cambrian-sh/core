@@ -425,7 +425,8 @@ func (p *workerProc) doneOrSoon() <-chan struct{} {
 func (p *workerProc) exitCause(fallback string) string {
 	select {
 	case <-p.done:
-		if c := exitCause(p.waitErr, p.l.KillReason(), p.stderr.String()); c != "" {
+		// A worker has no CPU-time limit (spec: CPUTimeSec 0).
+		if c := exitCause(p.waitErr, p.l.KillReason(), p.stderr.String(), false); c != "" {
 			return c
 		}
 	default:

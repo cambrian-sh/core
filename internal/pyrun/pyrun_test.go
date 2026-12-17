@@ -7,8 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,7 +22,14 @@ import (
 	"github.com/cambrian-sh/core/internal/sandbox"
 )
 
+// envExitCode makes the test binary exit at once with that code (exitWith).
+const envExitCode = "PYRUN_TEST_EXIT_CODE"
+
 func TestMain(m *testing.M) {
+	if c := os.Getenv(envExitCode); c != "" {
+		n, _ := strconv.Atoi(c)
+		os.Exit(n)
+	}
 	goleak.VerifyTestMain(m, goleak.Cleanup(func(int) {
 		if fakePath != "" {
 			_ = os.RemoveAll(filepath.Dir(fakePath))
@@ -190,10 +200,10 @@ func TestLimitsFor_LowersNeverRaises(t *testing.T) {
 }
 
 func TestExitCause(t *testing.T) {
-	if c := exitCause(nil, "", ""); c != "" {
+	if c := exitCause(nil, "", "", false); c != "" {
 		t.Fatalf("clean exit: %q", c)
 	}
-	if c := exitCause(errors.New("x"), "memory: the process tree reached its 128 MiB limit", ""); !strings.HasPrefix(c, "memory:") {
+	if c := exitCause(errors.New("x"), "memory: the process tree reached its 128 MiB limit", "", false); !strings.HasPrefix(c, "memory:") {
 		t.Fatalf("kill reason must win: %q", c)
 	}
 	err := exec.Command(goExe(t), "tool", "-nonexistent-flag-xyz").Run()
@@ -201,12 +211,60 @@ func TestExitCause(t *testing.T) {
 	if !errors.As(err, &ee) {
 		t.Skipf("could not get a non-zero exit: %v", err)
 	}
-	if c := exitCause(err, "", ""); c != "exit "+itoa(ee.ExitCode()) {
+	if c := exitCause(err, "", "", false); c != "exit "+itoa(ee.ExitCode()) {
 		t.Fatalf("exit cause %q", c)
 	}
-	if c := exitCause(err, "", "Traceback…\nMemoryError\n"); !strings.HasPrefix(c, domain.SandboxedCauseMemory) {
+	if c := exitCause(err, "", "Traceback…\nMemoryError\n", false); !strings.HasPrefix(c, domain.SandboxedCauseMemory) {
 		t.Fatalf("MemoryError cause %q", c)
 	}
+}
+
+// CAMBR-DF186: bubblewrap reports a run killed by SIGXCPU (the CPU-time soft
+// limit) as exit 128+SIGXCPU; with a CPU-time limit that exit names the
+// limit, without one it stays a plain exit code. Windows has no SIGXCPU:
+// there every exit code stays a plain one.
+func TestExitCause_CPUSignalAsWrapperExitCode(t *testing.T) {
+	n := 0
+	for s := 1; s < 65; s++ {
+		if isCPUSignal(syscall.Signal(s)) {
+			n = s
+			break
+		}
+	}
+	if n == 0 && runtime.GOOS != "windows" {
+		t.Fatal("no signal is named as the CPU-time signal on this platform")
+	}
+	code := 128 + n
+	if n == 0 {
+		code = 152 // SIGXCPU's number on Linux
+	}
+	err := exitWith(t, code)
+	want := "exit " + strconv.Itoa(code)
+	if c := exitCause(err, "", "", true); n > 0 && !strings.HasPrefix(c, domain.SandboxedCauseCPUTime) {
+		t.Fatalf("%s with a CPU-time limit: cause %q", want, c)
+	} else if n == 0 && c != want {
+		t.Fatalf("%s on a platform without SIGXCPU: cause %q", want, c)
+	}
+	if c := exitCause(err, "", "", false); c != want {
+		t.Fatalf("%s without a CPU-time limit: cause %q", want, c)
+	}
+	if c := exitCause(exitWith(t, 137), "", "", true); c != "exit 137" {
+		t.Fatalf("exit 137 (SIGKILL) is not a CPU-time cause: %q", c)
+	}
+}
+
+// exitWith runs this test binary as a process that exits with code (TestMain
+// reads envExitCode) and returns its wait error.
+func exitWith(t *testing.T, code int) error {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd.Env = append(os.Environ(), envExitCode+"="+strconv.Itoa(code))
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != code {
+		t.Fatalf("could not get exit %d: %v", code, err)
+	}
+	return err
 }
 
 func TestNetworkAttempts(t *testing.T) {

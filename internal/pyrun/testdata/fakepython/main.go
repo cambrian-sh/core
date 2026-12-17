@@ -18,11 +18,13 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -99,6 +101,7 @@ func run() int {
 		case "stdout":
 			fmt.Fprintln(os.Stdout, arg)
 		case "spin":
+			dieOnCPUSignal()
 			x := 0
 			for {
 				x++
@@ -351,4 +354,24 @@ func worker(script, inputs string) int {
 		fmt.Fprintln(proto, string(b))
 	}
 	return 0
+}
+
+// dieOnCPUSignal makes the stand-in end on SIGXCPU as CPython does. CPython
+// keeps the default action, so the CPU-time soft limit (ulimit -t) kills it,
+// and bubblewrap reports that as exit 128+SIGXCPU. The Go runtime ignores
+// SIGXCPU and cannot restore the default action, so the stand-in exits with
+// that code itself (CAMBR-DF186). Signal numbers are platform-specific, so it
+// matches the name; Windows has no such signal and never sends one.
+func dieOnCPUSignal() {
+	c := make(chan os.Signal, 8)
+	signal.Notify(c)
+	go func() {
+		for s := range c {
+			n, ok := s.(syscall.Signal)
+			if ok && strings.Contains(strings.ToUpper(s.String()), "CPU TIME") {
+				fmt.Fprintln(os.Stderr, "fakepython: CPU-time limit:", s)
+				os.Exit(128 + int(n))
+			}
+		}
+	}()
 }
