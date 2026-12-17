@@ -39,6 +39,15 @@ func (s *slowServer) record(tool string, req *mcpsdk.CallToolRequest) bool {
 	return s.block
 }
 
+// key returns the action key of the i-th call. It reads under the lock: the
+// server goroutine appends to keys in record (CAMBR-DF189).
+func (s *slowServer) key(i int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k, _ := s.keys[i].(string)
+	return k
+}
+
 func (s *slowServer) count(tool string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -114,8 +123,7 @@ func TestMCP_EveryCallKeyedAndATimedOutWriteIsNotRunAgain(t *testing.T) {
 			t.Fatalf("read: %+v", r)
 		}
 	}
-	k1, _ := s.keys[0].(string)
-	k2, _ := s.keys[1].(string)
+	k1, k2 := s.key(0), s.key(1)
 	if !strings.HasPrefix(k1, "call:") || !strings.HasPrefix(k2, "call:") || k1 == k2 {
 		t.Fatalf("read keys %q %q: want two distinct per-dispatch keys", k1, k2)
 	}
@@ -125,7 +133,7 @@ func TestMCP_EveryCallKeyedAndATimedOutWriteIsNotRunAgain(t *testing.T) {
 	if !first.OutcomeUnknown || !strings.HasPrefix(first.Error, domain.OutcomeUnknownPrefix) {
 		t.Fatalf("timed-out write: %+v", first)
 	}
-	if got, _ := s.keys[2].(string); got != key {
+	if got := s.key(2); got != key {
 		t.Fatalf("the write's key %q, want its action key %q", got, key)
 	}
 	rec, err := records.Get(ctx, key)
