@@ -41,6 +41,9 @@ type recallEntryHit struct {
 type recallEntryBody struct {
 	Query string           `json:"query"`
 	Hits  []recallEntryHit `json:"hits"`
+	// SkippedStages names the optional recall stages (rerank, graph expansion)
+	// that failed while the recall still answered (ENGINE-REQ-45, CAMBR-DF203).
+	SkippedStages []string `json:"skipped_stages,omitempty"`
 }
 
 // recallSource is the title (else the URI) of the document a recalled chunk came
@@ -83,7 +86,7 @@ func recallSource(d domain.Document) (document, section string) {
 // recordRecall writes a recall's ledger entry and returns its id ("" when the
 // ledger is off, the caller holds no lease, nothing was recalled, or the write
 // failed — the recall itself is never failed by its bookkeeping).
-func (s *Server) recordRecall(ctx context.Context, callerID, query string, results []domain.SearchResult) string {
+func (s *Server) recordRecall(ctx context.Context, callerID, query string, results []domain.SearchResult, skipped []string) string {
 	if !s.ledgerOn() || len(results) == 0 {
 		return ""
 	}
@@ -94,7 +97,7 @@ func (s *Server) recordRecall(ctx context.Context, callerID, query string, resul
 	if _, known := s.resolveLeaseFor(ctx, lease); !known {
 		return "" // only a lease the kernel issued (and the caller holds) places an entry
 	}
-	body := recallEntryBody{Query: query}
+	body := recallEntryBody{Query: query, SkippedStages: skipped}
 	var sources [][]string
 	var refs []string
 	for _, r := range results {

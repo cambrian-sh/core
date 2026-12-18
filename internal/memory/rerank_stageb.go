@@ -75,6 +75,9 @@ func (q *QueryService) applyStageBRerank(ctx context.Context, query string, resu
 	scores, err := q.reranker.Rerank(ctx, query, docs)
 	if err != nil || len(scores) != k {
 		slog.Warn("rerank: Stage-B unavailable; keeping Stage-A order", "err", err, "got_scores", len(scores), "want", k)
+		// ENGINE-REQ-45 (CAMBR-DF203): the skip reaches the caller's recall
+		// ledger entry, not only the kernel log.
+		domain.NoteSkippedRetrievalStage(ctx, domain.RetrievalStageRerank)
 		return results
 	}
 	wBGE := q.rerankWeight

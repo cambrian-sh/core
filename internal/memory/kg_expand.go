@@ -100,6 +100,7 @@ func kgExpand(
 		byChunk, err := store.ForChunks(ctx, frontierIDs)
 		if err != nil {
 			slog.Warn("kgExpand: ForChunks failed; expansion truncated", "err", err, "hop", hop)
+			domain.NoteSkippedRetrievalStage(ctx, domain.RetrievalStageGraphExpansion) // CAMBR-DF203
 			break
 		}
 		entityCounts := make(map[string]int) // entity -> frontier-chunk mentions
@@ -150,6 +151,7 @@ func kgExpand(
 			hits, err := batched.ChunksForEntities(ctx, expanded, room*2+len(seeds), scope, queryVec)
 			if err != nil {
 				slog.Warn("kgExpand: ChunksForEntities failed; expansion truncated", "err", err, "hop", hop)
+				domain.NoteSkippedRetrievalStage(ctx, domain.RetrievalStageGraphExpansion) // CAMBR-DF203
 				break
 			}
 			for _, h := range hits {
@@ -166,6 +168,8 @@ func kgExpand(
 				relatedIDs, err := store.ChunksMentioningEntity(ctx, ent, opts.PerEntity, scope)
 				if err != nil {
 					slog.Warn("kgExpand: ChunksMentioningEntity failed", append(TextLogAttrs("entity", ent), "err", err)...) // entity names are document content: fingerprint only (ENG-447)
+					// CAMBR-DF203: the skip reaches the recall's ledger entry.
+					domain.NoteSkippedRetrievalStage(ctx, domain.RetrievalStageGraphExpansion)
 					continue
 				}
 				for _, id := range relatedIDs {

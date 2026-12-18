@@ -124,6 +124,10 @@ func (s *Server) QueryMemory(ctx context.Context, req *pb.MemoryRequest) (*pb.Me
 	if md, ok := metadata.FromIncomingContext(ctx); ok && len(md.Get("x-lane")) > 0 {
 		lane = md.Get("x-lane")[0]
 	}
+	// ENGINE-REQ-45 (CAMBR-DF203): an optional stage that fails (rerank, graph
+	// expansion) is skipped and the recall still answers; the report carries the
+	// skip into the recall's ledger entry below.
+	ctx, stages := domain.WithRetrievalStageReport(ctx)
 	switch lane {
 	case "procedures":
 		// ADR-0094 D5: stored routines ("how has this gone here?").
@@ -180,7 +184,7 @@ func (s *Server) QueryMemory(ctx context.Context, req *pb.MemoryRequest) (*pb.Me
 	// ADR-0145 D1/D8: the recall is a ledger entry of the caller's turn or step, so
 	// what a reply or a step answer states from memory can be cited and checked
 	// (recall_ledger.go; T-20261109-chat-agent-answers-a-published-rule).
-	recallRef := s.recordRecall(ctx, callerID, req.GetQuery(), results)
+	recallRef := s.recordRecall(ctx, callerID, req.GetQuery(), results, stages.SkippedStages())
 
 	// ENG-531: every recalled record is content the caller's session consumed,
 	// labelled with its source class (domain.RecordSourceClass, from the
