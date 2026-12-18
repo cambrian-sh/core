@@ -620,6 +620,21 @@ func (im *IngestionManager) processBatchDoc(ctx context.Context, doc domain.Exte
 		slog.Warn("IngestionManager: queued document refused; nothing written", "source_uri", doc.SourceURI, "err", err)
 		return
 	}
+	// Evidence first (ADR-0105 D2), as in ProcessSync: a document queued by
+	// /v1/ingest or a plugin is accepted too, so its bytes become evidence before
+	// any chunk derived from them is written (CAMBR-DF201). A failed capture drops
+	// the document with nothing derived behind it, the same as a failed chunk write.
+	if im.evidenceCapture != nil {
+		t := time.Now()
+		var evID domain.EvidenceID
+		evID, err = im.captureEvidence(dctx, doc, ident.ID)
+		clock.Since(StageEvidence, t)
+		if err != nil {
+			slog.Warn("IngestionManager: evidence capture failed; nothing written", "source_uri", doc.SourceURI, "err", err)
+			return
+		}
+		dctx = withIngestEvidence(dctx, evID)
+	}
 	outcome, err = im.persistChunksTracked(dctx, doc, ident, ex, entityID, false, false, false) // async path: never waits for the KG or fact lane
 	if err != nil {
 		slog.Warn("IngestionManager: failed to persist chunks", "source_uri", doc.SourceURI, "err", err)

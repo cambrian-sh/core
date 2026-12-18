@@ -240,8 +240,10 @@ func TestPg_IngestRefusesUnusableContent(t *testing.T) {
 	if junkChunks != 0 {
 		t.Errorf("the unreadable push stored %d chunks", junkChunks)
 	}
-	if got := count("evidence") - before["evidence"]; got != 0 {
-		t.Errorf("push lane added %d evidence rows; the batch lane captures none", got)
+	// CAMBR-DF201: the batch lane keeps evidence first too, so the good push (and
+	// only it; the unreadable push is refused before capture) adds one evidence row.
+	if got := count("evidence") - before["evidence"]; got != 1 {
+		t.Errorf("push lane added %d evidence rows, want 1 (the good push only)", got)
 	}
 }
 
