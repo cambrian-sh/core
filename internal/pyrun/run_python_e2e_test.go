@@ -107,6 +107,11 @@ with open(os.path.join(OUTPUTS, 'summary.txt'), 'w', encoding='utf-8') as f:
 		!contains(comp.DerivedFrom, out.Outputs[0].LedgerID) {
 		t.Errorf("computed record %+v body %s", comp, comp.Body)
 	}
+	// ENGINE-REQ-60 (CAMBR-DF208): the entry names the sandbox form that ran it.
+	var compBody struct{ Sandbox string }
+	if err := json.Unmarshal(comp.Body, &compBody); err != nil || strings.TrimSpace(compBody.Sandbox) == "" {
+		t.Errorf("the computed record does not name the sandbox form: %s (%v)", comp.Body, err)
+	}
 	if files.reads != 1 {
 		t.Errorf("the file was read %d times through the reader tool, want 1", files.reads)
 	}

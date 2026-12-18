@@ -280,9 +280,12 @@ func (t *Tool) finish(ctx context.Context, call domain.KernelToolCall, req domai
 		out.Note = "the run ledger is off: these figures cannot be cited as evidence"
 		return json.Marshal(out)
 	}
+	// ENGINE-REQ-60 (CAMBR-DF208): the entry names the sandbox form that ran the
+	// code, in the sandbox's own words (SandboxedRunResult.Containment), so a
+	// reader can tell a container run from a process-tier run.
 	body, err := json.Marshal(map[string]any{
 		"tool": ToolName, "label": req.Label, "grade": Grade, "input_refs": refs,
-		"stdout": res.Stdout, "outputs": out.Outputs,
+		"stdout": res.Stdout, "outputs": out.Outputs, "sandbox": res.Containment,
 	})
 	if err != nil {
 		return nil, err
