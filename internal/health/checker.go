@@ -49,6 +49,10 @@ type Checker struct {
 	probe func(context.Context) error // nil ⇒ always ready (process-liveness only)
 	ready atomic.Bool
 	done  atomic.Bool
+	// reason is why the kernel is not ready, from the last probe (CAMBR-DF92):
+	// /healthz prints it so an operator sees WHICH dependency is down. Written
+	// under mu together with ready; empty while ready.
+	reason atomic.Value // string
 
 	// mu makes "check done, then store ready" atomic against Shutdown. Without it a
 	// probe admitted before Shutdown (runProbe's done check passes, then the probe
@@ -68,7 +72,7 @@ type Checker struct {
 // first probe runs (Start), so nothing reports SERVING before it is actually ready.
 func New(probe func(context.Context) error) *Checker {
 	c := &Checker{srv: health.NewServer(), probe: probe}
-	c.set(false)
+	c.set(false, "not probed yet")
 	return c
 }
 
@@ -77,6 +81,14 @@ func (c *Checker) Server() *health.Server { return c.srv }
 
 // Ready reports the last-observed readiness (for the HTTP /healthz shim).
 func (c *Checker) Ready() bool { return c.ready.Load() }
+
+// NotReadyReason is why the kernel is not ready, from the last probe: the
+// probe's error (the boot probe names the database), "not probed yet" or
+// "shutting down". Empty while ready.
+func (c *Checker) NotReadyReason() string {
+	r, _ := c.reason.Load().(string)
+	return r
+}
 
 // AddComponent registers a named readiness (e.g. "chat"): ready returns nil when the
 // component serves, else the reason it does not. It is called on every probe tick and
@@ -147,23 +159,32 @@ func (c *Checker) runProbe(ctx context.Context) {
 	if c.done.Load() {
 		return // never flip back to SERVING after a Shutdown
 	}
-	ok := true
+	reason := ""
 	if c.probe != nil {
 		pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err := c.probe(pctx)
+		if err := c.probe(pctx); err != nil {
+			reason = err.Error()
+			if reason == "" {
+				reason = "readiness probe failed"
+			}
+		}
 		cancel()
-		ok = err == nil
 	}
-	c.set(ok)
+	c.set(reason == "", reason)
 }
 
-func (c *Checker) set(ok bool) {
+// set stores readiness and, when not ready, its reason.
+func (c *Checker) set(ok bool, reason string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.done.Load() {
 		return // a probe that finished after Shutdown must not resurrect readiness
 	}
 	c.ready.Store(ok)
+	if ok {
+		reason = ""
+	}
+	c.reason.Store(reason)
 	status := healthpb.HealthCheckResponse_NOT_SERVING
 	if ok {
 		status = healthpb.HealthCheckResponse_SERVING
@@ -188,5 +209,6 @@ func (c *Checker) Shutdown() {
 	defer c.mu.Unlock()
 	c.done.Store(true)
 	c.ready.Store(false)
+	c.reason.Store("shutting down")
 	c.srv.Shutdown() // sets every registered service to NOT_SERVING
 }

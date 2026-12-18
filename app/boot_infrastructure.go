@@ -72,12 +72,12 @@ func (b *kernelBuild) buildInfrastructure() error {
 	}
 
 	// PLAT-03 / ADR-0065: readiness = the database is reachable. Ping the pgvector pool.
-	healthChecker := health.New(func(pctx context.Context) error {
+	healthChecker := health.New(databaseReadiness(func(pctx context.Context) error {
 		if vec == nil || vec.Pool() == nil {
 			return fmt.Errorf("db pool unavailable")
 		}
 		return vec.Pool().Ping(pctx)
-	})
+	}))
 
 	// ADR-0085: resolve the access-control decision point ONCE, here, and hand the
 	// same instance to every enforcement point. A nil Authorizer means no policy
@@ -251,4 +251,16 @@ func (b *kernelBuild) registerAgents() {
 	reconcileFilesystemAgents(ctx, reg, func(p string) bool { _, err := os.Stat(p); return err == nil })
 
 	b.profiles = profiles
+}
+
+// databaseReadiness is the readiness probe over a database ping. Its error names
+// the database, so /healthz says which dependency is down (CAMBR-DF92,
+// ENGINE-REQ-29) whatever words the driver uses.
+func databaseReadiness(ping func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := ping(ctx); err != nil {
+			return fmt.Errorf("database unreachable: %w", err)
+		}
+		return nil
+	}
 }
