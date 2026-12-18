@@ -133,15 +133,21 @@ func TestToolExecutor_RecordsEveryToolResult(t *testing.T) {
 	}
 }
 
-// A denied call never ran: nothing is recorded.
-func TestToolExecutor_DeniedCallIsNotRecorded(t *testing.T) {
+// A denied call never ran; its refusal is recorded as the call's result, with
+// the reason and nothing the tool would have returned (CAMBR-DF76).
+func TestToolExecutor_DeniedCallIsRecordedAsARefusal(t *testing.T) {
 	h := &fakeHandler{result: []byte(`{}`)}
 	e, led := ledgerExec(t, h, SystemTool{Name: "ok"})
-	if out := e.Execute(context.Background(), ToolCallRequest{AgentID: "intruder", ToolName: "ok"}); !out.Denied {
+	out := e.Execute(context.Background(), ToolCallRequest{AgentID: "intruder", ToolName: "ok"})
+	if !out.Denied {
 		t.Fatalf("expected denial, got %+v", out)
 	}
-	if len(led.recs) != 0 || h.called {
-		t.Fatalf("denied call recorded or ran: %d %v", len(led.recs), h.called)
+	if h.called {
+		t.Fatal("a denied call ran")
+	}
+	if len(led.recs) != 1 || led.recs[0].Kind != LedgerToolResult || led.recs[0].ToolName != "ok" ||
+		!strings.Contains(string(led.recs[0].Body), `"refused"`) || !strings.Contains(string(led.recs[0].Body), out.DenyReason) {
+		t.Fatalf("the refusal must be one tool result naming the reason: %+v", led.recs)
 	}
 }
 

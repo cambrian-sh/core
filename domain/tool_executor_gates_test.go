@@ -148,18 +148,18 @@ func TestExecute_GateOrderAndOutcomes(t *testing.T) {
 		want   gateOutcome
 	}{
 		{name: "resolve: unknown tool is refused", tool: "mcp:crm/nope", args: `{}`,
-			want: gateOutcome{denied: true, reasonHas: "unknown tool"}},
+			want: gateOutcome{denied: true, reasonHas: "unknown tool", ledger: "tool_result"}},
 		{name: "validate: invalid arguments are an error, nothing runs", tool: "mcp:crm/read", args: `{"x":"bad"}`,
 			want: gateOutcome{errorHas: "must be a number"}},
 		{name: "authorize: no grant is refused before any approval", tool: "mcp:crm/read", args: `{}`,
 			mutate: func(c *ToolExecutorControls, _ *ToolExecutor) { c.Grants = NewInMemoryGrantsStore() },
-			want:   gateOutcome{denied: true, reasonHas: "tool not granted"}},
+			want:   gateOutcome{denied: true, reasonHas: "tool not granted", ledger: "tool_result"}},
 		{name: "approval: dangerous tool with no approver fails closed", tool: "mcp:crm/delete", args: `{"id":1}`,
 			mutate: func(c *ToolExecutorControls, _ *ToolExecutor) { c.Approval = nil },
-			want:   gateOutcome{denied: true, reasonHas: "approval required but unavailable"}},
+			want:   gateOutcome{denied: true, reasonHas: "approval required but unavailable", ledger: "tool_result"}},
 		{name: "approval: denied approval runs nothing and drops the history entry", tool: "mcp:crm/delete", args: `{"id":1}`,
 			mutate: func(c *ToolExecutorControls, _ *ToolExecutor) { c.Approval = &gateApproval{approve: false} },
-			want:   gateOutcome{denied: true, reasonHas: "not approved", approver: "op-1", state: ApprovalDenied, approvalAsked: 1}},
+			want:   gateOutcome{denied: true, reasonHas: "not approved", approver: "op-1", state: ApprovalDenied, approvalAsked: 1, ledger: "tool_result"}},
 		{name: "approval: approved call runs, records its result, keeps a done history entry", tool: "mcp:crm/delete", args: `{"id":1}`,
 			want: gateOutcome{approver: "op-1", handlerCalls: 1, approvalAsked: 1, ledger: "tool_result", history: 1}},
 		{name: "dispatch: side-effecting call with no approval needed runs and is in history", tool: "mcp:crm/write", args: `{"id":2}`,
@@ -208,7 +208,7 @@ func TestExecute_ApprovalRecoveryReentry(t *testing.T) {
 		{"the approved call runs under the recorded approver", preApproval{id: "apr-9", tool: "mcp:crm/delete", argHash: hashBytes([]byte(args)), approver: "person:ayse"},
 			gateOutcome{approver: "person:ayse", handlerCalls: 1, ledger: "tool_result", history: 1}},
 		{"a different call is refused and asks nobody", preApproval{id: "apr-9", tool: "mcp:crm/delete", argHash: hashBytes([]byte(`{"id":10}`)), approver: "person:ayse"},
-			gateOutcome{denied: true, reasonHas: "not the one that was approved"}},
+			gateOutcome{denied: true, reasonHas: "not the one that was approved", ledger: "tool_result"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newGateRig(t, nil)

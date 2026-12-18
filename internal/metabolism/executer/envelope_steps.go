@@ -554,7 +554,8 @@ func (d *DAGExecutor) depsOf(step int) []int {
 }
 
 // isErrorResult reports whether a tool_result body is the error the tool executor
-// records for a call that ran and failed ({"error": "..."}).
+// records for a call that ran and failed ({"error": "..."}) or for a call it
+// refused ({"refused": "..."}, CAMBR-DF76): neither brought the step any data.
 func isErrorResult(body []byte) bool {
 	t := strings.TrimSpace(string(body))
 	if !strings.HasPrefix(t, "{") {
@@ -565,7 +566,8 @@ func isErrorResult(body []byte) bool {
 		return false
 	}
 	_, isErr := m["error"]
-	return isErr && len(m) == 1
+	_, isRefused := m["refused"]
+	return (isErr || isRefused) && len(m) == 1
 }
 
 // expectFanOutMembers registers the members of a fan-out expansion with the

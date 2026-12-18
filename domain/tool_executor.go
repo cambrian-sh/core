@@ -54,6 +54,22 @@ func actionStatus(output []byte) string {
 	return "ok"
 }
 
+// recordRefusal writes a refused call to the run ledger as the call's tool
+// result, {"refused": <reason>} (CAMBR-DF76). Best-effort like every ledger
+// write: it never changes the refusal the caller gets. A call refused before
+// its tool resolved is recorded under the name it was called by.
+func (e *ToolExecutor) recordRefusal(ctx context.Context, c *toolCall, out ToolCallResponse) {
+	body, err := json.Marshal(map[string]string{"refused": out.DenyReason})
+	if err != nil {
+		return
+	}
+	tool := c.tool
+	if tool.Name == "" {
+		tool = SystemTool{Name: c.req.ToolName}
+	}
+	e.recordToLedger(ctx, c.req, tool, body, nil, nil)
+}
+
 // isDeniedResult reports whether a tool result is a denial (the call did not run).
 func isDeniedResult(result []byte) bool {
 	var obj map[string]json.RawMessage
@@ -500,6 +516,13 @@ func (e *ToolExecutor) Execute(ctx context.Context, req ToolCallRequest) (out To
 	if kt := e.kernelTool(c.req.ToolName); kt != nil {
 		return e.runKernelTool(ctx, c.req, kt, c.argHash)
 	}
+	// CAMBR-DF76 (ADR-0145 D1): a refused call is a result of the run too, so
+	// the run ledger shows what the agent tried and why it was refused.
+	defer func() {
+		if out.Denied {
+			e.recordRefusal(ctx, c, out)
+		}
+	}()
 
 	resp, stop, fin = e.refusalRecordStage(ctx, c)
 	for _, f := range fin {
