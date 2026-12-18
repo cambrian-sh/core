@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -136,6 +137,11 @@ func (s *Server) QueryMemory(ctx context.Context, req *pb.MemoryRequest) (*pb.Me
 		results, err = s.MemorySearcher.Search(ctx, req.GetQuery(), callerID)
 	}
 	if err != nil {
+		// ENGINE-REQ-2 (CAMBR-DF77): a read the decision point refused is an
+		// access error to the agent, not an empty answer.
+		if errors.Is(err, domain.ErrReadNotAuthorized) {
+			return nil, status.Error(codes.PermissionDenied, err.Error())
+		}
 		return nil, fmt.Errorf("querymemory: %w", err)
 	}
 

@@ -1896,12 +1896,14 @@ func (q *QueryService) searchByType(ctx context.Context, query, callerID, docTyp
 	// ADR-0085: ask the decision point for this principal's read predicate. A nil
 	// predicate means no read is authorized at all (the decision point could not
 	// resolve the principal); the result set is empty AND the reason is logged, so a
-	// policy-caused zero-row result is never silent (INV-3).
+	// policy-caused zero-row result is never silent (INV-3). The caller also gets
+	// domain.ErrReadNotAuthorized, so a refusal never reads as "nothing found"
+	// (ENGINE-REQ-2 "Read fails closed", CAMBR-DF77).
 	eff, dec := q.readFilter(ctx, callerID)
 	if eff == nil {
 		slog.WarnContext(ctx, "memory query: "+dec.Explain(),
 			slog.String("event", "authz_deny"), slog.String("agent_id", callerID))
-		return []domain.SearchResult{}, nil
+		return []domain.SearchResult{}, fmt.Errorf("%w: %s", domain.ErrReadNotAuthorized, dec.Explain())
 	}
 	opts.Scope = eff
 	// ADR-0134 P2: the event-time window the transport handlers put on the context,

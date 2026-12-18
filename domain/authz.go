@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -443,6 +444,12 @@ type WriteClassificationChoice struct {
 	// write, which would take the whole ceiling, was refused.
 	Closed []string
 }
+
+// ErrReadNotAuthorized is returned by a memory read when the decision point
+// gives the caller no read predicate at all: no passage leaves, and the caller
+// is told it was refused rather than handed an empty result it would read as
+// "nothing found" (ENGINE-REQ-2, CAMBR-DF77).
+var ErrReadNotAuthorized = errors.New("memory read not authorized for principal")
 
 // Explain renders the decision as a single administrator-readable sentence. It is
 // the text an empty result set carries, and the text ExplainAccess returns.

@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/cambrian-sh/core/domain"
@@ -126,16 +127,17 @@ func TestQueryService_UnprofiledUnrestricted(t *testing.T) {
 	}
 }
 
-// An unknown principal is fail-closed: empty result set. Note this is the
-// PLUGIN's decision — the kernel simply honours a nil predicate.
+// An unknown principal is fail-closed: empty result set and an access error
+// (CAMBR-DF77). Note this is the PLUGIN's decision — the kernel simply honours
+// a nil predicate.
 func TestQueryService_UnknownPrincipalDenied(t *testing.T) {
 	t.Parallel()
 	store := corpus()
 	q := NewQueryService(&fakeEmbedder{}, store, &policyAuthorizer{known: map[string]bool{}})
 
 	res, err := q.Search(context.Background(), "anything", "ghost")
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, domain.ErrReadNotAuthorized) {
+		t.Fatalf("an unknown principal's read must return ErrReadNotAuthorized, got %v", err)
 	}
 	if len(res) != 0 {
 		t.Errorf("unknown principal must be denied (fail-closed), got %d results", len(res))
