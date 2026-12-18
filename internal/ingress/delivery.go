@@ -257,6 +257,27 @@ func (s *DeliveryService) dispatch(ctx context.Context, intent domain.DeliveryIn
 	}
 }
 
+// NotifyRefused sends one message straight to addr, for a sender the inbound
+// path refused before any conversation existed (CAMBR-DF88, ADR-0410). It
+// re-checks the ingress registration like every delivery, and it is
+// best-effort: no conversation, no journal, one attempt.
+func (s *DeliveryService) NotifyRefused(ctx context.Context, addr domain.DeliveryAddress, text string) error {
+	if s.transport == nil {
+		return errors.New("delivery: no ingress transport configured")
+	}
+	if text == "" || addr.IsZero() {
+		return errors.New("delivery: a refusal answer needs a text and an address")
+	}
+	if err := s.authorise(ctx, addr); err != nil {
+		return err
+	}
+	d := domain.IngressDelivery{Address: addr, Text: text}
+	if err := s.transport.Deliver(ctx, d); err != nil {
+		return s.classify(d, err)
+	}
+	return nil
+}
+
 // ListIntents returns the journal's intents in any of states (none ⇒ ambiguous and
 // failed: the ones a person may need to look at), least recently updated first, at
 // most limit (ENG-1657).

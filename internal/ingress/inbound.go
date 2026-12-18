@@ -65,8 +65,11 @@ type InboundService struct {
 	// hook is inert and chat behaviour is byte-identical to a build without
 	// the bridge.
 	consent ConsentAnswerGate
-	logger  *slog.Logger
-	newID   func() string
+	// refusals answers a refused unbound sender once (ADR-0410: refuse_until_bound
+	// "refuses and replies once"). nil ⇒ the refusal is only logged by the caller.
+	refusals RefusalNotifier
+	logger   *slog.Logger
+	newID    func() string
 	// Profile is stamped on conversations this path opens. Customer is the honest
 	// default: a message arriving through an outsider-facing entry point is not an
 	// employee's, whatever the sender claims.
@@ -105,6 +108,32 @@ func (s *InboundService) SetConsentGate(g ConsentAnswerGate) { s.consent = g }
 // the deployment answers the outside world all day and can afterwards produce no
 // record of what it was told.
 func (s *InboundService) SetCapture(c *ChatCapture) { s.capture = c }
+
+// RefusalNotifier sends one message to an address that has no conversation:
+// the answer to a sender refused before any conversation exists.
+type RefusalNotifier interface {
+	NotifyRefused(ctx context.Context, addr domain.DeliveryAddress, text string) error
+}
+
+// SetRefusalNotifier attaches the path that answers a refused unbound sender
+// (CAMBR-DF88). Without it the refusal is silent to the sender.
+func (s *InboundService) SetRefusalNotifier(n RefusalNotifier) { s.refusals = n }
+
+// StrangerRefusalText is the one answer a sender refused until bound gets. It
+// names what the person can do, so the refusal does not read as a broken bot.
+const StrangerRefusalText = "This account is not connected to anyone on this service yet, so your message was not processed. Please ask an operator to connect your account."
+
+// refuseStranger answers a refused unbound sender once and returns the refusal.
+// The answer is best-effort: a failed send is logged and the refusal stands.
+func (s *InboundService) refuseStranger(ctx context.Context, addr domain.DeliveryAddress) error {
+	if s.refusals != nil {
+		if err := s.refusals.NotifyRefused(ctx, addr, StrangerRefusalText); err != nil {
+			s.logger.Warn("ingress: the refusal answer to an unbound sender was not sent",
+				"address", addr.String(), "err", err)
+		}
+	}
+	return ErrSenderNotBound
+}
 
 // SetLogger overrides the default logger.
 func (s *InboundService) SetLogger(l *slog.Logger) {
@@ -238,13 +267,13 @@ func (s *InboundService) Accept(ctx context.Context, m InboundMessage) error {
 			case domain.StrangerRefuseUntilBound:
 				// Refused, and the caller REPLIES once rather than ignoring: silent
 				// ignoring is indistinguishable from a broken bot, so the person
-				// retries instead of asking an operator to bind them.
-				return ErrSenderNotBound
+				// retries instead of asking an operator to bind them (CAMBR-DF88).
+				return s.refuseStranger(ctx, addr)
 			case domain.StrangerGuestPrincipal:
 				if pol.GuestPrincipalID == "" {
 					// A guest mode with no guest named must not fall back to the
 					// worker's reach — the opposite of what was configured.
-					return ErrSenderNotBound
+					return s.refuseStranger(ctx, addr)
 				}
 				// The guest is a shared bucket, not a person: it stays an agent,
 				// as on the MCP door.

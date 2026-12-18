@@ -300,6 +300,12 @@ func (b *kernelBuild) buildServer() error {
 		if consentBridge != nil {
 			inbound.SetConsentGate(consentBridge)
 		}
+		// ADR-0410: a sender refused until bound gets one answer through the chat
+		// lane's delivery service (b.deliveryIntents), the same re-authorised
+		// ingress transport every reply uses (CAMBR-DF88).
+		// strangerRefusalNotifier keeps a nil service from becoming a non-nil
+		// interface, as the consent-gate guard above does.
+		inbound.SetRefusalNotifier(strangerRefusalNotifier(b.deliveryIntents))
 		// FIVE-PLANES-BUILD Wave-3 C1 (seam S7): chat was the ONE entry point
 		// whose traffic never reached the archive. Wired to the same ingestor
 		// every other lane writes through, so a captured message obeys ADR-0105's
@@ -491,6 +497,16 @@ func (b *kernelBuild) buildServer() error {
 // value is not positive (the config's "0 uses the default").
 // restartNoticeWindow maps execution.chat.restart_notice_window_seconds onto
 // TurnService.RestartNoticeWindow: 0 = the package default, negative = off (0).
+// strangerRefusalNotifier is the chat lane's delivery service as the inbound
+// path's refusal notifier (CAMBR-DF88), or a nil interface when the chat lane
+// is off: a typed nil would make the inbound path call a nil service.
+func strangerRefusalNotifier(d *ingress.DeliveryService) ingress.RefusalNotifier {
+	if d == nil {
+		return nil
+	}
+	return d
+}
+
 func restartNoticeWindow(secs int) time.Duration {
 	if secs < 0 {
 		return 0
