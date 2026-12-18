@@ -516,6 +516,13 @@ func TestPg_A1_I6_MigrationBackfillsClocksWithoutGuessing(t *testing.T) {
 // statement until the caller's context is cancelled mid-transaction. Neither
 // may leave a row; the retried delivery writes exactly one row carrying every
 // clock, and a second retry writes nothing (value identity).
+//
+// Condition: "Given a delivery whose processing crashed after the write, when
+// the delivery is retried, then the store holds one record with the same id."
+// The row's identity is its source_ref, rendered from its parts (ADR-0147 D17),
+// so a retry after the committed write finds the same id and inserts nothing.
+//
+// Scenario: ENGINE-REQ-21 Retry makes no duplicate
 func TestPg_A1_X1_CrashBetweenEvidenceAndRowLeavesNoClocklessRow(t *testing.T) {
 	m1RequireField(t, domain.Observation{}, "LearnedAt")
 	f := newValueIdentityFixture(t)
