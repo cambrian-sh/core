@@ -334,7 +334,7 @@ func invoke(entry domain.PublishedToolEntry, ledger domain.LedgerWriter) mcpsdk.
 		// reads were invisible to the ledger and to the exposure watch (ENG-2714).
 		callCtx, cites := domain.WithReadCitations(ctx)
 		res, err := entry.Handler.Invoke(callCtx, args)
-		recordCitedCall(ctx, ledger, entry.Tool.Name, args, res, err, cites.Citations())
+		recordCall(ctx, ledger, entry.Tool.Name, args, res, err, cites.Citations())
 		if err != nil {
 			return toolError(err.Error()), nil
 		}
@@ -349,18 +349,20 @@ func invoke(entry domain.PublishedToolEntry, ledger domain.LedgerWriter) mcpsdk.
 	}
 }
 
-// recordCitedCall writes one endpoint call that read the object tables to the
-// run ledger, with what it cited (ENG-2714). The Recorder classifies it by the
-// calling principal and hands it to the citation observers.
+// recordCall writes one endpoint call to the run ledger, with what it cited
+// (ENG-2714). Every call is recorded, cited or not, as an agent's call through
+// the ToolExecutor is (ENGINE-REQ-54, CAMBR-DF207): a call that read no object
+// rows is still a call a person must be able to see. The Recorder classifies
+// it by the calling principal and hands any citations to the citation observers.
 //
 // Best-effort for the CALL, as the ToolExecutor's recordToLedger is: a failed
 // write never fails the answer; it is logged at WARN because a lost entry is a
 // read the exposure ledger never heard of. The write outlives the request
 // (context.WithoutCancel): a client that hangs up after its read must not
 // erase the record of it.
-func recordCitedCall(ctx context.Context, ledger domain.LedgerWriter, tool string, args json.RawMessage,
+func recordCall(ctx context.Context, ledger domain.LedgerWriter, tool string, args json.RawMessage,
 	res domain.PublishedToolResult, callErr error, citations []domain.LedgerReadCitation) {
-	if ledger == nil || len(citations) == 0 {
+	if ledger == nil {
 		return
 	}
 	body, ct := citedCallBody(res, callErr)
@@ -379,7 +381,7 @@ func recordCitedCall(ctx context.Context, ledger domain.LedgerWriter, tool strin
 	case err == nil, errors.Is(err, domain.ErrRunLedgerUnavailable):
 		// Unavailable: the ledger is off in this deployment; nothing to hear it.
 	default:
-		slog.Warn("ADR-0161 D10: an mcp endpoint object read was not recorded to the ledger",
+		slog.Warn("ADR-0161 D10: an mcp endpoint call was not recorded to the ledger",
 			"tool", tool, "principal", domain.PrincipalFromContext(ctx).String(), "citations", len(citations), "err", err)
 	}
 }

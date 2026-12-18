@@ -100,9 +100,10 @@ func TestEndpoint_ObjectReadIsRecordedWithItsCitations(t *testing.T) {
 	}
 }
 
-// A call that read no objects writes nothing: the endpoint's own audit is the
-// receipt (ADR-0126 D6), the ledger entry exists for the reads.
-func TestEndpoint_CallWithoutObjectReadsIsNotRecorded(t *testing.T) {
+// A call that read no objects is recorded too, with no citations: every MCP
+// call is in the run ledger, as an agent's call is (ENGINE-REQ-54, CAMBR-DF207).
+// The endpoint's own audit (ADR-0126 D6) stays the receipt beside it.
+func TestEndpoint_CallWithoutObjectReadsIsRecordedWithoutCitations(t *testing.T) {
 	t.Parallel()
 	led := &fakeLedger{}
 	session := serve(t, Options{Ledger: led, Surface: domain.PublishedToolSurface{
@@ -111,8 +112,11 @@ func TestEndpoint_CallWithoutObjectReadsIsNotRecorded(t *testing.T) {
 	if _, err := session.CallTool(t.Context(), &mcpsdk.CallToolParams{Name: "search_memory"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(led.recs) != 0 {
-		t.Fatalf("ledger records = %d, want 0", len(led.recs))
+	if len(led.recs) != 1 {
+		t.Fatalf("ledger records = %d, want 1", len(led.recs))
+	}
+	if r := led.recs[0]; r.ToolName != "search_memory" || len(r.Citations) != 0 || string(r.Body) != "none" {
+		t.Fatalf("the entry must name the call, cite nothing and keep the answer: %+v", r)
 	}
 }
 
