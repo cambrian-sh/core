@@ -132,3 +132,6 @@ History of golden updates:
 - ENG-3359: `+ HistoryLoads: authz.scopedHistoryLoads` (KernelServices, both goldens) — the fenced
   history-load read (Substrate.HistoryLoadsSeam): per source and property of a kind, the values from
   declared history loads, so the study catalogue and answerability say what a dataset admits (ADR-0192 D4).
+- CAMBR-DF79: `+ RegisterDocumentRouter: func(domain.DocumentRouter)` (KernelServices, both
+  goldens) — the graph-head seam for documents that arrive on /v1/ingest; without a registered head
+  they enter the kernel's built-in head, domain.FixedDocumentHead (ADR-0380, ENGINE-REQ-4).

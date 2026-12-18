@@ -500,6 +500,12 @@ type KernelServices struct {
 	// nil ⇒ turns run directly, which is every deployment's behaviour today.
 	RegisterTurnRouter func(domain.TurnRouter)
 
+	// RegisterDocumentRouter contributes a graph head for documents that arrive
+	// on a data entry point (/v1/ingest), reached only after admission
+	// (ADR-0380, CAMBR-DF79). nil, or a router that answers "not mine" ⇒ the
+	// document enters the kernel's built-in head, domain.FixedDocumentHead.
+	RegisterDocumentRouter func(domain.DocumentRouter)
+
 	// RegisterPrincipalSchedules contributes the store of principal-owned recurring
 	// tasks (T-20261106-the-assistant-cannot-set-up-a-recurring-task): the premium
 	// reactive plugin implements it on its schedule watches (the ONE scheduler).

@@ -320,6 +320,7 @@ func (b *kernelBuild) buildKernelServices() {
 		RegisterIngressRegistrar:      func(r domain.IngressRegistrar) { ingressRegistrars.Store(&r) },
 		RegisterIngressSchemaDeclarer: func(d domain.IngressSchemaDeclarer) { ingressSchemaDeclarers.Store(&d) },
 		RegisterTurnRouter:            func(r domain.TurnRouter) { turnRouters.Store(&r) },
+		RegisterDocumentRouter:        func(r domain.DocumentRouter) { documentRouters.Store(&r) },
 		RegisterPrincipalSchedules:    principalSchedules.set,
 		RegisterStreamRegistry:        streamRegistry.set,
 		RegisterDeadLetterRetrier:     b.deadLetterRetrier.set,

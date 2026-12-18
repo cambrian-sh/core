@@ -397,12 +397,12 @@ func startIngestionHTTP(g *errgroup.Group, ctx context.Context, k *Kernel, opera
 		// bearer (resolved through the same Authenticator as the gRPC plane), where
 		// an empty token used to switch authentication off entirely.
 		if tok := k.Config.Execution.Ingestion.IngestToken; tok != "" {
-			mux.Handle("/v1/ingest", memory.NewWebhookReceiver(tok, k.Memory.IngestionManager.Enqueue))
+			mux.Handle("/v1/ingest", memory.NewWebhookReceiver(tok, documentHead(&documentRouters, k.Memory.IngestionManager.Enqueue)))
 		} else {
 			slog.Warn("ADR-0142: execution.ingestion.ingest_token is empty; /v1/ingest requires the operator bearer",
 				"fix", "set execution.ingestion.ingest_token for token-based pushers")
 			mux.Handle("/v1/ingest", requireOperatorBearer(operatorIDP,
-				memory.NewPreauthenticatedWebhookReceiver(k.Memory.IngestionManager.Enqueue)))
+				memory.NewPreauthenticatedWebhookReceiver(documentHead(&documentRouters, k.Memory.IngestionManager.Enqueue))))
 		}
 		mux.Handle("/v1/admin/agents/", requireOperatorBearer(operatorIDP, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {

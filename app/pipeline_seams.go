@@ -426,6 +426,24 @@ func pipelineIDIn(graphJSON string) string {
 	return head.ID
 }
 
+// documentRouters holds the graph head a plugin registers for admitted
+// documents (ADR-0380, CAMBR-DF79). Read at call time, as turnRouters is.
+var documentRouters atomic.Pointer[domain.DocumentRouter]
+
+// documentHead is the ingest function a data entry point (/v1/ingest) gets:
+// every admitted document enters exactly one pipeline head, the plugin's graph
+// head when it handles it, else domain.FixedDocumentHead, and only the head
+// hands it to ingestion. Nothing reaches memory past its pipeline (ENGINE-REQ-4).
+func documentHead(holder *atomic.Pointer[domain.DocumentRouter], ingest domain.DocumentIngestFunc) func(context.Context, domain.ExternalDocument) bool {
+	return func(ctx context.Context, doc domain.ExternalDocument) bool {
+		var router domain.DocumentRouter
+		if p := holder.Load(); p != nil {
+			router = *p
+		}
+		return domain.RouteDocumentThroughHead(ctx, router, doc, ingest)
+	}
+}
+
 // turnRouters holds the seam a plugin registers for shaping admitted turns.
 var turnRouters atomic.Pointer[domain.TurnRouter]
 

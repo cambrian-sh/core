@@ -312,6 +312,7 @@ RegisterIngressDeregistrar: func(domain.IngressDeregistrar)
 RegisterIngressRegistrar: func(domain.IngressRegistrar)
 RegisterIngressPipelineRetirer: nil
 RegisterTurnRouter: func(domain.TurnRouter)
+RegisterDocumentRouter: func(domain.DocumentRouter)
 RegisterPrincipalSchedules: func(domain.PrincipalSchedules)
 RegisterStreamRegistry: func(domain.StreamRegistry)
 RegisterDeadLetterRetrier: func(domain.WatchDeadLetterRetrier)
