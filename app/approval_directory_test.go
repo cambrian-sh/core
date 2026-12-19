@@ -30,6 +30,7 @@ func (f fixedHolders) RoleHolders(context.Context, string) ([]domain.PrincipalRe
 func TestApprovalRoleHolders_InjectedAtHubConstruction(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.DefaultConfig()
+	cfg.Approvals.AllowInMemoryStore = true // no database here (CAMBR-DF93)
 	cfg.Approvals.Rules = append(cfg.Approvals.Rules, config.ApprovalRuleConfig{Class: "pay_test", Approvers: []string{"role:finance"}})
 	raise := func(h *domain.AddressedHub) domain.ApprovalItem {
 		it, err := h.Raise(ctx, domain.ApprovalRequest{Kind: "pay_test", ActionClass: "pay_test", Object: "p/1", Beneficiary: domain.UserPrincipal("asker")})

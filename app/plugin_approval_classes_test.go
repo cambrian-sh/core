@@ -49,7 +49,7 @@ func TestDeclareApprovalClass_RoutesTheClassToTheBeneficiary(t *testing.T) {
 		t.Fatalf("composed approval classes = %+v", composed.opts.ApprovalClasses)
 	}
 	ctx := context.Background()
-	hub, err := buildApprovalHub(ctx, config.DefaultConfig(), nil, composed.opts.ApprovalClasses, nil, nil, nil)
+	hub, err := buildApprovalHub(ctx, memoryApprovalsConfig(), nil, composed.opts.ApprovalClasses, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestDeclareApprovalClass_RoutesTheClassToTheBeneficiary(t *testing.T) {
 	}
 
 	// Without the declaration the same class falls to "*": operators only.
-	bare, err := buildApprovalHub(ctx, config.DefaultConfig(), nil, nil, nil, nil, nil)
+	bare, err := buildApprovalHub(ctx, memoryApprovalsConfig(), nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestDeclareApprovalClass_RoutesTheClassToTheBeneficiary(t *testing.T) {
 }
 
 func TestDeclareApprovalClass_OperatorConfigReplacesTheDeclaredRow(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := memoryApprovalsConfig()
 	cfg.Approvals.Rules = []config.ApprovalRuleConfig{{Class: pluginReviewClass, Approvers: []string{"role:quality"}}}
 	hub, err := buildApprovalHub(context.Background(), cfg, nil, []domain.ApprovalClassRule{reviewRow()}, nil, nil, nil)
 	if err != nil {
@@ -122,9 +122,17 @@ func TestDeclareApprovalClass_RefusesMalformedConflictingAndShipped(t *testing.T
 		t.Fatalf("identical repeat: %+v %v", composed.opts.ApprovalClasses, err)
 	}
 	// A plugin must not reroute a class core ships.
-	_, err = buildApprovalHub(context.Background(), config.DefaultConfig(), nil,
+	_, err = buildApprovalHub(context.Background(), memoryApprovalsConfig(), nil,
 		[]domain.ApprovalClassRule{{Class: domain.ApprovalClassTool, Approvers: []string{"self"}}}, nil, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "already routed") {
 		t.Fatalf("redeclaring a shipped class: %v", err)
 	}
+}
+
+// memoryApprovalsConfig is the default config with the development override
+// that lets the approval hub run without a database (CAMBR-DF93).
+func memoryApprovalsConfig() *config.Config {
+	cfg := config.DefaultConfig()
+	cfg.Approvals.AllowInMemoryStore = true
+	return cfg
 }

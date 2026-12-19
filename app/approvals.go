@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -14,10 +15,15 @@ import (
 	"github.com/cambrian-sh/core/internal/scheduledtask"
 )
 
+// ErrNoDurableApprovalStore stops the kernel when the approval tables are
+// missing and the development override approvals.allow_in_memory_store is off
+// (ADR-0142 D11, CAMBR-DF93).
+var ErrNoDurableApprovalStore = errors.New("approval store: the approval tables are missing (migration 0033 not applied); apply the migrations, or set approvals.allow_in_memory_store for development only")
+
 // buildApprovalHub assembles THE approval hub (ADR-0142 D11): the config
 // policy (the `approvals` block over the shipped defaults), durable storage
-// (the 0033 tables when the database has them, else in-process with a loud
-// warning), and the consent window from mcp.worker_consent_timeout_ms.
+// (the 0033 tables; without them an error, unless the development override
+// approvals.allow_in_memory_store keeps approvals in process), and the consent window from mcp.worker_consent_timeout_ms.
 //
 // It is the only construction of the hub; every approval kind — dangerous
 // tools, skill access, schedules, proactive plans, machine consent and choice,
@@ -41,9 +47,14 @@ func buildApprovalHub(ctx context.Context, cfg *config.Config, pool *pgxpool.Poo
 	}
 	store := NewApprovalStore(ctx, pool)
 	if store == nil {
-		// Not silent (AGENTS.md §3.2): approvals still work, but a restart loses
-		// pending ones — which ADR-0142 D11 says must not happen in production.
-		slog.Warn("ADR-0142: approval tables missing (migration 0033 not applied); approvals are in-process only and will not survive a restart")
+		// ADR-0142 D11: a restart must not lose pending approvals, so a kernel
+		// without the approval tables stops here (CAMBR-DF93). Only the
+		// development override approvals.allow_in_memory_store keeps them in
+		// process, and says so loudly.
+		if !cfg.Approvals.AllowInMemoryStore {
+			return nil, ErrNoDurableApprovalStore
+		}
+		slog.Warn("ADR-0142: approval tables missing (migration 0033 not applied) and approvals.allow_in_memory_store is set; approvals are in-process only and will not survive a restart")
 		store = domain.NewMemoryApprovalStore()
 	}
 	// The ADR-0154 durable action record makes the recovered execution of an

@@ -28,6 +28,7 @@ func (a activeSet) PersonActive(_ context.Context, id string) (bool, error) { re
 func TestApprovalPeople_InjectedAtHubConstruction(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.DefaultConfig()
+	cfg.Approvals.AllowInMemoryStore = true // no database here (CAMBR-DF93)
 	cfg.Approvals.Rules = append(cfg.Approvals.Rules, config.ApprovalRuleConfig{Class: "person_test", Approvers: []string{"person:ana"}})
 	ana := domain.Approver{Principal: domain.UserPrincipal("ana")}
 	raise := func(h *domain.AddressedHub, obj string) domain.ApprovalItem {

@@ -41,6 +41,12 @@ type ApprovalsConfig struct {
 	// SweepIntervalSeconds is how often orphaned pending approvals (left by a
 	// previous process) are expired and published. 0 ⇒ 30.
 	SweepIntervalSeconds int `json:"sweep_interval_seconds,omitempty"`
+	// AllowInMemoryStore is the development override (CAMBR-DF93, ADR-0142
+	// D11): with it, a kernel whose database lacks the approval tables keeps
+	// pending approvals in process, and a restart loses them. Without it such a
+	// kernel refuses to start. Default false. An additive field, so no schema
+	// version change: an absent key reads false.
+	AllowInMemoryStore bool `json:"allow_in_memory_store,omitempty"`
 }
 
 // ApprovalRuleConfig is one policy row.
