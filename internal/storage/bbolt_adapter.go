@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -95,6 +96,16 @@ var retiredBuckets = [][]byte{retiredRetrievalSessionsBucket, retiredTraversalLo
 var contradictionResolutionBucket = []byte("contradiction_resolutions")
 var descRegex = regexp.MustCompile(`AGENT_DESCRIPTION\s*=\s*(?:"|')([^"']+)(?:"|')`)
 var manifestRegex = regexp.MustCompile(`(?s)AGENT_MANIFEST\s*=\s*'''([\s\S]*?)'''`)
+
+// manifestAssignRegex finds a module-level AGENT_MANIFEST assignment of any
+// form. When it matches but manifestRegex does not, the manifest is not a
+// triple-single-quoted literal (computed at run time, another quote style): discovery cannot
+// read it, so the agent is refused rather than registered with an empty
+// manifest and no trust tier (CAMBR-DF89, ENGINE-REQ-25).
+var manifestAssignRegex = regexp.MustCompile(`(?m)^AGENT_MANIFEST\s*(?::[^=\n]*)?=`)
+
+// errManifestNotLiteral is the reason logged for such an agent.
+var errManifestNotLiteral = errors.New("AGENT_MANIFEST is assigned but is not a '''-quoted JSON literal; discovery reads the manifest from the source text and cannot evaluate a computed value (use a ''' literal or a sibling <id>.manifest.json)")
 
 // manifestRegexJS is the JS twin of manifestRegex (ADR-0125): a module-level
 // AGENT_MANIFEST assigned a backtick template literal. The sibling
@@ -686,6 +697,8 @@ func pythonAgentRecord(agentsDir, fullPath, id string, isSystemAgent func(string
 			if jsonErr := json.Unmarshal(m[1], &manifest); jsonErr != nil {
 				return DiscoveredAgent{}, refuseUnparsableManifest(id, fullPath, jsonErr, refused)
 			}
+		} else if manifestAssignRegex.Match(content) {
+			return DiscoveredAgent{}, refuseUnparsableManifest(id, fullPath, errManifestNotLiteral, refused)
 		}
 	}
 
