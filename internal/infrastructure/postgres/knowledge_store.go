@@ -270,14 +270,15 @@ func insertItemTx(ctx context.Context, tx pgx.Tx, ns string, id domain.Knowledge
 	err = tx.QueryRow(ctx, `
 		INSERT INTO knowledge_items (id, namespace_id, kind, evidence_id, entity_id,
 			asserted_by, asserted_at, source_ref, negation, classification,
-			valid_from, valid_to, schema_version, decl_version)
-		VALUES ($1,$2,$3,$4::text::uuid,$5,$6,$7,$8,$9,$10,$11,$12,1,$13)
+			valid_from, valid_to, schema_version, decl_version, proposed_by)
+		VALUES ($1,$2,$3,$4::text::uuid,$5,$6,$7,$8,$9,$10,$11,$12,1,$13,$14)
 		ON CONFLICT (namespace_id, kind, entity_id, source_ref) WHERE source_ref <> ''
 		DO NOTHING
 		RETURNING id`,
 		string(id), ns, item.Kind, evidenceID, item.EntityID,
 		item.AssertedBy, item.AssertedAt.UTC(), item.SourceRef, item.Negation, tags,
 		nullTime(item.ValidFrom), nullTime(item.ValidTo), declVersionOrNil(declVersion),
+		item.ProposedBy,
 	).Scan(&gotID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.QueryRow(ctx, `
@@ -582,7 +583,7 @@ func loadItems(ctx context.Context, q pgxQuerier, where string, args ...any) ([]
 	rows, err := q.Query(ctx, `
 		SELECT ki.id, ki.namespace_id, ki.kind, ki.evidence_id::text, ki.entity_id,
 			ki.asserted_by, ki.asserted_at, ki.source_ref, ki.negation,
-			ki.classification, ki.valid_from, ki.valid_to
+			ki.classification, ki.valid_from, ki.valid_to, ki.proposed_by
 		FROM knowledge_items ki `+where, args...)
 	if err != nil {
 		return nil, err
@@ -595,7 +596,7 @@ func loadItems(ctx context.Context, q pgxQuerier, where string, args ...any) ([]
 		var validFrom, validTo *time.Time
 		if err := rows.Scan(&itemID, &it.NamespaceID, &it.Kind, &evidenceID, &it.EntityID,
 			&it.AssertedBy, &it.AssertedAt, &it.SourceRef, &it.Negation,
-			&it.Classification, &validFrom, &validTo); err != nil {
+			&it.Classification, &validFrom, &validTo, &it.ProposedBy); err != nil {
 			rows.Close()
 			return nil, err
 		}

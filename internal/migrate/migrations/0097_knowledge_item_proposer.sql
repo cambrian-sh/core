@@ -1,0 +1,12 @@
+-- 0097_knowledge_item_proposer.sql — a committed knowledge item names the agent that proposed it
+-- (CAMBR-DF206, ENGINE-REQ-50).
+-- cambrian:not-destructive: adds one column with a default to knowledge_items; no stored value is changed or dropped.
+-- ADDITIVE: an older binary neither writes nor reads the column (its rows keep '').
+--
+-- A committed item is asserted by the approving person (asserted_by). The proposing actor, the
+-- asserter of the candidate it was made from, is stored here. Items asserted directly, and items
+-- committed before this migration, hold ''.
+--
+-- ADD COLUMN is not an UPDATE: the append-only trigger does not fire on it.
+-- Rollback: ALTER TABLE knowledge_items DROP COLUMN proposed_by;
+ALTER TABLE knowledge_items ADD COLUMN IF NOT EXISTS proposed_by TEXT NOT NULL DEFAULT '';

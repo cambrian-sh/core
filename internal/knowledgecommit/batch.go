@@ -318,6 +318,7 @@ func (s *Service) applyBatch(ctx context.Context, it domain.ApprovalItem) error 
 			EvidenceID:     cand.EvidenceID,
 			EntityID:       cand.EntityID,
 			AssertedBy:     approver,
+			ProposedBy:     cand.AssertedBy,
 			AssertedAt:     at.UTC(),
 			SourceRef:      domain.KnowledgeCommitSourceRefPrefix + it.ID + ":" + string(cand.ID),
 			Negation:       cand.Negation,

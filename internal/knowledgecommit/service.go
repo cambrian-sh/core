@@ -360,6 +360,7 @@ func (s *Service) Apply(ctx context.Context, it domain.ApprovalItem) error {
 		EvidenceID:     cand.EvidenceID,
 		EntityID:       cand.EntityID,
 		AssertedBy:     approver,
+		ProposedBy:     cand.AssertedBy,
 		AssertedAt:     at.UTC(),
 		SourceRef:      domain.KnowledgeCommitSourceRefPrefix + it.ID,
 		Negation:       cand.Negation,

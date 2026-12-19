@@ -31,6 +31,11 @@ type KnowledgeItem struct {
 	// actor's OWN clock — distinct from when the row was stored (memo §8).
 	AssertedBy string
 	AssertedAt time.Time
+	// ProposedBy names the actor whose candidate a committed item was made from
+	// (the proposing agent; ENGINE-REQ-50, CAMBR-DF206). On a committed item
+	// AssertedBy is the approving person, so the proposer needs its own place.
+	// Empty on an item that was asserted directly, without a proposal.
+	ProposedBy string
 	// SourceRef is the source-native reference of the assertion (message id).
 	// Together with (Kind, EntityID) it is the idempotency key; empty means
 	// the item has no replay protection of its own.

@@ -137,6 +137,16 @@ func TestPg_A6_BatchCommitThroughTheStore(t *testing.T) {
 	if cs[1].EntityID != "kcbcase/2" || cs[1].Values[0].Text != "closed" || cs[1].SourceRef != domain.KnowledgeCommitSourceRefPrefix+ap.ID+":"+string(c2)+":fixed" {
 		t.Fatalf("the fixed item = %+v", cs[1])
 	}
+	// ENGINE-REQ-50 (CAMBR-DF206): the proposing agent round-trips through the store
+	// beside the approving person.
+	for _, c := range cs {
+		if c.ProposedBy != scout.String() || c.AssertedBy != alice.String() {
+			t.Fatalf("%s: proposed by %q, asserted by %q; want %s and %s", c.EntityID, c.ProposedBy, c.AssertedBy, scout, alice)
+		}
+	}
+	if got, err := store.GetItem(ctx, c1); err != nil || got.ProposedBy != "" {
+		t.Fatalf("a candidate is asserted directly and names no proposer: %+v %v", got, err)
+	}
 	for _, c := range cs {
 		tags := append([]string(nil), c.Classification...)
 		sort.Strings(tags)
