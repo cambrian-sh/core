@@ -64,6 +64,9 @@ type Broker struct {
 	running  bool
 	sessions map[*Session]struct{}
 	wg       sync.WaitGroup
+
+	// watches are the open refusal watches (refusal_watch.go, CAMBR-DF94).
+	watches watches
 }
 
 // New builds a Broker; it serves nothing until Start.
@@ -438,6 +441,9 @@ func proxyAddr(u *url.URL) string {
 func (s *Session) refuse(c net.Conn, status int, target, why string) {
 	s.refused.Add(1)
 	slog.Warn("egress proxy: refused", "server", s.server, "target", target, "reason", why)
+	// CAMBR-DF94: the refusal also goes to the run ledger of every tool call
+	// open on this server (Broker.WatchRefusals).
+	s.b.noteRefusal(s.server, target, why)
 	body := "cambrian egress proxy: " + target + " refused: " + why + "\n"
 	_, _ = fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
 		status, http.StatusText(status), len(body), body)

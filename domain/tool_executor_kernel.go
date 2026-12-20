@@ -123,8 +123,9 @@ func (e *ToolExecutor) callerReadScope(ctx context.Context, req ToolCallRequest)
 // nothing was recorded.
 // derivedFrom names the ledger entries the call's result was computed from (a
 // staged call's inputs), so the entry is never easier to read than they are.
-// citations are the object reads the handler made (ADR-0161 D10).
-func (e *ToolExecutor) recordToLedger(ctx context.Context, req ToolCallRequest, tool SystemTool, result []byte, derivedFrom []string, citations []LedgerReadCitation) string {
+// citations are the object reads the handler made (ADR-0161 D10); egress the
+// connections the egress proxy refused while the call ran (CAMBR-DF94).
+func (e *ToolExecutor) recordToLedger(ctx context.Context, req ToolCallRequest, tool SystemTool, result []byte, derivedFrom []string, citations []LedgerReadCitation, egress []LedgerEgressRefusal) string {
 	if e.Ledger == nil || req.System {
 		// An operator ScopeSystem execution is not part of any turn; it is audited
 		// by the operator command handler instead.
@@ -143,6 +144,7 @@ func (e *ToolExecutor) recordToLedger(ctx context.Context, req ToolCallRequest, 
 		ClassificationHint: tool.AuthzTags(),
 		DerivedFrom:        derivedFrom,
 		Citations:          citations,
+		EgressRefused:      egress,
 		ContentType:        ct,
 		Body:               result,
 	})

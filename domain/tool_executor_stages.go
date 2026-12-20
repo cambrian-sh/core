@@ -58,6 +58,9 @@ type toolCall struct {
 	// citations collects the object reads the handler made in-process
 	// (ADR-0161 D10): the seam cites into it, recordToLedger stores them.
 	citations *ReadCitations
+	// egress collects the egress-proxy refusals the handler noted while the
+	// call ran (CAMBR-DF94); recordToLedger stores them with the entry.
+	egress *EgressRefusals
 }
 
 // callFinish is a deferred hook a stage hands back to Execute; it receives
@@ -578,6 +581,10 @@ func (e *ToolExecutor) dispatchStage(ctx context.Context, c *toolCall) ([]byte, 
 	// cited into the call's collector, and recorded with its ledger entry.
 	callCtx, cites := WithReadCitations(ctx)
 	c.citations = cites
+	// CAMBR-DF94 (ENGINE-REQ-32): a connection the egress proxy refused while
+	// the call ran is noted here by the handler and recorded with the call's
+	// run-ledger entry, so the refusal is in the run's audit record.
+	callCtx, c.egress = WithEgressRefusals(callCtx)
 	result, err := handler.Execute(callCtx, ToolCall{ToolName: req.ToolName, ArgsJSON: req.ArgsJSON, Policy: c.grant.Policy, Meta: callMeta,
 		AgentID: req.AgentID, System: req.System})
 	// ENG-531: the session consumes what the tool answered — its result, or its
@@ -647,7 +654,7 @@ func (e *ToolExecutor) failedCall(ctx context.Context, c *toolCall, err error, p
 		ledgerErr["outcome"] = "unknown"
 	}
 	if errJSON, merr := json.Marshal(ledgerErr); merr == nil {
-		id := e.recordToLedger(ctx, req, tool, errJSON, c.stagedSources, c.citations.Citations())
+		id := e.recordToLedger(ctx, req, tool, errJSON, c.stagedSources, c.citations.Citations(), c.egress.Refusals())
 		if c.subtaskLease {
 			e.subtasks.AddEvidence(req.SessionTokenID, id)
 		}
@@ -758,7 +765,7 @@ func (e *ToolExecutor) resultStage(ctx context.Context, c *toolCall, result []by
 	// pathway: the content store holds no tool results then). A result the ledger
 	// could not record stays inline — never lost to the agent.
 	if e.Ledger != nil {
-		id := e.recordToLedger(ctx, req, tool, result, c.stagedSources, c.citations.Citations())
+		id := e.recordToLedger(ctx, req, tool, result, c.stagedSources, c.citations.Citations(), c.egress.Refusals())
 		if c.subtaskLease {
 			e.subtasks.AddEvidence(req.SessionTokenID, id)
 		}

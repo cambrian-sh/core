@@ -40,6 +40,19 @@ type Handler struct {
 	// CallTimeout bounds each MCP tool call (ADR-0043 D8). 0 ⇒ no per-call
 	// deadline; the kernel is the timeout authority, like ProcessHandler.
 	CallTimeout time.Duration
+	// Egress reports the connections the kernel's egress proxy refused for a
+	// server while a call to it was open (CAMBR-DF94, ENGINE-REQ-32). The
+	// handler notes them on the call's context, and the ToolExecutor records
+	// them with the call's run-ledger entry. nil ⇒ none are recorded (the
+	// refusal is still refused and logged).
+	Egress RefusalWatcher
+}
+
+// RefusalWatcher is the egress proxy's refusal watch
+// (*egressproxy.Broker.WatchRefusals): start collecting the refusals of one
+// server, and stop to get them.
+type RefusalWatcher interface {
+	WatchRefusals(serverID string) (stop func() []domain.LedgerEgressRefusal)
 }
 
 // Execute calls the MCP tool named by call.ToolName (mcp:<server>/<tool>) on the
@@ -92,7 +105,14 @@ func (h *Handler) Execute(ctx context.Context, call domain.ToolCall) ([]byte, er
 		// folders); model-written arguments never reach _meta.
 		params.Meta = mcpsdk.Meta(call.Meta)
 	}
+	stopWatch := func() []domain.LedgerEgressRefusal { return nil }
+	if h.Egress != nil {
+		stopWatch = h.Egress.WatchRefusals(serverID)
+	}
 	res, err := sess.CallTool(ctx, params)
+	// CAMBR-DF94: every refusal the server's proxy made while this call was
+	// open goes to the call's run-ledger entry, the call failed or not.
+	domain.NoteEgressRefusals(ctx, stopWatch()...)
 	// A transport failure retires a per-principal session (its process or
 	// connection is suspect); a tool-level error (res.IsError) does not.
 	release(err != nil && ctx.Err() == nil)

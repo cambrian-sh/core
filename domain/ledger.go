@@ -227,6 +227,9 @@ type LedgerEntry struct {
 	// the kernel's own tool loop: LedgerSurfaceMCP for the published MCP
 	// endpoint, "" otherwise (ENG-2827).
 	Surface string `json:"surface,omitempty"`
+	// EgressRefused are the outbound connections the egress proxy refused
+	// while the call ran (CAMBR-DF94, ledger_egress.go); nil when none were.
+	EgressRefused []LedgerEgressRefusal `json:"egress_refused,omitempty"`
 	// InputsRepaired is set once a mapping repair replaced a revision the
 	// entry's citations read (ADR-0161 D10); nil while its inputs stand.
 	InputsRepaired *LedgerInputsRepaired `json:"inputs_repaired,omitempty"`
@@ -285,6 +288,10 @@ type LedgerRecord struct {
 	// Surface names the surface the call came in through: "" (the kernel's
 	// own tool loop) or LedgerSurfaceMCP. Not part of the entry id.
 	Surface string
+	// EgressRefused are the outbound connections the egress proxy refused while
+	// the call ran, as the handler noted them (CAMBR-DF94). Not part of the
+	// entry id.
+	EgressRefused []LedgerEgressRefusal
 	// PlatformOnly stamps LedgerTagPlatformOnly on a dataset part or manifest
 	// (held-back evaluation data, ADR-0165 D5). Set only by platform code (the
 	// premium dataset builder through KernelServices.RunLedger), never from an

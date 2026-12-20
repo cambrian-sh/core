@@ -287,10 +287,7 @@ func (b *kernelBuild) buildMCPConnector() error {
 	for _, t := range mcpConnector.ConnectAll(ctx, enabledMCP) {
 		toolReg.Register(t)
 	}
-	mcpHandler := domain.ToolHandler(&mcp.Handler{
-		Sessions:    mcpConnector,
-		CallTimeout: time.Duration(cfg.MCP.CallTimeoutMs) * time.Millisecond,
-	})
+	mcpHandler := domain.ToolHandler(newMCPHandler(mcpConnector, time.Duration(cfg.MCP.CallTimeoutMs)*time.Millisecond, egressProxy))
 	mcpPricing := domain.ToolPricingSource(mcpPricingMap)
 	mcpBudget := domain.NewBudgetLedger()
 	mcpBudget.DefaultCap = cfg.MCP.DefaultSessionBudget // 0 ⇒ tracked but unbounded
@@ -807,4 +804,17 @@ func kgExtractorDispatcherFrom(ing config.IngestionConfig, caller domain.AgentCa
 		Attempts: ing.KgExtractorCallAttempts,
 		Backoff:  time.Duration(ing.KgExtractorRetryBackoffMs) * time.Millisecond,
 	}
+}
+
+// newMCPHandler builds the handler of every external MCP tool call. egress is
+// the kernel's egress proxy: a connection it refused for a server while a call
+// to that server was open is recorded with the call's run-ledger entry
+// (CAMBR-DF94, ENGINE-REQ-32; owner decision on question CAMBR-QN21).
+func newMCPHandler(sessions mcp.SessionSource, callTimeout time.Duration, egress *egressproxy.Broker) *mcp.Handler {
+	h := &mcp.Handler{Sessions: sessions, CallTimeout: callTimeout}
+	if egress != nil {
+		// Never a typed nil in the interface: a nil broker records nothing.
+		h.Egress = egress
+	}
+	return h
 }

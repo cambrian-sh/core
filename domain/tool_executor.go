@@ -67,7 +67,7 @@ func (e *ToolExecutor) recordRefusal(ctx context.Context, c *toolCall, out ToolC
 	if tool.Name == "" {
 		tool = SystemTool{Name: c.req.ToolName}
 	}
-	e.recordToLedger(ctx, c.req, tool, body, nil, nil)
+	e.recordToLedger(ctx, c.req, tool, body, nil, nil, nil)
 }
 
 // isDeniedResult reports whether a tool result is a denial (the call did not run).

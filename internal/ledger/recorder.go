@@ -162,6 +162,7 @@ func (r *Recorder) Record(ctx context.Context, rec domain.LedgerRecord) (domain.
 		SourceRefs:     src.refs,
 		Citations:      rec.Citations,
 		Surface:        rec.Surface,
+		EgressRefused:  rec.EgressRefused,
 		Tags:           tags,
 		SourceTags:     src.tags,
 		ContentType:    rec.ContentType,
