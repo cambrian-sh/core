@@ -251,13 +251,16 @@ func serveGRPC(g *errgroup.Group, ctx context.Context, k *Kernel, operatorIDP do
 					// ENG-2651: an agent-plane premium call carries its caller's
 					// session and taint scope, so its reads are tracked.
 					subnetwork.UnaryAgentPlaneSessionInterceptor(k.Server, agentPlaneServices),
-					operator.UnaryAuthInterceptor(operatorIDP, agentPlaneServices, operator.MethodRoles(k.OperatorMethodRoles)),
+					// ADR-2108: each role refusal is offered to the plugins' observers.
+					operator.UnaryAuthInterceptor(operatorIDP, agentPlaneServices, operator.MethodRoles(k.OperatorMethodRoles),
+						k.OperatorRefusalObserver),
 					ratelimit.UnaryInterceptor(planeLimiter)),
 				grpc.ChainStreamInterceptor(
 					authz.StreamSurfaceInterceptor(agentPlaneServices),
 					authz.StreamAgentAuthInterceptor(agentAuth, agentPlaneServices),
 					subnetwork.StreamAgentPlaneSessionInterceptor(k.Server, agentPlaneServices),
-					operator.StreamAuthInterceptor(operatorIDP, agentPlaneServices, operator.MethodRoles(k.OperatorMethodRoles)),
+					operator.StreamAuthInterceptor(operatorIDP, agentPlaneServices, operator.MethodRoles(k.OperatorMethodRoles),
+						k.OperatorRefusalObserver),
 					ratelimit.StreamInterceptor(planeLimiter)),
 				// The operator binary-ingest lane (IngestMemory) carries raw file bytes;
 				// gRPC's 4 MiB default rejects any PDF above it server-side before docling

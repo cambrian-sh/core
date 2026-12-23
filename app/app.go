@@ -146,6 +146,10 @@ type Kernel struct {
 	// premium receipts lane chains failed ones. Observation only; nil in OSS,
 	// where the operator service's structured log line is the whole record.
 	LoginObserver domain.LoginObserver
+	// OperatorRefusalObserver hears each operator-plane role refusal of a
+	// signed-in caller (ADR-2108); the premium receipts journal chains it.
+	// Observation only: the gate refuses either way. nil in OSS.
+	OperatorRefusalObserver domain.OperatorRefusalObserver
 	// Lifecycles are background components started at boot and drained in reverse on
 	// shutdown (ADR-0074) — plugin-contributed (the reactive engine's worker pools +
 	// REACT-06 scheduler) and kernel-contributed (the ADR-0084 chat worker pool). In OSS

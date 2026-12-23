@@ -191,6 +191,12 @@ type Options struct {
 	// Plugins contribute through Registry.AddLoginObserver; this field is the
 	// directly-set equivalent. OSS default nil.
 	LoginObserver domain.LoginObserver
+	// OperatorRefusalObserver hears each operator-plane role refusal of a
+	// signed-in caller (ADR-2108). Observation only: the role gate refuses the
+	// call without it. Plugins contribute through
+	// Registry.AddOperatorRefusalObserver; this field is the directly-set
+	// equivalent. OSS default nil.
+	OperatorRefusalObserver domain.OperatorRefusalObserver
 	// LinkObserver hears every link a person confirms, and every confirmed link
 	// a person retracts, in the operator review lane, after it is durable
 	// (ENG-2419, ENG-2433; the characteristic evaluator re-judges the linked

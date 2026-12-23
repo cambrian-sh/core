@@ -3,7 +3,9 @@ package operator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -126,7 +128,11 @@ func serviceOf(fullMethod string) string {
 //
 // roles are the premium plugins' declared method classes (MethodRoles); nil means
 // none declared, and every premium method then follows the naming rule.
-func authorize(ctx context.Context, fullMethod string, idp domain.Authenticator, agentPlane map[string]bool, roles MethodRoles) (context.Context, error) {
+//
+// refused hears each PermissionDenied for a signed-in caller (ADR-2108); nil
+// hears nothing. It observes only: the call is refused either way.
+func authorize(ctx context.Context, fullMethod string, idp domain.Authenticator, agentPlane map[string]bool, roles MethodRoles,
+	refused domain.OperatorRefusalObserver) (context.Context, error) {
 	// The approval surface is declared on Orchestrator but is operator-plane
 	// (ADR-0039 D10): it takes the same bearer as the console. The list lives in
 	// authz.IsOperatorGatedAgentServiceMethod so the surface stamp and this gate
@@ -157,13 +163,13 @@ func authorize(ctx context.Context, fullMethod string, idp domain.Authenticator,
 	// A member reaches only its own surfaces (memberMethods, or a premium method its
 	// plugin declared self-service / member-read), fail-closed.
 	if role == RoleMember && !memberMayCall(fullMethod, roles) {
-		return ctx, status.Errorf(codes.PermissionDenied, "role %q may not call %s", role, fullMethod)
+		return ctx, refuse(ctx, refused, fullMethod, id, role)
 	}
 	// Viewer is denied mutating commands; reads/feed are allowed for any role.
 	// Premium operator planes follow the same naming convention, fail-closed:
 	// anything not spelled like a read is a command.
 	if role == RoleViewer && isOperatorOnly(fullMethod, roles) {
-		return ctx, status.Errorf(codes.PermissionDenied, "role %q may not call %s", role, fullMethod)
+		return ctx, refuse(ctx, refused, fullMethod, id, role)
 	}
 	ctx = context.WithValue(ctx, principalCtxKey{}, principalInfo{principal: principal, role: role})
 	// ADR-0142 D11: the approval hub authorises an answer against the person's
@@ -186,6 +192,18 @@ func authorize(ctx context.Context, fullMethod string, idp domain.Authenticator,
 	// ADR-0142 D3: the principal is the Authenticator's registry person (kind
 	// user), not a bare username re-wrapped here.
 	return domain.WithPrincipal(ctx, id.Principal), nil
+}
+
+// refuse is the role gate's PermissionDenied for a signed-in caller. It offers
+// the refusal to the observers first (ADR-2108), so a premium audit journal can
+// chain it; the answer to the caller is the same with or without them.
+func refuse(ctx context.Context, refused domain.OperatorRefusalObserver, fullMethod string, id domain.Identity, role Role) error {
+	reason := fmt.Sprintf("role %q may not call %s", role, fullMethod)
+	if refused != nil {
+		refused.ObserveOperatorRefusal(ctx, domain.OperatorRefusal{Method: fullMethod, Principal: id.Principal, PlaneRole: string(role),
+			Roles: append([]string(nil), id.Roles...), Reason: reason, At: time.Now().UTC()})
+	}
+	return status.Error(codes.PermissionDenied, reason)
 }
 
 // ResolveRefusal is the gRPC answer to a failed Authenticator.Resolve. Every
@@ -347,9 +365,14 @@ func isOperatorOnly(fullMethod string, roles MethodRoles) bool {
 // RPCs (ADR-0047 D13; ADR-0118 D3). agentPlane names the premium services
 // DECLARED agent-facing at registration — exempt from the operator bearer.
 // roles are the premium plugins' declared method classes (nil: none declared).
-func UnaryAuthInterceptor(idp domain.Authenticator, agentPlane map[string]bool, roles MethodRoles) grpc.UnaryServerInterceptor {
+// refused are the observers of role refusals (ADR-2108); none is the OSS
+// default. Variadic so the many test call sites that need none stay as they
+// are; the kernel passes the plugins' fan-out (app/start_services.go).
+func UnaryAuthInterceptor(idp domain.Authenticator, agentPlane map[string]bool, roles MethodRoles,
+	refused ...domain.OperatorRefusalObserver) grpc.UnaryServerInterceptor {
+	obs := refusalObservers(refused)
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		ctx, err := authorize(ctx, info.FullMethod, idp, agentPlane, roles)
+		ctx, err := authorize(ctx, info.FullMethod, idp, agentPlane, roles, obs)
 		if err != nil {
 			return nil, err
 		}
@@ -359,14 +382,30 @@ func UnaryAuthInterceptor(idp domain.Authenticator, agentPlane map[string]bool, 
 
 // StreamAuthInterceptor gates streaming OperatorConsole and premium
 // operator-plane RPCs (e.g. StreamEvents).
-func StreamAuthInterceptor(idp domain.Authenticator, agentPlane map[string]bool, roles MethodRoles) grpc.StreamServerInterceptor {
+func StreamAuthInterceptor(idp domain.Authenticator, agentPlane map[string]bool, roles MethodRoles,
+	refused ...domain.OperatorRefusalObserver) grpc.StreamServerInterceptor {
+	obs := refusalObservers(refused)
 	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		ctx, err := authorize(ss.Context(), info.FullMethod, idp, agentPlane, roles)
+		ctx, err := authorize(ss.Context(), info.FullMethod, idp, agentPlane, roles, obs)
 		if err != nil {
 			return err
 		}
 		return handler(srv, &wrappedStream{ServerStream: ss, ctx: ctx})
 	}
+}
+
+// refusalObservers folds the interceptor's observers into one; nil when none.
+func refusalObservers(obs []domain.OperatorRefusalObserver) domain.OperatorRefusalObserver {
+	var m domain.MultiOperatorRefusalObserver
+	for _, o := range obs {
+		if o != nil {
+			m = append(m, o)
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 // wrappedStream carries the principal context into the stream handler.

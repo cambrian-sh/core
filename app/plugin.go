@@ -242,6 +242,7 @@ type Registry struct {
 	decisionObs      []domain.DecisionObserver
 	activityObs      []domain.AgentActivityObserver
 	loginObs         []domain.LoginObserver
+	refusalObs       []domain.OperatorRefusalObserver
 	linkObs          []domain.LinkObserver
 	citeObs          []domain.LedgerCitationObserver
 	hooks            []domain.Hook
@@ -760,6 +761,18 @@ func (r *Registry) AddAgentActivityObserver(o domain.AgentActivityObserver) {
 func (r *Registry) AddLoginObserver(o domain.LoginObserver) {
 	if o != nil {
 		r.loginObs = append(r.loginObs, o)
+	}
+}
+
+// AddOperatorRefusalObserver registers a receiver for operator-plane role
+// refusals (ADR-2108): each PermissionDenied the role gate gives a signed-in
+// member or viewer. Add-many, like AddLoginObserver. Observation only — the
+// gate refuses the call whether or not any observer is registered. The
+// implementation MUST return promptly and MUST NOT panic; it is called
+// synchronously on the refused request's path.
+func (r *Registry) AddOperatorRefusalObserver(o domain.OperatorRefusalObserver) {
+	if o != nil {
+		r.refusalObs = append(r.refusalObs, o)
 	}
 }
 
@@ -1371,6 +1384,16 @@ func applyPlugins(opts Options) (composedPlugins, error) {
 		}
 		fan = append(fan, reg.loginObs...)
 		opts.LoginObserver = fan
+	}
+	// OperatorRefusalObservers (ADR-2108): same fan-out shape, so the role gate
+	// stays one nil check.
+	if len(reg.refusalObs) > 0 {
+		fan := make(domain.MultiOperatorRefusalObserver, 0, len(reg.refusalObs)+1)
+		if opts.OperatorRefusalObserver != nil {
+			fan = append(fan, opts.OperatorRefusalObserver)
+		}
+		fan = append(fan, reg.refusalObs...)
+		opts.OperatorRefusalObserver = fan
 	}
 	// LinkObservers (ENG-2419): same fan-out shape, so the review lane stays one
 	// nil check.

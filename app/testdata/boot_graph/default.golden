@@ -31,6 +31,7 @@ ExtraServices: nil
 AgentGRPCServices: nil
 OperatorMethodRoles: nil
 LoginObserver: nil
+OperatorRefusalObserver: nil
 Lifecycles: []app.Lifecycle len=12
 PluginCapabilities: nil
 PluginStatuses: []app.PluginStatus len=1
