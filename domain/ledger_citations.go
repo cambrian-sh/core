@@ -68,6 +68,9 @@ type LedgerReadCitation struct {
 	// plus, resolved by the ledger store when the entry is stored, those of
 	// the cited objects' rows that existed when the read ran. Sorted.
 	MappingRevisions []LedgerCitedRevision `json:"mapping_revisions,omitempty"`
+	// RequireTags are the scope tags a batched read was limited to
+	// (ObjectsBatchRequest.RequireTags), sorted; empty for an unlimited read.
+	RequireTags []string `json:"require_tags,omitempty"`
 }
 
 // CitationMaxEntities bounds the entity ids one citation keeps (a list page is
@@ -220,6 +223,10 @@ func BatchCitation(req ObjectsBatchRequest, res ObjectsBatchResult, readAt time.
 		c.At = readAt.UTC()
 	}
 	c.MappingRevisions = sortedRevisions(revs)
+	if len(req.RequireTags) > 0 {
+		c.RequireTags = append([]string(nil), req.RequireTags...)
+		sort.Strings(c.RequireTags)
+	}
 	return c
 }
 

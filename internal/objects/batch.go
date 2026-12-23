@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -102,6 +103,15 @@ func (r *Reader) Batch(ctx context.Context, scope *domain.TagPredicate, req doma
 	defer func() { obs.done(ctx, err) }()
 	if scope == nil {
 		return domain.ObjectsBatchResult{}, domain.ErrQueryScopeMissing
+	}
+	// RequireTags is applied by the enforcing seam (authz.RequireTags) as
+	// part of the predicate. A scope that does not carry them was not
+	// narrowed: refuse rather than read wider than the caller asked
+	// (ADR-2110, CAMBR-TK327).
+	for _, t := range req.RequireTags {
+		if scope.Bypass || !slices.Contains(scope.RequiredTags, t) {
+			return domain.ObjectsBatchResult{}, invalid("require_tags: the read scope is not limited to %q", t)
+		}
 	}
 	off, size, err := checkBatch(req)
 	if err != nil {

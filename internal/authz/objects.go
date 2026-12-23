@@ -95,6 +95,11 @@ func (s scopedObjects) BatchAsOf(ctx context.Context, principal domain.Principal
 	if err != nil {
 		return domain.ObjectsBatchResult{}, err
 	}
+	// A read limited to scope tags (an approved area, ADR-2110): the tags
+	// narrow the principal's own predicate here, never in the caller.
+	if pred, err = RequireTags(pred, req.RequireTags); err != nil {
+		return domain.ObjectsBatchResult{}, err
+	}
 	res, err := s.store.Batch(ctx, pred, req)
 	if err == nil {
 		domain.CiteRead(ctx, domain.BatchCitation(req, res, time.Now()))

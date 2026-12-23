@@ -251,7 +251,14 @@ type ObjectSeriesSpec struct {
 // only way dataset building (ADR-0165) reads the substrate at scale.
 type ObjectsBatchRequest struct {
 	Namespace string
-	View      string
+	// RequireTags (optional) limits the read to rows that carry every one of
+	// these scope tags, such as the one area a study about people is
+	// approved for (ADR-2110, CAMBR-TK327). The enforcing seam ANDs them into
+	// the principal's read predicate before the store reads, so the limit is
+	// applied in SQL and only ever narrows. The page token and the read
+	// citation are bound to them.
+	RequireTags []string
+	View        string
 	// Unrecorded: as ObjectAsOf.Unrecorded (the `known` view only).
 	Unrecorded string
 	// AvailabilityDelays (optional; the `known` view's estimate option only)
