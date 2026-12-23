@@ -73,7 +73,7 @@ func (p PG) tool(ctx context.Context, name string, stdin bool, args ...string) (
 	}
 	bin, err := exec.LookPath(name)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not on PATH: install the PostgreSQL client tools (same major version as the server or newer), "+
+		return nil, fmt.Errorf("%s is not on PATH: install the PostgreSQL client tools (the same major version as the server: a newer pg_dump writes settings an older server refuses, CAMBR-DF280), "+
 			"or set backup.pg_container to run them inside the database container", name)
 	}
 	// bin is pg_dump or pg_restore found on PATH; host, port and user come from the operator's
