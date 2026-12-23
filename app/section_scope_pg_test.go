@@ -3,11 +3,14 @@ package app
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/cambrian-sh/core/domain"
 	"github.com/cambrian-sh/core/internal/authz"
@@ -38,8 +41,12 @@ import (
 // to 1.0 + cosine because "readiness" matched SOP-007's "Recall Readiness" heading —
 // and, through the ordinal-path join, the chunks at the same position in every other
 // SOP — so the memo that answers it word for word fell out of the top 3.
+//
+// The test runs on a database of its own (CAMBR-DF235): it ranks the whole store,
+// so rows other tests wrote into the shared PG_TEST_DSN database, or rows earlier
+// runs left there, took places in the top 8 and broke the ENG-2158 precondition.
 func TestPg_VerbatimMemoOutranksSectionMatchedChunks(t *testing.T) {
-	dsn, dim := pgscratch.Migrated(t)
+	dsn, dim := ownMigratedDatabase(t, "cambrian_test_eng2108")
 	cfg := config.DefaultConfig()
 	pgscratch.ApplyToConfig(t, cfg, dsn, dim)
 	cfg.Execution.Ingestion.SyncIngestWaitForKG = false
@@ -64,8 +71,8 @@ func TestPg_VerbatimMemoOutranksSectionMatchedChunks(t *testing.T) {
 	go func() { defer close(done); _ = mem.Start(runCtx) }()
 	t.Cleanup(func() { cancel(); <-done; mem.Shutdown(context.Background()) })
 
-	// A per-run stamp keeps the corpus distinct from anything else in a shared test
-	// database (document identity is content-keyed) without changing what is ranked.
+	// A per-run stamp keeps each run's document identities distinct (document identity
+	// is content-keyed) without changing what is ranked.
 	stamp := strings.ReplaceAll(time.Now().UTC().Format("150405.000000"), ".", "")
 	ingest := operatorMemoryIngestor(mem.IngestionManager)
 	opCtx := domain.WithPrincipal(ctx, domain.UserPrincipal("eng2108-op-"+stamp))
@@ -258,6 +265,56 @@ func TestPg_VerbatimMemoOutranksSectionMatchedChunks(t *testing.T) {
 }
 
 // revTag is the rev<N> identity label of a row, "" for a row without one.
+// ownMigratedDatabase creates a database for one test on PG_TEST_DSN's server,
+// migrates it to HEAD through the production runner (pgscratch.EnsureMigrated) and
+// drops it when the test ends. It returns its DSN and embedding dimension. A test
+// whose result depends on everything in the store uses it instead of the shared
+// database (CAMBR-DF235).
+func ownMigratedDatabase(t *testing.T, prefix string) (string, int) {
+	t.Helper()
+	shared, _ := pgscratch.Migrated(t)
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, shared)
+	if err != nil {
+		t.Fatalf("connect PG_TEST_DSN: %v", err)
+	}
+	defer admin.Close(ctx)
+	name := pgscratch.UniqueDatabaseName(prefix)
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+		t.Fatalf("create %s: %v", name, err)
+	}
+	t.Cleanup(func() {
+		c, err := pgx.Connect(context.Background(), shared)
+		if err != nil {
+			t.Logf("drop %s: %v", name, err)
+			return
+		}
+		defer c.Close(context.Background())
+		if _, err := c.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			t.Logf("drop %s: %v", name, err)
+		}
+	})
+	u, err := url.Parse(shared)
+	if err != nil {
+		t.Fatalf("PG_TEST_DSN: %v", err)
+	}
+	u.Path = "/" + name
+	own := u.String()
+	ext, err := pgx.Connect(ctx, own)
+	if err != nil {
+		t.Fatalf("connect %s: %v", name, err)
+	}
+	if _, err := ext.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS vector"); err != nil {
+		t.Fatalf("create the vector extension in %s: %v", name, err)
+	}
+	ext.Close(ctx)
+	dim, err := pgscratch.EnsureMigrated(ctx, own)
+	if err != nil {
+		t.Fatalf("migrate %s: %v", name, err)
+	}
+	return own, dim
+}
+
 func revTag(r domain.SearchResult) string {
 	for _, tg := range domain.LabelsOf(r.Document.Metadata) {
 		if strings.HasPrefix(tg, "rev") {
