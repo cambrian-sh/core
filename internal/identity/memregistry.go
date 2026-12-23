@@ -25,6 +25,7 @@ type MemRegistry struct {
 	idents     map[string]domain.ExternalIdentity // key issuer\x00subject
 	aliases    map[string]string                  // alias → principal id
 	creds      map[string]LocalCredential         // username → credential
+	sessions   map[string]LocalSession            // token hash → session
 	now        func() time.Time
 }
 
@@ -35,6 +36,7 @@ func NewMemRegistry() *MemRegistry {
 		idents:     map[string]domain.ExternalIdentity{},
 		aliases:    map[string]string{},
 		creds:      map[string]LocalCredential{},
+		sessions:   map[string]LocalSession{},
 		now:        time.Now,
 	}
 }
@@ -319,6 +321,38 @@ func (m *MemRegistry) PutCredential(_ context.Context, c LocalCredential) error 
 		}
 	}
 	m.creds[c.Username] = c
+	return nil
+}
+
+// PutSession implements SessionStore.
+func (m *MemRegistry) PutSession(_ context.Context, s LocalSession, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for h, cur := range m.sessions {
+		if !now.Before(cur.ExpiresAt) {
+			delete(m.sessions, h)
+		}
+	}
+	m.sessions[s.TokenHash] = s
+	return nil
+}
+
+// GetSession implements SessionStore.
+func (m *MemRegistry) GetSession(_ context.Context, tokenHash string) (LocalSession, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.sessions[tokenHash]
+	if !ok {
+		return LocalSession{}, ErrNoSession
+	}
+	return s, nil
+}
+
+// DeleteSession implements SessionStore.
+func (m *MemRegistry) DeleteSession(_ context.Context, tokenHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.sessions, tokenHash)
 	return nil
 }
 

@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
@@ -10,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -31,9 +31,12 @@ import (
 // password-hashing competition winner, memory-hard against GPU guessing, and
 // already in golang.org/x/crypto (no new dependency).
 //
-// Sessions are OPAQUE random tokens held in memory with the operator plane's
-// 12 h absolute TTL (ADR-0130 1f). They are the only tokens the kernel mints;
-// they do not survive a restart, which is today's behaviour.
+// Sessions are OPAQUE random tokens with the operator plane's 12 h absolute TTL
+// (ADR-0130 1f). They are the only tokens the kernel mints. They live in the
+// credential store (SessionStore), keyed by the token's SHA-256, so a sign-in
+// survives a kernel restart until it expires or is revoked (ENGINE-REQ-39,
+// CAMBR-DF198). The raw token is never stored: a read of the table yields no
+// usable session.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // SessionTTL bounds a local-account session token (ADR-0130 1f): absolute, not
@@ -57,6 +60,52 @@ var ErrNoCredential = errors.New("identity: no local credential")
 type CredentialStore interface {
 	GetCredential(ctx context.Context, username string) (LocalCredential, error)
 	PutCredential(ctx context.Context, c LocalCredential) error
+	SessionStore
+}
+
+// LocalSession is one stored local-account session. TokenHash is the hex
+// SHA-256 of the opaque token, never the token itself.
+type LocalSession struct {
+	TokenHash   string
+	PrincipalID string
+	ExpiresAt   time.Time
+}
+
+// SessionStore keeps local-account sessions where a restart does not lose
+// them (CAMBR-DF198). GetSession returns ErrNoSession for an unknown hash;
+// expiry is the caller's check. PutSession also drops sessions that expired
+// before now, so the table does not grow without bound.
+type SessionStore interface {
+	PutSession(ctx context.Context, s LocalSession, now time.Time) error
+	GetSession(ctx context.Context, tokenHash string) (LocalSession, error)
+	DeleteSession(ctx context.Context, tokenHash string) error
+}
+
+// ErrNoSession is returned by SessionStore.GetSession for an unknown token.
+var ErrNoSession = errors.New("identity: no such session")
+
+// tokenHash is the stored key of a session token.
+// localTokenBytes is the random length of a session token; Login hex-encodes it.
+const localTokenBytes = 24
+
+// isLocalTokenShape reports whether token has the shape Login issues: the
+// lower-case hex of localTokenBytes random bytes.
+func isLocalTokenShape(token string) bool {
+	if len(token) != 2*localTokenBytes {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 // argon2id parameters (see the header).
@@ -121,25 +170,18 @@ var dummyHash = func() string {
 	return h
 }()
 
-type session struct {
-	principalID string
-	expires     time.Time
-}
-
 // LocalAccounts is the local-account backend: domain.Authenticator,
 // domain.PasswordLogin and domain.AuthMetadataSource.
 type LocalAccounts struct {
 	reg   domain.PrincipalRegistry
 	creds CredentialStore
 
-	mu       sync.Mutex
-	sessions map[string]session
-	now      func() time.Time
+	now func() time.Time
 }
 
 // NewLocalAccounts builds the backend over a registry and its credential store.
 func NewLocalAccounts(reg domain.PrincipalRegistry, creds CredentialStore) *LocalAccounts {
-	return &LocalAccounts{reg: reg, creds: creds, sessions: map[string]session{}, now: time.Now}
+	return &LocalAccounts{reg: reg, creds: creds, now: time.Now}
 }
 
 // SetPassword creates or replaces the local credential of an existing person.
@@ -225,15 +267,20 @@ func (l *LocalAccounts) Login(ctx context.Context, username, password string) (s
 	if err != nil {
 		return "", domain.Identity{}, err
 	}
-	var b [24]byte
+	var b [localTokenBytes]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", domain.Identity{}, fmt.Errorf("identity: token generation: %w", err)
 	}
 	token := hex.EncodeToString(b[:])
-	exp := l.now().Add(SessionTTL)
-	l.mu.Lock()
-	l.sessions[token] = session{principalID: c.PrincipalID, expires: exp}
-	l.mu.Unlock()
+	now := l.now()
+	// Truncated to the microsecond Postgres keeps, so the expiry a token is
+	// issued with equals the one a restarted kernel reads back.
+	exp := now.Add(SessionTTL).Round(0).Truncate(time.Microsecond)
+	if err := l.creds.PutSession(ctx, LocalSession{TokenHash: tokenHash(token), PrincipalID: c.PrincipalID, ExpiresAt: exp}, now); err != nil {
+		// No session could be stored, so no token is handed out: one that the
+		// next call refuses would only look like a sign-in.
+		return "", domain.Identity{}, fmt.Errorf("%w: session store: %w", domain.ErrAuthUnavailable, err)
+	}
 	id.ExpiresAt = exp
 	return token, id, nil
 }
@@ -257,31 +304,48 @@ func (l *LocalAccounts) identityOf(ctx context.Context, principalID string) (dom
 	return domain.Identity{Principal: p.Ref(), Roles: append([]string(nil), p.Roles...), Issuer: LocalIssuer}, nil
 }
 
-// Resolve implements domain.Authenticator. Expiry is lazy, as before.
+// Resolve implements domain.Authenticator. Expiry is lazy: an expired session
+// is deleted when it is next presented.
 func (l *LocalAccounts) Resolve(ctx context.Context, token string) (domain.Identity, error) {
-	l.mu.Lock()
-	s, ok := l.sessions[token]
-	if ok && !l.now().Before(s.expires) {
-		delete(l.sessions, token)
-		ok = false
-	}
-	l.mu.Unlock()
-	if !ok || token == "" {
+	if !isLocalTokenShape(token) {
+		// Login never issued a token of another shape, so it is a bad token
+		// whether or not the session store answers: no lookup, and never
+		// ErrAuthUnavailable during an outage (T-20261118).
 		return domain.Identity{}, fmt.Errorf("%w: invalid or expired token", domain.ErrUnauthenticated)
 	}
-	id, err := l.identityOf(ctx, s.principalID)
+	h := tokenHash(token)
+	s, err := l.creds.GetSession(ctx, h)
+	if errors.Is(err, ErrNoSession) {
+		return domain.Identity{}, fmt.Errorf("%w: invalid or expired token", domain.ErrUnauthenticated)
+	}
+	if err != nil {
+		// The store did not answer: the token may be good, so it is not called
+		// invalid. Still refused (fail closed).
+		return domain.Identity{}, fmt.Errorf("%w: session lookup: %w", domain.ErrAuthUnavailable, err)
+	}
+	if !l.now().Before(s.ExpiresAt) {
+		if err := l.creds.DeleteSession(ctx, h); err != nil {
+			slog.Warn("identity: dropping an expired session failed; it is refused anyway", "err", err)
+		}
+		return domain.Identity{}, fmt.Errorf("%w: invalid or expired token", domain.ErrUnauthenticated)
+	}
+	id, err := l.identityOf(ctx, s.PrincipalID)
 	if err != nil {
 		return domain.Identity{}, err
 	}
-	id.ExpiresAt = s.expires
+	id.ExpiresAt = s.ExpiresAt
 	return id, nil
 }
 
-// Revoke implements domain.Authenticator.
-func (l *LocalAccounts) Revoke(_ context.Context, token string) error {
-	l.mu.Lock()
-	delete(l.sessions, token)
-	l.mu.Unlock()
+// Revoke implements domain.Authenticator. The session is deleted from the
+// store, so the token stays refused after a restart.
+func (l *LocalAccounts) Revoke(ctx context.Context, token string) error {
+	if token == "" {
+		return nil
+	}
+	if err := l.creds.DeleteSession(ctx, tokenHash(token)); err != nil {
+		return fmt.Errorf("identity: revoke session: %w", err)
+	}
 	return nil
 }
 

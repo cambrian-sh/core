@@ -30,11 +30,12 @@ func NewPgRegistry(ctx context.Context, pool *pgxpool.Pool) (*PgRegistry, error)
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
 		WHERE table_schema = current_schema() AND table_name IN
-		('principals', 'principal_identities', 'principal_aliases', 'principal_local_credentials')`).Scan(&n); err != nil {
+		('principals', 'principal_identities', 'principal_aliases', 'principal_local_credentials',
+		 'principal_local_sessions')`).Scan(&n); err != nil {
 		return nil, fmt.Errorf("principal registry: schema check: %w", err)
 	}
-	if n != 4 {
-		return nil, fmt.Errorf("principal registry: schema missing (migration 0032_principal_registry not applied; found %d of 4 tables)", n)
+	if n != 5 {
+		return nil, fmt.Errorf("principal registry: schema missing (migrations 0032_principal_registry and 0099_principal_local_sessions not both applied; found %d of 5 tables)", n)
 	}
 	return &PgRegistry{pool: pool, now: time.Now}, nil
 }
@@ -304,6 +305,49 @@ func (r *PgRegistry) PutCredential(ctx context.Context, c LocalCredential) error
 	}
 	if err != nil {
 		return fmt.Errorf("principal registry: put credential: %w", err)
+	}
+	return nil
+}
+
+// ── local sessions (migration 0099_principal_local_sessions, CAMBR-DF198) ──
+
+// PutSession implements SessionStore. It first drops sessions that expired
+// before now, so the table holds at most one TTL's worth of sign-ins.
+func (r *PgRegistry) PutSession(ctx context.Context, s LocalSession, now time.Time) error {
+	if _, err := r.pool.Exec(ctx, `DELETE FROM principal_local_sessions WHERE expires_at <= $1`, now.UTC()); err != nil {
+		return fmt.Errorf("principal registry: prune sessions: %w", err)
+	}
+	_, err := r.pool.Exec(ctx, `INSERT INTO principal_local_sessions (token_hash, principal_id, expires_at, created_at)
+		VALUES ($1,$2,$3,$4) ON CONFLICT (token_hash) DO UPDATE
+		SET principal_id = EXCLUDED.principal_id, expires_at = EXCLUDED.expires_at`,
+		s.TokenHash, domain.NormalizePrincipalID(s.PrincipalID), s.ExpiresAt.UTC(), now.UTC())
+	if isFKViolation(err) {
+		return domain.ErrPrincipalNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("principal registry: put session: %w", err)
+	}
+	return nil
+}
+
+// GetSession implements SessionStore.
+func (r *PgRegistry) GetSession(ctx context.Context, tokenHash string) (LocalSession, error) {
+	s := LocalSession{TokenHash: tokenHash}
+	err := r.pool.QueryRow(ctx, `SELECT principal_id, expires_at FROM principal_local_sessions WHERE token_hash = $1`,
+		tokenHash).Scan(&s.PrincipalID, &s.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LocalSession{}, ErrNoSession
+	}
+	if err != nil {
+		return LocalSession{}, fmt.Errorf("principal registry: session: %w", err)
+	}
+	return s, nil
+}
+
+// DeleteSession implements SessionStore.
+func (r *PgRegistry) DeleteSession(ctx context.Context, tokenHash string) error {
+	if _, err := r.pool.Exec(ctx, `DELETE FROM principal_local_sessions WHERE token_hash = $1`, tokenHash); err != nil {
+		return fmt.Errorf("principal registry: delete session: %w", err)
 	}
 	return nil
 }
