@@ -237,7 +237,7 @@
   "hf-xet": {
     "licence": "Apache-2.0",
     "source": "license_expression",
-    "version": "1.5.1"
+    "version": "1.8.2"
   },
   "highspy": {
     "licence": "MIT",
@@ -249,15 +249,30 @@
     "source": "license_expression",
     "version": "1.0.9"
   },
+  "httpcore2": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "2.18.1"
+  },
   "httpx": {
     "licence": "OSI Approved :: BSD License",
     "source": "classifier",
     "version": "0.28.1"
   },
+  "httpx2": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "2.18.1"
+  },
+  "httpx2-jsfetch": {
+    "licence": "BSD-3-Clause",
+    "source": "license_expression",
+    "version": "1.0"
+  },
   "huggingface-hub": {
     "licence": "OSI Approved :: Apache Software License",
     "source": "classifier",
-    "version": "1.22.0"
+    "version": "2.8.0"
   },
   "idna": {
     "licence": "BSD-3-Clause",
@@ -298,6 +313,11 @@
     "licence": "MIT",
     "source": "license_expression",
     "version": "2025.4.1"
+  },
+  "kernels": {
+    "licence": "Apache-2.0",
+    "source": "license",
+    "version": "0.19.3"
   },
   "kiwisolver": {
     "licence": "OSI Approved :: BSD License",
@@ -722,7 +742,12 @@
   "tokenizers": {
     "licence": "OSI Approved :: Apache Software License",
     "source": "classifier",
-    "version": "0.22.2"
+    "version": "0.23.3"
+  },
+  "tomlkit": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "0.15.3"
   },
   "torch": {
     "licence": "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT",
@@ -737,12 +762,17 @@
   "transformers": {
     "licence": "Apache 2.0 License",
     "source": "license",
-    "version": "5.13.0"
+    "version": "5.27.1"
   },
   "triton": {
     "licence": "OSI Approved :: MIT License",
     "source": "classifier",
     "version": "3.7.1"
+  },
+  "truststore": {
+    "licence": "MIT",
+    "source": "license_expression",
+    "version": "0.10.5"
   },
   "typer": {
     "licence": "MIT",

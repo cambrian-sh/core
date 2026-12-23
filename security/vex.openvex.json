@@ -1,9 +1,9 @@
 {
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/cambrian-sh/core/security/vex.openvex.json",
-  "author": "cambrian-core maintainers (CAMBR-TK308, CAMBR-TK313)",
-  "timestamp": "2026-12-16T20:45:00Z",
-  "version": 2,
+  "author": "cambrian-core maintainers (CAMBR-TK308, CAMBR-TK313, CAMBR-DF236)",
+  "timestamp": "2026-12-23T04:00:00Z",
+  "version": 3,
   "statements": [
     {
       "vulnerability": {
@@ -752,6 +752,25 @@
       "status": "not_affected",
       "justification": "component_not_present",
       "impact_statement": "osv-scanner resolved pillow 12.3.0 itself from the direct-only requirements.txt. The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins pillow 13.0.0; that version is outside this advisory's affected versions."
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-p9cj-vqc4-6qf6",
+        "aliases": [
+          "CVE-2026-145808"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/transformers@5.9.0"
+        },
+        {
+          "@id": "pkg:pypi/transformers@5.13.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "osv-scanner resolved transformers itself from the direct-only requirements.txt (reranker_agent: sentence-transformers 5.6.0). The agent env installs only agents/base.lock (hash-checked, --no-deps, ADR-0157 D7.4), which pins transformers 5.27.1; the advisory is fixed in 5.25.0. The agents also never run the transformers serve command it concerns."
     },
     {
       "vulnerability": {
