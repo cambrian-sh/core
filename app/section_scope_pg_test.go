@@ -264,7 +264,6 @@ func TestPg_VerbatimMemoOutranksSectionMatchedChunks(t *testing.T) {
 	}
 }
 
-// revTag is the rev<N> identity label of a row, "" for a row without one.
 // ownMigratedDatabase creates a database for one test on PG_TEST_DSN's server,
 // migrates it to HEAD through the production runner (pgscratch.EnsureMigrated) and
 // drops it when the test ends. It returns its DSN and embedding dimension. A test
@@ -315,6 +314,7 @@ func ownMigratedDatabase(t *testing.T, prefix string) (string, int) {
 	return own, dim
 }
 
+// revTag is the rev<N> identity label of a row, "" for a row without one.
 func revTag(r domain.SearchResult) string {
 	for _, tg := range domain.LabelsOf(r.Document.Metadata) {
 		if strings.HasPrefix(tg, "rev") {
