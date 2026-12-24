@@ -173,28 +173,27 @@ jobs:
       # whose canary Pg test did not PASS. Skips for other reasons (the Python
       # agent e2es, run in sandbox-e2e) stay skips. The database name must
       # contain "test" (cambrian_test does): a non-disposable name now FAILS the
-      # tests instead of skipping them. pg_dump and pg_restore come from the step
-      # below (the backup e2es need them; their skip would fail here).
+      # tests instead of skipping them. pg_dump and pg_restore run inside the
+      # postgres service container (PG_TEST_CONTAINER, the container's ID from
+      # job.services; internal/backup/pg.go runs them with docker exec over the
+      # container's local socket, and dump and restore pass through pipes).
       #
       # CAMBR-DF280: the client tools must have the server's major version, 16
       # (the pgvector:pg16 service above, and core's release image, Dockerfile
       # PG_CLIENT_MAJOR). The runner image's own client was 18: its dump holds
       # `SET transaction_timeout`, which a 16 server refuses, so every restore in
-      # the backup tests failed (CI run 50936773609). The local nightly made the
-      # same change in CAMBR-TK319. Ubuntu 24.04's own archive carries
-      # postgresql-client-16; its bin directory goes first on PATH, ahead of the
-      # image's own client. The check in the next step fails it on any mismatch.
-      - name: PostgreSQL 16 client tools (pg_dump / pg_restore)
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends postgresql-client-16
-          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
-
+      # the backup tests failed (CI run 50936773609). The tools in the service
+      # image are the server's own version, and the step uses nothing from the
+      # runner image. CAMBR-DF293: DF280 installed postgresql-client-16 from the
+      # runner's Ubuntu archive, which Ubuntu 26.04 (ubuntu-latest since December
+      # 2026) does not carry (CI run 51596311593). The check below fails the step
+      # on a mismatch, and TestPg_BackupClientToolsHaveTheServerMajorVersion
+      # compares the tools with the server the DSN names.
       - name: Gate — every Postgres test package under the race detector
         shell: bash
         env:
           PG_TEST_DSN: postgres://cambrian:cambrian@localhost:5432/cambrian_test?sslmode=disable
+          PG_TEST_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           bash scripts/check-pg-client-major.sh "$PG_TEST_DSN"
           make test-pg
@@ -261,8 +260,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # Ubuntu 24.04 runners restrict unprivileged user namespaces through
-      # AppArmor; bwrap (not setuid) needs them. The sysctls that do not exist
+      # Ubuntu runners (24.04 and later) restrict unprivileged user namespaces
+      # through AppArmor; bwrap (not setuid) needs them. The sysctls that do not exist
       # on a given kernel are ignored.
       - name: Install bubblewrap and allow unprivileged user namespaces
         run: |
