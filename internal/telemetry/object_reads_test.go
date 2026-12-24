@@ -82,22 +82,46 @@ func TestObjectReadMetrics_DisabledWithoutAnExporter(t *testing.T) {
 	}
 }
 
+// objectReadAllocLimit is the most heap allocations one read plus its five
+// statement samples may make. The measured count is 30 in both normal and
+// -race builds (CAMBR-DF205); the two spare allow a small change in the OTel
+// SDK, while one more allocation per sample (36) fails.
+const objectReadAllocLimit = 32
+
+// objectReadTimeLimit is the wall-clock limit for the same work. It is checked
+// only without the race detector: under -race the same work measured 107µs on
+// this machine and 261µs on GitHub with no data race, so time there measures
+// the detector and the machine's load, not the recorder (CAMBR-DF205).
+const objectReadTimeLimit = 100 * time.Microsecond
+
 // On costs microseconds at most: one read sample plus five statement samples
-// into a real SDK provider.
+// into a real SDK provider. The allocation limit holds in every build; the
+// time limit only without -race.
 func TestObjectReadMetrics_OnCostsMicroseconds(t *testing.T) {
 	m := NewObjectReadMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewManualReader())))
 	ctx := context.Background()
+	families := []string{"observations", "items", "mints", "links", "erased"}
+	record := func() {
+		for _, f := range families {
+			m.RecordObjectReadStatement(ctx, domain.ObjectReadStatementSample{Family: f, Shape: "point", View: "observed", Duration: time.Millisecond, Rows: 3})
+		}
+		m.RecordObjectRead(ctx, domain.ObjectReadSample{Shape: "point", View: "observed", Kind: "order", Namespace: "acme", Outcome: "ok",
+			Duration: time.Millisecond, Candidates: 5})
+	}
+	if allocs := testing.AllocsPerRun(200, record); allocs > objectReadAllocLimit {
+		t.Fatalf("recording one read with its statements makes %.0f allocations, limit %d", allocs, objectReadAllocLimit)
+	}
+	if raceBuild {
+		t.Log("race detector on: the wall-clock limit is not checked")
+		return
+	}
 	res := testing.Benchmark(func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
-			for _, f := range []string{"observations", "items", "mints", "links", "erased"} {
-				m.RecordObjectReadStatement(ctx, domain.ObjectReadStatementSample{Family: f, Shape: "point", View: "observed", Duration: time.Millisecond, Rows: 3})
-			}
-			m.RecordObjectRead(ctx, domain.ObjectReadSample{Shape: "point", View: "observed", Kind: "order", Namespace: "acme", Outcome: "ok",
-				Duration: time.Millisecond, Candidates: 5})
+			record()
 		}
 	})
-	if per := time.Duration(res.NsPerOp()); per > 100*time.Microsecond {
-		t.Fatalf("recording one read with its statements costs %v", per)
+	if per := time.Duration(res.NsPerOp()); per > objectReadTimeLimit {
+		t.Fatalf("recording one read with its statements costs %v, limit %v", per, objectReadTimeLimit)
 	}
 	t.Logf("one read + 5 statements, telemetry on: %d ns/op, %d allocs/op", res.NsPerOp(), res.AllocsPerOp())
 }
