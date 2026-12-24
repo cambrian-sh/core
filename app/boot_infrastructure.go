@@ -13,6 +13,7 @@ import (
 	"github.com/cambrian-sh/core/internal/infrastructure/llm"
 	"github.com/cambrian-sh/core/internal/infrastructure/postgres"
 	"github.com/cambrian-sh/core/internal/kernel"
+	"github.com/cambrian-sh/core/internal/migrate"
 	"github.com/cambrian-sh/core/internal/substrate/operator"
 	"github.com/cambrian-sh/core/internal/telemetry"
 )
@@ -53,6 +54,21 @@ func (b *kernelBuild) buildInfrastructure() error {
 	_ = mpShutdown
 
 	// 1. Infrastructure — storage, vector DB, LLM
+	//
+	// CAMBR-DF210 (ENGINE-REQ-70, CAMBR-QN40): first take the kernel lock, before
+	// anything opens or migrates the database, so a second kernel on the same
+	// database stops here naming the holder. bootstrapKernel releases it on a
+	// failed boot; Shutdown releases it after the workers stop.
+	lockCfg, err := postgres.KernelConnConfig(cfg)
+	if err != nil {
+		return err
+	}
+	dbLock, err := migrate.AcquireKernelLock(ctx, lockCfg)
+	if err != nil {
+		return fmt.Errorf("kernel database lock: %w", err)
+	}
+	b.dbLock = dbLock
+
 	storeHandle, reg, err := kernel.BootstrapStorage(cfg)
 	if err != nil {
 		return err

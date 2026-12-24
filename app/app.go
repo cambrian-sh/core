@@ -26,6 +26,7 @@ import (
 	"github.com/cambrian-sh/core/internal/ledger"
 	"github.com/cambrian-sh/core/internal/memory"
 	"github.com/cambrian-sh/core/internal/memory/vault"
+	"github.com/cambrian-sh/core/internal/migrate"
 	"github.com/cambrian-sh/core/internal/sandbox/egressproxy"
 	skillaccess "github.com/cambrian-sh/core/internal/skill/access"
 	skilllifecycle "github.com/cambrian-sh/core/internal/skill/lifecycle"
@@ -105,6 +106,9 @@ type Kernel struct {
 	// sandboxedRun is the ADR-0164 D4 sandboxed Python run; Shutdown stops
 	// its long-running workers.
 	sandboxedRun io.Closer
+	// dbLock is the kernel lock on the database (CAMBR-DF210, ENGINE-REQ-70):
+	// startKernelServices watches it, Shutdown gives it up last.
+	dbLock *migrate.KernelLock
 	// Health is the grpc.health.v1 checker (PLAT-03 / ADR-0065): SERVING once the DB is
 	// reachable, NOT_SERVING while draining. Registered on the main listener.
 	Health *health.Checker
@@ -467,6 +471,9 @@ func (k *Kernel) Shutdown(ctx context.Context) {
 	if k.Store != nil {
 		k.Store.Close()
 	}
+	// 5. CAMBR-DF210: give the database up last, after every worker that writes to
+	// it has stopped, so the next kernel never starts beside a draining one.
+	k.dbLock.Release()
 
 	slog.Info("✅ Kernel: Shutdown complete. System at rest.")
 }

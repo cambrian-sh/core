@@ -61,6 +61,27 @@ func llmExchangeEvent(sessionID, agentID, modelID string, stepIndex int, prompt,
 // the stack workers and lifecycles, the plane authentication, the gRPC server,
 // and the opt-in ingestion HTTP server.
 func startKernelServices(g *errgroup.Group, ctx context.Context, k *Kernel) {
+	// CAMBR-DF210: a kernel that lost its database lock to another kernel stops:
+	// Watch's error ends the group, and Run returns it. The gRPC serve goroutine
+	// does not watch ctx (Serve returns only when the server stops), so the group
+	// could not end while it serves: stop the server here. Stop, not GracefulStop:
+	// the database now belongs to another kernel, so in-flight requests end now.
+	// k.GRPC is set inside the serve goroutine; the serving signal closes after
+	// that, so waiting for it makes the read safe. A serve goroutine that failed
+	// before serving has ended the group already (ctx).
+	if k.dbLock != nil {
+		g.Go(func() error {
+			err := k.dbLock.Watch(ctx)
+			if err != nil && k.serving != nil {
+				select {
+				case <-k.serving.C():
+					k.GRPC.Stop()
+				case <-ctx.Done():
+				}
+			}
+			return err
+		})
+	}
 	startBackgroundWorkers(g, ctx, k)
 	operatorIDP, agentAuth, planeLimiter, ok := buildPlaneAuth(g, ctx, k)
 	if !ok {

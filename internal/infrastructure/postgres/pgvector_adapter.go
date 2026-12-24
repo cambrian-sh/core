@@ -259,11 +259,7 @@ func scanDocument(row pgx.Row, includeDistance bool) (domain.Document, float64, 
 
 // NewPgVectorAdapter establishes a connection pool to the PostgreSQL database.
 func NewPgVectorAdapter(ctx context.Context, cfg *config.Config) (adapter *PgVectorAdapter, err error) {
-	connStr := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
-		cfg.Database.Host, cfg.Database.Port, cfg.Database.User, cfg.Database.Password, cfg.Database.DBName,
-	)
-
-	pgxCfg, err := pgxpool.ParseConfig(connStr)
+	pgxCfg, err := pgxpool.ParseConfig(connString(cfg))
 	if err != nil {
 		return nil, err
 	}

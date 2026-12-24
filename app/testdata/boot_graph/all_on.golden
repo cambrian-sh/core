@@ -18,6 +18,7 @@ agentSockets: *app.agentSocketServer
 serving: *app.servingSignal
 runTrace: *runtrace.Writer
 sandboxedRun: *pyrun.Runner
+dbLock: *migrate.KernelLock
 Health: *health.Checker
 OperatorEffects: operator.CommandEffectsFuncs
 MemorySharer: *app.memorySharer

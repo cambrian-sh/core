@@ -21,6 +21,7 @@ import (
 	"github.com/cambrian-sh/core/internal/memory/forget"
 	"github.com/cambrian-sh/core/internal/memory/vault"
 	"github.com/cambrian-sh/core/internal/memorynotes"
+	"github.com/cambrian-sh/core/internal/migrate"
 	"github.com/cambrian-sh/core/internal/ontology"
 	"github.com/cambrian-sh/core/internal/pyenv"
 	"github.com/cambrian-sh/core/internal/pypackages"
@@ -56,6 +57,9 @@ type kernelBuild struct {
 	lifecycles []Lifecycle
 
 	// infrastructure
+	// dbLock is the kernel lock (CAMBR-DF210): taken before anything touches the
+	// database, held until Shutdown.
+	dbLock         *migrate.KernelLock
 	storeHandle    *kernel.StorageHandle
 	reg            *kernel.AgentRepoDecorator
 	vec            *postgres.PgVectorAdapter
@@ -205,7 +209,7 @@ type kernelBuild struct {
 // The phases below run in the order the wiring always ran; each lives in the
 // file of its seam (boot_infrastructure.go, boot_memory.go, boot_metabolism.go,
 // boot_plugins.go, boot_server.go, boot_tools.go, boot_operator.go).
-func bootstrapKernel(ctx context.Context, cfg *config.Config, lis net.Listener, opts Options, cfgStore *storage.BoltConfigStore) (*Kernel, error) {
+func bootstrapKernel(ctx context.Context, cfg *config.Config, lis net.Listener, opts Options, cfgStore *storage.BoltConfigStore) (_ *Kernel, err error) {
 	// ADR-0074: fold the compile-time plugin set into the effective Options (signal
 	// receiver, extra gRPC services, trace wrappers) + the lifecycle set consumed at
 	// boot/shutdown. No-op when Options.Plugins is empty (OSS default).
@@ -223,6 +227,13 @@ func bootstrapKernel(ctx context.Context, cfg *config.Config, lis net.Listener, 
 	addPluginAgentReadPaths(cfg, composed)
 	lifecycles := composed.lifecycles
 	b := &kernelBuild{ctx: ctx, cfg: cfg, opts: opts, cfgStore: cfgStore, composed: composed, lifecycles: lifecycles, serving: newServingSignal()}
+	// CAMBR-DF210: a boot that fails after the kernel lock was taken gives it back,
+	// so a retry (or another kernel) is not refused by a kernel that never ran.
+	defer func() {
+		if err != nil {
+			b.dbLock.Release()
+		}
+	}()
 
 	// 1. Infrastructure — storage, vector DB, LLM; then the agent registry.
 	if err := b.buildInfrastructure(); err != nil {
@@ -297,6 +308,7 @@ func (b *kernelBuild) kernel(lis net.Listener) *Kernel {
 		serving:         b.serving,
 		runTrace:        runTraceCloser(b.runTracer),
 		sandboxedRun:    b.sandboxedRun,
+		dbLock:          b.dbLock,
 		Links:           linkStore,
 		linkReviewLane:  substrate.LinkReview(opts.LinkObserver), // ENG-2419/2433: confirmations and retractions re-judge characteristics
 		OperatorEffects: operatorEffects,

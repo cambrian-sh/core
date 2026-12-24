@@ -129,7 +129,7 @@ func acquireMigrationLockConfig(ctx context.Context, cc *pgx.ConnConfig, wait ti
 		if err == nil && (lastLog.IsZero() || time.Since(lastLog) >= lockLogInterval) {
 			// WARN: a boot that sits here is not hung, it is queued behind another binary.
 			slog.Warn("migrate: waiting for the migration lock — another binary is migrating this database",
-				"database", conn.Config().Database, "holder", lockHolder(ctx, conn),
+				"database", conn.Config().Database, "holder", lockHolder(ctx, conn, MigrationLockKey),
 				"waited", time.Since(started).Round(time.Second).String(), "wait_limit", wait.String(),
 				"lock_key", MigrationLockKey)
 			lastLog = time.Now()
@@ -143,7 +143,7 @@ func acquireMigrationLockConfig(ctx context.Context, cc *pgx.ConnConfig, wait ti
 				}
 			}
 		}
-		holder := lockHolder(context.WithoutCancel(ctx), conn)
+		holder := lockHolder(context.WithoutCancel(ctx), conn, MigrationLockKey)
 		closeConn()
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("migrate: gave up waiting for the migration lock (held by %s): %w", holder, ctx.Err())
@@ -167,9 +167,10 @@ func acquireMigrationLockConfig(ctx context.Context, cc *pgx.ConnConfig, wait ti
 	}, nil
 }
 
-// lockHolder describes the session holding the migration lock, for the wait log and
+// lockHolder describes the session holding the advisory lock key (the migration lock,
+// or the kernel lock of kernel_lock.go), for the wait log and
 // the timeout error. Best effort: an empty or failed lookup reads "unknown".
-func lockHolder(ctx context.Context, conn *pgx.Conn) string {
+func lockHolder(ctx context.Context, conn *pgx.Conn, key int64) string {
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var pid int32
@@ -183,7 +184,7 @@ func lockHolder(ctx context.Context, conn *pgx.Conn) string {
 		  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
 		  AND l.classid::bigint = ($1::bigint >> 32)
 		  AND l.objid::bigint = ($1::bigint & 4294967295)
-		LIMIT 1`, MigrationLockKey).Scan(&pid, &app, &addr)
+		LIMIT 1`, key).Scan(&pid, &app, &addr)
 	if err != nil {
 		return "unknown session"
 	}
