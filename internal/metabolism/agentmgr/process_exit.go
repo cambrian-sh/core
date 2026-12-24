@@ -48,7 +48,7 @@ func (im *InstanceManager) watchExit(agentID, instanceID string, cmd *exec.Cmd) 
 //
 // The child is also registered in im.children until that goroutine has
 // finished — cleanup included — and it is the goroutine itself that removes
-// it. A teardown path drops the instance from im.exits, so im.children is
+// it, before done closes (CAMBR-DF286). A teardown path drops the instance from im.exits, so im.children is
 // what a graceful shutdown waits on: an instance's out/ is in the ledger
 // before KillAllAgents returns and the ledger pool closes (ENG-2095).
 func (im *InstanceManager) watchExitThen(agentID, instanceID string, cmd *exec.Cmd, after func()) *processExit {
@@ -66,20 +66,27 @@ func (im *InstanceManager) watchExitThen(agentID, instanceID string, cmd *exec.C
 		if after != nil {
 			after()
 		}
-		pe.limitKill = im.takeLimitKill(instanceID)
-		close(pe.done)
+		// Untrack the child BEFORE done closes: KillAllAgents returns once every
+		// done is closed, and a child still in im.children then is a stopped
+		// agent the manager still lists. Closing first let a shutdown return
+		// in between (CAMBR-DF286, GitHub run 51472646191). Nobody waits on
+		// done while holding im.mu (exitedLocked only polls it), so taking the
+		// lock here first cannot deadlock.
 		im.mu.Lock()
+		pe.limitKill = im.limitKills[instanceID]
+		delete(im.limitKills, instanceID)
 		if im.children[instanceID] == pe {
 			delete(im.children, instanceID)
 		}
 		im.mu.Unlock()
+		close(pe.done)
 	}()
 	return pe
 }
 
 // noteLimitKill records why the sandbox killed an instance over a resource
 // limit (ENG-2112). The sandboxed cleanup calls it; the instance's Wait
-// goroutine moves it onto its processExit (takeLimitKill) before the exit is
+// goroutine moves it onto its processExit, under im.mu, before the exit is
 // observable, so the map holds an entry only for that short window.
 func (im *InstanceManager) noteLimitKill(instanceID, reason string) {
 	im.mu.Lock()
@@ -88,14 +95,6 @@ func (im *InstanceManager) noteLimitKill(instanceID, reason string) {
 		im.limitKills = map[string]string{}
 	}
 	im.limitKills[instanceID] = reason
-}
-
-func (im *InstanceManager) takeLimitKill(instanceID string) string {
-	im.mu.Lock()
-	defer im.mu.Unlock()
-	r := im.limitKills[instanceID]
-	delete(im.limitKills, instanceID)
-	return r
 }
 
 // limitKillOf is why the sandbox killed an exited instance over a resource
