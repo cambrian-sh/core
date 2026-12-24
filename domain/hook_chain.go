@@ -328,15 +328,30 @@ func (c *HookChain) invoke(ctx context.Context, h Hook, spec HookSpec, ev HookEv
 		}
 	}()
 	res, err = h.Run(hctx, ev)
-	if err == nil && hctx.Err() != nil {
+	expired := hookDeadlineErr(hctx)
+	if err == nil && expired != nil {
 		// The hook answered after its deadline (it ignored ctx). Its answer is
 		// discarded: a late verdict must not be read as a timely one.
-		err = fmt.Errorf("answered after its deadline (%s): %v", timeout, hctx.Err())
+		err = fmt.Errorf("answered after its deadline (%s): %v", timeout, expired)
 	}
-	if err != nil && errors.Is(hctx.Err(), context.DeadlineExceeded) {
+	if err != nil && errors.Is(expired, context.DeadlineExceeded) {
 		err = fmt.Errorf("timed out after %s: %w", timeout, err)
 	}
 	return res, err
+}
+
+// hookDeadlineErr reports whether a hook's context has expired. ctx.Err() alone
+// is not enough: a runtime timer sets it, and on a busy machine that timer can
+// run after the hook has returned, so a late answer would pass as timely
+// (CAMBR-DF294). The deadline itself is compared with the clock as well.
+func hookDeadlineErr(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if dl, ok := ctx.Deadline(); ok && !time.Now().Before(dl) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 // apply folds one hook's result into the outcome, enforcing no-widening and the
