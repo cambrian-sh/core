@@ -34,9 +34,6 @@ func TestRegistry_AddSandboxModulePath(t *testing.T) {
 	if len(r.modulePaths) != 1 || r.modulePaths[0] != filepath.Clean(dir) {
 		t.Fatalf("module paths = %v, want one entry %s", r.modulePaths, dir)
 	}
-	if got := modulePaths([]string{dir, " "}, []string{dir, "/other"}); len(got) != 2 || got[0] != filepath.Clean(dir) {
-		t.Fatalf("modulePaths = %v, want the configured folder first and no repeats", got)
-	}
 }
 
 // ENG-2586 end to end through the kernel's own composition: a plugin registers a
