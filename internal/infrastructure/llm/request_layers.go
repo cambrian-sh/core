@@ -71,7 +71,7 @@ func (g *meteredGenerator) GenerateRequest(ctx context.Context, req domain.Gener
 		return domain.GenerateResponse{}, fmt.Errorf("llm provider: metered %T does not implement GenerateRequest", g.inner)
 	}
 	prompt := RequestText(req)
-	if err := g.meter.Admit(ctx, g.purpose, EstimateTokens(prompt)); err != nil {
+	if err := g.admit(ctx, prompt, req.Options.MaxTokens); err != nil {
 		return domain.GenerateResponse{}, err
 	}
 	resp, err := rg.GenerateRequest(ctx, req)
@@ -88,7 +88,7 @@ func (g *meteredGenerator) StreamRequest(ctx context.Context, req domain.Generat
 		return nil, fmt.Errorf("llm provider: metered %T does not implement StreamRequest", g.inner)
 	}
 	prompt := RequestText(req)
-	if err := g.meter.Admit(ctx, g.purpose, EstimateTokens(prompt)); err != nil {
+	if err := g.admit(ctx, prompt, req.Options.MaxTokens); err != nil {
 		return nil, err
 	}
 	in, err := rg.StreamRequest(ctx, req)

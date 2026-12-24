@@ -36,6 +36,12 @@ type LeaseBinding struct {
 	StepIndex int
 	// AgentID is the agent the lease was dispatched to, when known at Acquire time.
 	AgentID string
+	// Principal is who the lease's work is for: the person whose request
+	// dispatched it. The gateway books the lease's model calls to this
+	// principal's spend budget (ADR-2112). Written by the kernel at dispatch from
+	// the dispatching context, never by the agent. Zero when the dispatcher had
+	// no principal; the calls are then the kernel's.
+	Principal PrincipalRef
 	// ConversationID and OriginMessageID are set when the lease was issued for a chat turn.
 	// They travel on the LEASE rather than in client-supplied metadata for the same reason
 	// the session does: the kernel must be able to attribute work to a conversation without

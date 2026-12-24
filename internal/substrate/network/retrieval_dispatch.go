@@ -131,7 +131,9 @@ func (d *RetrievalDispatcher) call(ctx context.Context, reqData []byte) ([]byte,
 			// where the default-on decomposition's cost lives.
 			if r, ok := d.Gateway.(domain.LeaseResolver); ok {
 				sid, _ := domain.SessionIDFromContext(ctx)
-				r.BindLease(tokenID, domain.LeaseBinding{SessionID: sid, StepIndex: -1, AgentID: agentID})
+				// ADR-2112: the chain's model calls go to the requester's budget.
+				r.BindLease(tokenID, domain.LeaseBinding{SessionID: sid, StepIndex: -1, AgentID: agentID,
+					Principal: domain.PrincipalFromContext(ctx)})
 			}
 			parent := callerLease(ctx, d.Gateway)
 			defer func() {

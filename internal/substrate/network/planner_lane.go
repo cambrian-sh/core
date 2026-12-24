@@ -327,6 +327,8 @@ func (s *Server) executePlanned(ctx context.Context, in *pb.Handoff, r plannerLa
 					SessionID: sessionID,
 					RunID:     stepRun,
 					StepIndex: i,
+					// ADR-2112: the step's model calls go to the requester's budget.
+					Principal: domain.PrincipalFromContext(stepCtx),
 					// ADR-0145 D14: the request facts the tool executor's guards
 					// need (nil unless execution.tools.request_guards).
 					Guard: s.stepGuard(stepCtx, step, reqs, executionID),

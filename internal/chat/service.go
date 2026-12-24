@@ -764,6 +764,8 @@ func (s *TurnService) Turn(ctx context.Context, req TurnRequest) (_ domain.Messa
 					ConversationID:  conv.ID,
 					OriginMessageID: userMsg.ID,
 					AgentID:         s.leaseAgentID,
+					// ADR-2112: the turn's model calls go to its person's budget.
+					Principal: domain.PrincipalFromContext(ctx),
 					// Operator act-for: who opened this turn for the owner (audit).
 					ActedBy: domain.ActForActorFromContext(ctx),
 					// ENG-3271: a chat turn is its person's own request.

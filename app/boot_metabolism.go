@@ -10,7 +10,6 @@ import (
 
 	"github.com/cambrian-sh/core/domain"
 	"github.com/cambrian-sh/core/internal/config"
-	"github.com/cambrian-sh/core/internal/infrastructure/llm"
 	"github.com/cambrian-sh/core/internal/infrastructure/postgres"
 	"github.com/cambrian-sh/core/internal/kernel"
 	"github.com/cambrian-sh/core/internal/metabolism/agentmgr"
@@ -47,7 +46,12 @@ func (b *kernelBuild) buildMetabolism() error {
 	// the gateway cannot exist without it, so the session ceiling can no longer be
 	// skipped by a setter probe that stopped matching. ProvideServer attaches the same
 	// meter to the Provider and the server.
-	spendMeter := llm.NewSpendMeter(cfg.Execution.Session.MaxSessionTokens, llmProvider.Ledger(), slog.Default())
+	// ADR-2112: with execution.llm.spend_budgets the meter also refuses a call
+	// whose worst-case price would pass its principal's budget.
+	spendMeter, err := buildSpendMeter(cfg.Execution, llmProvider, b.vec.Pool(), slog.Default())
+	if err != nil {
+		return err
+	}
 	llmGateway := subnetwork.NewLLMGateway(cfg.Execution, spendMeter)
 	// ADR-0130 D1 / ADR-0157 D4: each spawned agent receives ITS credential in
 	// its process environment (CAMBRIAN_AGENT_TOKEN + CAMBRIAN_AGENT_ID) — a

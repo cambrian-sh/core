@@ -534,9 +534,11 @@ type leaseCall struct {
 	ss         *domain.BudgetLeaseState
 	candidates []string // generator ids: winner → fallbacks → default
 	sid        domain.SessionID
-	meter      *llm.SpendMeter
-	prompt     string // the request text, for admission and the len/4 estimate
-	models     StepModels
+	// principal is who the call is booked to and limited by (ADR-2112).
+	principal string
+	meter     *llm.SpendMeter
+	prompt    string // the request text, for admission and the len/4 estimate
+	models    StepModels
 	// traceAttrs name who the call is for (lease, agent, plan step) on the run
 	// trace's model-call spans (ADR-0145 D10), which the Provider records without
 	// knowing the lease (domain.WithTraceAttributes).
@@ -591,13 +593,34 @@ func (g *SubstrateLLMGateway) beginLeaseCall(ctx context.Context, sessionID doma
 		return nil, fmt.Errorf("llm gateway: no model source wired (SetStepModels)")
 	}
 	lc := &leaseCall{ss: ss, candidates: candidates, sid: leaseSession(ctx, ss),
-		meter: g.meter.Load(), prompt: llm.RequestText(req), models: models,
+		principal: leasePrincipal(ctx, ss, binding),
+		meter:     g.meter.Load(), prompt: llm.RequestText(req), models: models,
 		traceAttrs: leaseTraceAttrs(sessionID, binding)}
 	// ADR-0131 D3: the session ceiling is checked before any model is touched.
 	if err := admitLease(lc.meter, ss, lc.sid, lc.prompt); err != nil {
 		return nil, err
 	}
+	// ADR-2112: the principal's spend budget, at the worst-case price over the
+	// models the call may fall back to. A background lease is checked too: its
+	// calls are the kernel's, and the kernel budget can refuse them.
+	if err := lc.meter.AdmitBudget(ctx, lc.principal, g.leasePurpose(ss), candidates,
+		llm.EstimateTokens(lc.prompt), req.Options.MaxTokens); err != nil {
+		return nil, err
+	}
 	return lc, nil
+}
+
+// leasePrincipal is who a lease's model calls are booked to (ADR-2112): the
+// kernel for a background lease; else the principal the kernel bound at
+// dispatch; else the principal of the call's ctx; else the kernel.
+func leasePrincipal(ctx context.Context, ss *domain.BudgetLeaseState, b domain.LeaseBinding) string {
+	if ss.Background {
+		return llm.KernelBudgetPrincipal
+	}
+	if !b.Principal.IsZero() {
+		return b.Principal.String()
+	}
+	return llm.BudgetPrincipal(ctx)
 }
 
 // LeaseIgnoredOptions reports the request options no generator able to serve the
@@ -941,7 +964,8 @@ func (g *SubstrateLLMGateway) StreamChunks(ctx context.Context, sessionID domain
 		}
 	}
 	g.mu.Unlock()
-	lc.meter.RecordSessionTally(lc.sid, lc.ss.Tally, g.leasePurpose(lc.ss), modelID, reconciled)
+	cost := lc.meter.RecordSessionTally(lc.sid, lc.ss.Tally, g.leasePurpose(lc.ss), modelID, reconciled)
+	lc.meter.BookBudget(ctx, lc.principal, cost)
 	return nil
 }
 
@@ -1051,7 +1075,8 @@ func (g *SubstrateLLMGateway) GenerateWithToolsObserved(ctx context.Context, ses
 		addLeaseModelLocked(st, call)
 	}
 	g.mu.Unlock()
-	lc.meter.RecordSessionTally(lc.sid, lc.ss.Tally, g.leasePurpose(lc.ss), modelID, reconciled)
+	cost := lc.meter.RecordSessionTally(lc.sid, lc.ss.Tally, g.leasePurpose(lc.ss), modelID, reconciled)
+	lc.meter.BookBudget(ctx, lc.principal, cost)
 	return resp, nil
 }
 

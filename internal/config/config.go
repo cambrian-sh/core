@@ -2341,6 +2341,56 @@ type LLMConfig struct {
 	// Replay records every model call's output or replays recorded outputs
 	// (llm_replay.go, ENG-3423). Default off.
 	Replay LLMReplayConfig `json:"replay"`
+
+	// SpendBudgets limit the money each principal spends on model calls in a
+	// UTC day or month (ADR-2112, ENGINE-REQ-36). A call whose worst-case price
+	// would pass a budget is refused. Background work is limited by the budget
+	// of "system:kernel". Empty (the default) means no budgets. Budgets need
+	// PostgreSQL, which keeps the spend across restarts, and an output cap
+	// (max_tokens) on every priced generator.
+	SpendBudgets []SpendBudgetConfig `json:"spend_budgets,omitempty"`
+}
+
+// SpendBudgetConfig is one spend budget: at most LimitUSD of model calls for
+// Principal in each Period.
+type SpendBudgetConfig struct {
+	// Principal is the principal as "<kind>:<id>": "user:alice",
+	// "agent:planner", or "system:kernel" for background work.
+	Principal string `json:"principal"`
+	// Period is "day" or "month", in UTC.
+	Period string `json:"period"`
+	// LimitUSD is the budget in US dollars; above 0.
+	LimitUSD float64 `json:"limit_usd"`
+}
+
+// validate checks each budget alone and that no principal and period repeat.
+func validateSpendBudgets(bs []SpendBudgetConfig) []string {
+	var errs []string
+	seen := map[string]bool{}
+	for i, b := range bs {
+		where := fmt.Sprintf("llm.spend_budgets[%d]", i)
+		if !strings.Contains(b.Principal, ":") || strings.HasPrefix(b.Principal, ":") || strings.HasSuffix(b.Principal, ":") {
+			errs = append(errs, where+`: principal must be "<kind>:<id>", such as "user:alice"`)
+		}
+		// The kernel's background calls are counted but not refused until they
+		// can wait and resume when its budget runs out (owner answer
+		// CAMBR-QN43, CAMBR-FT123), so a budget for it is refused at load.
+		if b.Principal == domain.SystemPrincipal.String() {
+			errs = append(errs, where+": a spend budget for "+b.Principal+" is not supported yet; background calls are counted but not refused (CAMBR-FT123)")
+		}
+		if b.Period != "day" && b.Period != "month" {
+			errs = append(errs, where+`: period must be "day" or "month"`)
+		}
+		if !(b.LimitUSD > 0) {
+			errs = append(errs, where+": limit_usd must be above 0")
+		}
+		key := b.Principal + "|" + b.Period
+		if seen[key] {
+			errs = append(errs, where+": a budget for "+b.Principal+" per "+b.Period+" is already set")
+		}
+		seen[key] = true
+	}
+	return errs
 }
 
 type ExecutionConfig struct {
@@ -5101,6 +5151,7 @@ func (c *ExecutionConfig) Validate() *ConfigError {
 	}
 	errs = append(errs, c.Trace.validate()...)
 	errs = append(errs, c.LLM.Replay.validate()...)
+	errs = append(errs, validateSpendBudgets(c.LLM.SpendBudgets)...)
 	if c.Facts.CardinalityMinVotes < 0 {
 		errs = append(errs, "facts.cardinality_min_votes must be >= 0 (0 = the default 3)")
 	}

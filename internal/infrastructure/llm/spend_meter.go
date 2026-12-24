@@ -63,6 +63,13 @@ type SpendMeter struct {
 	prices  PriceReader
 	log     *slog.Logger
 
+	// The spend budgets (ADR-2112), set only by NewBudgetedSpendMeter. Empty
+	// budgets mean no budget check and no store writes.
+	budgets     []PrincipalBudget
+	budgetStore domain.SpendBudgetStore
+	outputCap   func(generatorID string) int
+	now         func() time.Time
+
 	mu        sync.Mutex
 	sessions  map[domain.SessionID]*sessionSpend
 	noSession SessionSpend
@@ -279,13 +286,15 @@ func (m *SpendMeter) Record(ctx context.Context, purpose, generatorID string, u 
 				tab.spend.add(generatorID, u, cost)
 				tab.mu.Unlock()
 				addToTally(domain.LLMUsageTallyFrom(ctx), purpose, generatorID, u, cost)
+				m.BookBudget(ctx, BudgetPrincipal(ctx), cost)
 				return
 			}
 			sid = tab.settledTo
 			tab.mu.Unlock()
 		}
 	}
-	m.RecordSessionTally(sid, domain.LLMUsageTallyFrom(ctx), purpose, generatorID, u)
+	cost := m.RecordSessionTally(sid, domain.LLMUsageTallyFrom(ctx), purpose, generatorID, u)
+	m.BookBudget(ctx, BudgetPrincipal(ctx), cost)
 }
 
 // RecordSession books one finished call against sid ("" = the kernel
@@ -298,10 +307,11 @@ func (m *SpendMeter) RecordSession(sid domain.SessionID, purpose, generatorID st
 // tally (domain.LLMUsageTally; nil = none). The tally is fed here and nowhere
 // else, so a request's reported call count and the ledger cannot disagree about
 // which calls happened. The gateway passes the tally captured on the lease; the
-// Acquire door passes the one on the call's ctx (Record).
-func (m *SpendMeter) RecordSessionTally(sid domain.SessionID, tally *domain.LLMUsageTally, purpose, generatorID string, u TokenUsage) {
+// Acquire door passes the one on the call's ctx (Record). It returns the call's
+// cost in USD, for the caller to book to the call's principal (BookBudget).
+func (m *SpendMeter) RecordSessionTally(sid domain.SessionID, tally *domain.LLMUsageTally, purpose, generatorID string, u TokenUsage) float64 {
 	if m == nil {
-		return
+		return 0
 	}
 	cost := m.cost(generatorID, u)
 	addToTally(tally, purpose, generatorID, u, cost)
@@ -321,6 +331,7 @@ func (m *SpendMeter) RecordSessionTally(sid domain.SessionID, tally *domain.LLMU
 	m.log.Debug("llm spend recorded", "session", bucket, "purpose", purpose, "generator", generatorID,
 		"input", u.PromptTokens, "output", u.CompletionTokens, "cache_read", u.CacheReadTokens,
 		"cache_write", u.CacheWriteTokens, "cost_usd", cost, "estimated", u.Estimated)
+	return cost
 }
 
 // addToTally books one call on a per-request tally (nil-safe).
@@ -545,8 +556,19 @@ type meteredGenerator struct {
 	generatorID string
 }
 
+// admit is the meter's two checks before a call: the session ceiling
+// (ADR-0131 D3) and the principal's spend budgets at the call's worst-case
+// price (ADR-2112). reqMaxTokens is the request's own output cap (0 = none).
+func (g *meteredGenerator) admit(ctx context.Context, prompt string, reqMaxTokens int) error {
+	tokens := EstimateTokens(prompt)
+	if err := g.meter.Admit(ctx, g.purpose, tokens); err != nil {
+		return err
+	}
+	return g.meter.AdmitBudget(ctx, BudgetPrincipal(ctx), g.purpose, []string{g.generatorID}, tokens, reqMaxTokens)
+}
+
 func (g *meteredGenerator) Generate(ctx context.Context, prompt string) (string, error) {
-	if err := g.meter.Admit(ctx, g.purpose, EstimateTokens(prompt)); err != nil {
+	if err := g.admit(ctx, prompt, 0); err != nil {
 		return "", err
 	}
 	cctx, capture := WithUsageCapture(ctx)
@@ -574,7 +596,7 @@ func (g *meteredGenerator) GenerateWithTools(
 		return domain.ModelTurn{}, fmt.Errorf("llm provider: %T does not implement native tool-calling", g.inner)
 	}
 	prompt := MessagesText(messages)
-	if err := g.meter.Admit(ctx, g.purpose, EstimateTokens(prompt)); err != nil {
+	if err := g.admit(ctx, prompt, 0); err != nil {
 		return domain.ModelTurn{}, err
 	}
 	cctx, capture := WithUsageCapture(ctx)
@@ -591,7 +613,7 @@ func (g *meteredGenerator) GenerateStream(ctx context.Context, prompt string) (<
 	if !ok {
 		return nil, fmt.Errorf("llm provider: metered %T does not implement streaming", g.inner)
 	}
-	if err := g.meter.Admit(ctx, g.purpose, EstimateTokens(prompt)); err != nil {
+	if err := g.admit(ctx, prompt, 0); err != nil {
 		return nil, err
 	}
 	in, err := sg.GenerateStream(ctx, prompt)
