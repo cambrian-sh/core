@@ -2,8 +2,10 @@ package agentmgr
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/cambrian-sh/core/internal/agentwire"
 	"io"
@@ -205,6 +207,10 @@ func parseLevel(word string) (slog.Level, bool) {
 	return slog.LevelInfo, false
 }
 
+// maxAgentLogLine is how much of one agent output line reaches the log. It only
+// bounds the kernel's memory; the rest of a longer line is read and dropped.
+const maxAgentLogLine = 1 << 20
+
 // forwardPipe relays one agent process's output into the kernel's log.
 //
 // The level an agent DECLARES wins over the stream it arrived on, and that is
@@ -231,12 +237,15 @@ func forwardPipe(ctx context.Context, r io.Reader, agentID string, isErr bool) {
 		streamLevel = slog.LevelError
 	}
 
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		line := scanner.Text()
+	br := bufio.NewReader(r)
+	for {
+		line, dropped, err := readLogLine(br)
+		if err != nil {
+			return // EOF, or the pipe was closed when the process was reaped
+		}
 
 		var fields map[string]any
-		if json.Unmarshal([]byte(line), &fields) == nil {
+		if dropped == 0 && json.Unmarshal([]byte(line), &fields) == nil {
 			msg, _ := fields["msg"].(string)
 			if msg == "" {
 				msg = line
@@ -280,6 +289,9 @@ func forwardPipe(ctx context.Context, r io.Reader, agentID string, isErr bool) {
 		// produced the ERROR flood.
 		logLevel := streamLevel
 		args := []any{"agent_id", agentID}
+		if dropped > 0 {
+			args = append(args, "dropped_bytes", dropped)
+		}
 		msg := line
 		if m := pythonLogPrefix.FindStringSubmatch(line); m != nil {
 			if parsed, known := parseLevel(m[1]); known {
@@ -291,6 +303,35 @@ func forwardPipe(ctx context.Context, r io.Reader, agentID string, isErr bool) {
 			msg = strings.TrimSpace(m[3])
 		}
 		slog.Log(ctx, logLevel, msg, args...)
+	}
+}
+
+// readLogLine reads one line without its line ending. It keeps the first
+// maxAgentLogLine bytes and reports how many more it read and dropped, so a line
+// of any length leaves the pipe drained and the next line readable. bufio.Scanner
+// can't do this: it stops for good at a line over its limit. A last line with no
+// newline is returned with a nil error; the call after it returns the error.
+func readLogLine(br *bufio.Reader) (line string, dropped int, err error) {
+	var buf []byte
+	size := 0
+	for {
+		chunk, rerr := br.ReadSlice('\n')
+		if rerr == nil {
+			chunk = chunk[:len(chunk)-1]
+		}
+		size += len(chunk)
+		buf = append(buf, chunk[:min(len(chunk), maxAgentLogLine-len(buf))]...)
+		switch {
+		case errors.Is(rerr, bufio.ErrBufferFull):
+			continue
+		case rerr != nil && size == 0:
+			return "", 0, rerr
+		}
+		dropped = size - len(buf)
+		if dropped == 0 {
+			buf = bytes.TrimSuffix(buf, []byte{'\r'})
+		}
+		return string(buf), dropped, nil
 	}
 }
 
