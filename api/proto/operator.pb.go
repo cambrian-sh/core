@@ -3466,7 +3466,12 @@ type DerivationBacklogOp struct {
 	Retrying int32 `protobuf:"varint,3,opt,name=retrying,proto3" json:"retrying,omitempty"`
 	Dead     int32 `protobuf:"varint,4,opt,name=dead,proto3" json:"dead,omitempty"`
 	// oldest_unix_ms: when the oldest live job was recorded (0: none).
-	OldestUnixMs  int64 `protobuf:"varint,5,opt,name=oldest_unix_ms,json=oldestUnixMs,proto3" json:"oldest_unix_ms,omitempty"`
+	OldestUnixMs int64 `protobuf:"varint,5,opt,name=oldest_unix_ms,json=oldestUnixMs,proto3" json:"oldest_unix_ms,omitempty"`
+	// paused: live jobs that wait on a spend budget (CAMBR-FT123, ADR-2112): a budget,
+	// most often the kernel's own (system:kernel), refused their model call. They count
+	// no failed attempt and run again when the budget's period turns or an operator
+	// raises the limit. Part of pending.
+	Paused        int32 `protobuf:"varint,6,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3532,6 +3537,13 @@ func (x *DerivationBacklogOp) GetDead() int32 {
 func (x *DerivationBacklogOp) GetOldestUnixMs() int64 {
 	if x != nil {
 		return x.OldestUnixMs
+	}
+	return 0
+}
+
+func (x *DerivationBacklogOp) GetPaused() int32 {
+	if x != nil {
+		return x.Paused
 	}
 	return 0
 }
@@ -3642,14 +3654,16 @@ func (x *DeadDerivationOp) GetDeadAtUnixMs() int64 {
 // DerivationJournalCountersOp is memory.DerivationJournalStats on the wire: counters
 // since the kernel started.
 type DerivationJournalCountersOp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Recorded      uint64                 `protobuf:"varint,1,opt,name=recorded,proto3" json:"recorded,omitempty"`
-	RecordFailed  uint64                 `protobuf:"varint,2,opt,name=record_failed,json=recordFailed,proto3" json:"record_failed,omitempty"`
-	Completed     uint64                 `protobuf:"varint,3,opt,name=completed,proto3" json:"completed,omitempty"`
-	Failed        uint64                 `protobuf:"varint,4,opt,name=failed,proto3" json:"failed,omitempty"`
-	Deferred      uint64                 `protobuf:"varint,5,opt,name=deferred,proto3" json:"deferred,omitempty"`
-	Died          uint64                 `protobuf:"varint,6,opt,name=died,proto3" json:"died,omitempty"`
-	Recovered     uint64                 `protobuf:"varint,7,opt,name=recovered,proto3" json:"recovered,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Recorded     uint64                 `protobuf:"varint,1,opt,name=recorded,proto3" json:"recorded,omitempty"`
+	RecordFailed uint64                 `protobuf:"varint,2,opt,name=record_failed,json=recordFailed,proto3" json:"record_failed,omitempty"`
+	Completed    uint64                 `protobuf:"varint,3,opt,name=completed,proto3" json:"completed,omitempty"`
+	Failed       uint64                 `protobuf:"varint,4,opt,name=failed,proto3" json:"failed,omitempty"`
+	Deferred     uint64                 `protobuf:"varint,5,opt,name=deferred,proto3" json:"deferred,omitempty"`
+	Died         uint64                 `protobuf:"varint,6,opt,name=died,proto3" json:"died,omitempty"`
+	Recovered    uint64                 `protobuf:"varint,7,opt,name=recovered,proto3" json:"recovered,omitempty"`
+	// paused: jobs this process made wait on a spend budget (CAMBR-FT123).
+	Paused        uint64 `protobuf:"varint,8,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3729,6 +3743,13 @@ func (x *DerivationJournalCountersOp) GetDied() uint64 {
 func (x *DerivationJournalCountersOp) GetRecovered() uint64 {
 	if x != nil {
 		return x.Recovered
+	}
+	return 0
+}
+
+func (x *DerivationJournalCountersOp) GetPaused() uint64 {
+	if x != nil {
+		return x.Paused
 	}
 	return 0
 }
@@ -29255,13 +29276,14 @@ const file_operator_proto_rawDesc = "" +
 	"\x1eGetDerivationJournalOpResponse\x123\n" +
 	"\x05kinds\x18\x01 \x03(\v2\x1d.cambrian.DerivationBacklogOpR\x05kinds\x12.\n" +
 	"\x04dead\x18\x02 \x03(\v2\x1a.cambrian.DeadDerivationOpR\x04dead\x12A\n" +
-	"\bcounters\x18\x03 \x01(\v2%.cambrian.DerivationJournalCountersOpR\bcounters\"\x99\x01\n" +
+	"\bcounters\x18\x03 \x01(\v2%.cambrian.DerivationJournalCountersOpR\bcounters\"\xb1\x01\n" +
 	"\x13DerivationBacklogOp\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
 	"\apending\x18\x02 \x01(\x05R\apending\x12\x1a\n" +
 	"\bretrying\x18\x03 \x01(\x05R\bretrying\x12\x12\n" +
 	"\x04dead\x18\x04 \x01(\x05R\x04dead\x12$\n" +
-	"\x0eoldest_unix_ms\x18\x05 \x01(\x03R\foldestUnixMs\"\x9e\x02\n" +
+	"\x0eoldest_unix_ms\x18\x05 \x01(\x03R\foldestUnixMs\x12\x16\n" +
+	"\x06paused\x18\x06 \x01(\x05R\x06paused\"\x9e\x02\n" +
 	"\x10DeadDerivationOp\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1f\n" +
 	"\vdocument_id\x18\x02 \x01(\tR\n" +
@@ -29273,7 +29295,7 @@ const file_operator_proto_rawDesc = "" +
 	"\vchunk_count\x18\x06 \x01(\x05R\n" +
 	"chunkCount\x12+\n" +
 	"\x12created_at_unix_ms\x18\a \x01(\x03R\x0fcreatedAtUnixMs\x12%\n" +
-	"\x0fdead_at_unix_ms\x18\b \x01(\x03R\fdeadAtUnixMs\"\xe2\x01\n" +
+	"\x0fdead_at_unix_ms\x18\b \x01(\x03R\fdeadAtUnixMs\"\xfa\x01\n" +
 	"\x1bDerivationJournalCountersOp\x12\x1a\n" +
 	"\brecorded\x18\x01 \x01(\x04R\brecorded\x12#\n" +
 	"\rrecord_failed\x18\x02 \x01(\x04R\frecordFailed\x12\x1c\n" +
@@ -29281,7 +29303,8 @@ const file_operator_proto_rawDesc = "" +
 	"\x06failed\x18\x04 \x01(\x04R\x06failed\x12\x1a\n" +
 	"\bdeferred\x18\x05 \x01(\x04R\bdeferred\x12\x12\n" +
 	"\x04died\x18\x06 \x01(\x04R\x04died\x12\x1c\n" +
-	"\trecovered\x18\a \x01(\x04R\trecovered\"\xb2\x01\n" +
+	"\trecovered\x18\a \x01(\x04R\trecovered\x12\x16\n" +
+	"\x06paused\x18\b \x01(\x04R\x06paused\"\xb2\x01\n" +
 	"\x1dRequeueDerivationJobOpRequest\x12\x1d\n" +
 	"\n" +
 	"command_id\x18\x01 \x01(\tR\tcommandId\x12\x16\n" +

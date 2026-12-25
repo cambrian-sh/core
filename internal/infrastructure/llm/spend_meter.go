@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cambrian-sh/core/domain"
@@ -63,9 +64,10 @@ type SpendMeter struct {
 	prices  PriceReader
 	log     *slog.Logger
 
-	// The spend budgets (ADR-2112), set only by NewBudgetedSpendMeter. Empty
-	// budgets mean no budget check and no store writes.
-	budgets     []PrincipalBudget
+	// The spend budgets (ADR-2112), set by NewBudgetedSpendMeter and replaced
+	// whole by SetBudgets (CAMBR-QN49). Empty budgets mean no budget check and
+	// no store writes.
+	budgets     atomic.Pointer[[]PrincipalBudget]
 	budgetStore domain.SpendBudgetStore
 	outputCap   func(generatorID string) int
 	now         func() time.Time

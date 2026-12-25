@@ -2,8 +2,24 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrSpendBudget is the sentinel every spend-budget refusal of a model call
+// matches with errors.Is (ADR-2112). It lives in domain so background work
+// outside the LLM adapter (the derivation journal, CAMBR-FT123) can tell a
+// budget refusal from a failure without importing the adapter.
+var ErrSpendBudget = errors.New("llm spend budget reached")
+
+// SpendBudgetRefusal is a budget refusal that knows when its budget has room
+// again: the end of the UTC period that refused the call (ADR-2112). Work that
+// waits on the budget (owner decision CAMBR-QN43) is due again then, or
+// earlier when an operator raises the limit (CAMBR-QN49).
+type SpendBudgetRefusal interface {
+	error
+	BudgetResetAt() time.Time
+}
 
 // PrincipalSpend is what one principal spent on model calls in a time window,
 // and how many of its calls a spend budget refused there (ADR-2112).

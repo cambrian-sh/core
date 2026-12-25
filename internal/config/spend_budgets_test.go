@@ -8,7 +8,10 @@ import (
 // CAMBR-DF197 / ADR-2112: execution.llm.spend_budgets is checked at load.
 func TestValidateSpendBudgets(t *testing.T) {
 	ok := SpendBudgetConfig{Principal: "user:alice", Period: "day", LimitUSD: 1}
-	if errs := validateSpendBudgets([]SpendBudgetConfig{ok, {Principal: "agent:planner", Period: "month", LimitUSD: 50}}); len(errs) != 0 {
+	// CAMBR-FT123: the kernel's own budget is accepted; its background work
+	// pauses at the budget instead of being refused at load.
+	kernel := SpendBudgetConfig{Principal: "system:kernel", Period: "day", LimitUSD: 1}
+	if errs := validateSpendBudgets([]SpendBudgetConfig{ok, {Principal: "agent:planner", Period: "month", LimitUSD: 50}, kernel}); len(errs) != 0 {
 		t.Fatalf("valid budgets refused: %v", errs)
 	}
 	cases := map[string]struct {
@@ -20,8 +23,6 @@ func TestValidateSpendBudgets(t *testing.T) {
 		"week":       {[]SpendBudgetConfig{{Principal: "user:a", Period: "week", LimitUSD: 1}}, "period"},
 		"zero limit": {[]SpendBudgetConfig{{Principal: "user:a", Period: "day"}}, "limit_usd"},
 		"twice":      {[]SpendBudgetConfig{ok, ok}, "already set"},
-		// CAMBR-FT123: the kernel's budget waits for pause and resume.
-		"kernel": {[]SpendBudgetConfig{{Principal: "system:kernel", Period: "day", LimitUSD: 1}}, "not supported yet"},
 	}
 	for name, c := range cases {
 		errs := validateSpendBudgets(c.b)

@@ -203,35 +203,76 @@ func TestNoBudgets_NoStoreWritesAndNoRefusals(t *testing.T) {
 	m.BookBudget(context.Background(), "user:a", 5) // must not touch a nil store
 }
 
-// CAMBR-DF197 part 1 (owner, split with CAMBR-FT123): the kernel's own calls are
-// counted but never refused, and a budget for the kernel is refused at
-// construction, naming the follow-up.
-func TestKernelBudget_IsRefusedAndBackgroundCallsAreNotStopped(t *testing.T) {
+// CAMBR-FT123 (owner decisions CAMBR-QN42, CAMBR-QN43): the kernel has its own
+// budget. A background call that would pass it is refused with a typed error
+// that says when the period ends, and the refusal is counted under the kernel.
+// A person's budget is untouched by the kernel's spend.
+//
+// Scenario: ENGINE-REQ-36 Kernel budget pauses background work
+// Scenario: ENGINE-REQ-36 A person's calls ignore the kernel's budget
+func TestKernelBudget_RefusesBackgroundCallsWithTheirResetTime(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
-	_, err := NewBudgetedSpendMeter(0, fixedPrices{"g1": {1_000_000, 1_000_000}}, nil, SpendBudgets{
-		Budgets: []PrincipalBudget{{Principal: KernelBudgetPrincipal, Period: BudgetDay, LimitUSD: 1}},
-		Store:   newMemBudgetStore(), Now: func() time.Time { return now },
-	})
-	if !errors.Is(err, ErrKernelBudgetUnsupported) || !strings.Contains(err.Error(), "not supported yet") {
-		t.Fatalf("a kernel budget: want ErrKernelBudgetUnsupported, got %v", err)
-	}
-
 	store := newMemBudgetStore()
 	m := budgetMeter(t, store, now, map[string]int{"g1": 1},
+		PrincipalBudget{Principal: KernelBudgetPrincipal, Period: BudgetDay, LimitUSD: 1},
 		PrincipalBudget{Principal: "user:alice", Period: BudgetDay, LimitUSD: 1})
 	alice := domain.WithPrincipal(context.Background(), domain.UserPrincipal("alice"))
-	m.Record(domain.WithBackgroundSpend(alice), "verify", "g1", TokenUsage{CompletionTokens: 50}) // 50 USD
 	bg := domain.WithBackgroundSpend(alice)
-	if err := m.AdmitBudget(bg, BudgetPrincipal(bg), "verify", []string{"g1"}, 10, 0); err != nil {
-		t.Fatalf("a background call was refused: %v", err)
+	m.Record(bg, "verify", "g1", TokenUsage{CompletionTokens: 1}) // g1 costs 1 USD a token: the 1 USD budget is used up
+	err := m.AdmitBudget(bg, BudgetPrincipal(bg), "verify", []string{"g1"}, 1, 0)
+	var be *SpendBudgetError
+	if !errors.As(err, &be) || be.Principal != KernelBudgetPrincipal {
+		t.Fatalf("background call over the kernel's budget: got %v, want a SpendBudgetError for %s", err, KernelBudgetPrincipal)
+	}
+	var r domain.SpendBudgetRefusal
+	if !errors.As(err, &r) || !r.BudgetResetAt().Equal(time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("reset time: got %v, want the end of the UTC day", err)
+	}
+	if !errors.Is(err, domain.ErrSpendBudget) {
+		t.Fatal("a budget refusal must match domain.ErrSpendBudget")
 	}
 	day := now.Truncate(24 * time.Hour)
-	s, _ := store.Spend(context.Background(), KernelBudgetPrincipal, day, day.Add(24*time.Hour))
-	if !approx(s.SpentUSD, 50) || s.Refusals != 0 {
-		t.Fatalf("kernel spend %v refusals %d, want 50 counted and 0 refusals", s.SpentUSD, s.Refusals)
+	if k, _ := store.Spend(context.Background(), KernelBudgetPrincipal, day, day.Add(24*time.Hour)); k.Refusals != 1 {
+		t.Fatalf("kernel refusals %d, want 1", k.Refusals)
 	}
-	a, _ := store.Spend(context.Background(), "user:alice", day, day.Add(24*time.Hour))
-	if a.SpentUSD != 0 {
-		t.Fatalf("background work was booked to alice: %v", a.SpentUSD)
+	// Alice's own call is judged by her budget, which the kernel's spend never touched.
+	if err := m.AdmitBudget(alice, BudgetPrincipal(alice), "chat", []string{"g1"}, 0, 0); err != nil {
+		t.Fatalf("alice's call refused by the kernel's spend: %v", err)
+	}
+}
+
+// CAMBR-QN49: SetBudgets replaces the budgets of the running meter; an invalid
+// list is refused and the old list stays in force; a meter built without a
+// store cannot take budgets live.
+func TestSetBudgets_ReplacesLiveAndKeepsTheOldListOnError(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	store := newMemBudgetStore()
+	m := budgetMeter(t, store, now, map[string]int{"g1": 1},
+		PrincipalBudget{Principal: KernelBudgetPrincipal, Period: BudgetDay, LimitUSD: 1})
+	kctx := domain.WithBackgroundSpend(context.Background())
+	m.Record(kctx, "verify", "g1", TokenUsage{CompletionTokens: 1}) // 1 USD: the budget is used up
+	if err := m.AdmitBudget(kctx, KernelBudgetPrincipal, "verify", []string{"g1"}, 0, 0); !errors.Is(err, ErrSpendBudget) {
+		t.Fatalf("before the raise: got %v, want a refusal", err)
+	}
+	bad := []PrincipalBudget{{Principal: KernelBudgetPrincipal, Period: "week", LimitUSD: 9}}
+	if err := m.SetBudgets(bad); err == nil {
+		t.Fatal("an invalid list was accepted")
+	}
+	if got := m.Budgets(); len(got) != 1 || got[0].LimitUSD != 1 {
+		t.Fatalf("after a refused list the budgets are %+v, want the old one", got)
+	}
+	if err := m.SetBudgets([]PrincipalBudget{{Principal: KernelBudgetPrincipal, Period: BudgetDay, LimitUSD: 5}}); err != nil {
+		t.Fatalf("raise: %v", err)
+	}
+	if err := m.AdmitBudget(kctx, KernelBudgetPrincipal, "verify", []string{"g1"}, 0, 0); err != nil {
+		t.Fatalf("after the raise the call is still refused: %v", err)
+	}
+	plain := NewSpendMeter(0, fixedPrices{}, nil)
+	if plain.CanSetBudgets() || plain.SetBudgets([]PrincipalBudget{{Principal: "user:a", Period: BudgetDay, LimitUSD: 1}}) == nil {
+		t.Fatal("a meter without a store took budgets live")
+	}
+	empty, err := NewBudgetedSpendMeter(0, fixedPrices{}, nil, SpendBudgets{Store: store})
+	if err != nil || !empty.CanSetBudgets() || empty.Budgeted() {
+		t.Fatalf("a meter with a store and no budgets: err %v, can set %v, budgeted %v", err, empty.CanSetBudgets(), empty.Budgeted())
 	}
 }

@@ -2345,9 +2345,14 @@ type LLMConfig struct {
 	// SpendBudgets limit the money each principal spends on model calls in a
 	// UTC day or month (ADR-2112, ENGINE-REQ-36). A call whose worst-case price
 	// would pass a budget is refused. Background work is limited by the budget
-	// of "system:kernel". Empty (the default) means no budgets. Budgets need
-	// PostgreSQL, which keeps the spend across restarts, and an output cap
-	// (max_tokens) on every priced generator.
+	// of "system:kernel": the derivation journal (facts, KG triplets,
+	// embedding) pauses its jobs and runs them again when the period turns or
+	// the limit is raised (CAMBR-FT123), but the kernel's other model calls
+	// have no queue and FAIL while the kernel's budget is used up. Empty (the
+	// default) means no budgets. Budgets need PostgreSQL, which keeps the spend
+	// across restarts, and an output cap (max_tokens) on every priced
+	// generator. An operator sets one budget live through the config write
+	// "execution.llm.spend_budgets.<principal>.<period>" = limit_usd.
 	SpendBudgets []SpendBudgetConfig `json:"spend_budgets,omitempty"`
 }
 
@@ -2371,12 +2376,6 @@ func validateSpendBudgets(bs []SpendBudgetConfig) []string {
 		where := fmt.Sprintf("llm.spend_budgets[%d]", i)
 		if !strings.Contains(b.Principal, ":") || strings.HasPrefix(b.Principal, ":") || strings.HasSuffix(b.Principal, ":") {
 			errs = append(errs, where+`: principal must be "<kind>:<id>", such as "user:alice"`)
-		}
-		// The kernel's background calls are counted but not refused until they
-		// can wait and resume when its budget runs out (owner answer
-		// CAMBR-QN43, CAMBR-FT123), so a budget for it is refused at load.
-		if b.Principal == domain.SystemPrincipal.String() {
-			errs = append(errs, where+": a spend budget for "+b.Principal+" is not supported yet; background calls are counted but not refused (CAMBR-FT123)")
 		}
 		if b.Period != "day" && b.Period != "month" {
 			errs = append(errs, where+`: period must be "day" or "month"`)

@@ -125,8 +125,9 @@ func TestGatewayE2E_PrincipalBudgetStopsTheAgentsCall(t *testing.T) {
 
 // A lease bound to another person is not limited by alice's budget, and a
 // lease with no principal is the kernel's (owner decision CAMBR-QN42). The
-// kernel's calls are counted but never refused until CAMBR-FT123: here the
-// kernel is far past what any budget would allow, and its call still runs.
+// kernel has no budget here, so its calls are counted and run: the kernel is
+// far past what any budget would allow, and its call still runs. A budget for
+// the kernel refuses them (CAMBR-FT123, llm.TestKernelBudget_*).
 func TestGateway_BudgetFollowsTheLeasePrincipal(t *testing.T) {
 	t.Parallel()
 	srv, _ := localOllama(t, "answer", 80, 40)

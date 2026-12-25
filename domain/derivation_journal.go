@@ -84,7 +84,11 @@ func (j DerivationJob) Key() DerivationKey {
 // creation time of the oldest live row (zero when none).
 type DerivationBacklog struct {
 	Pending, Retrying, Dead int
-	Oldest                  time.Time
+	// Paused is the subset of Pending that waits on a spend budget (CAMBR-FT123):
+	// its model call was refused, no attempt was counted, and it is due again
+	// when the budget's period turns or an operator raises the limit.
+	Paused int
+	Oldest time.Time
 }
 
 // DerivationJournal is the durable store of DerivationJobs. postgres.PgVectorAdapter
@@ -102,6 +106,15 @@ type DerivationJournal interface {
 	// with lastError. countAttempt adds a failed attempt; when the attempts then reach
 	// maxAttempts (> 0) the job is marked dead instead. It reports whether it died.
 	RescheduleDerivation(ctx context.Context, k DerivationKey, retryAt time.Time, lastError string, countAttempt bool, maxAttempts int) (dead bool, err error)
+	// PauseDerivation makes the job of exactly this version wait on a spend budget
+	// (CAMBR-FT123, owner decision CAMBR-QN43): due again at retryAt, reason as its
+	// last error, marked paused, and no attempt counted, so a pause never kills a
+	// job. A missing row is not an error. Any later reschedule, claim or re-ingest
+	// clears the mark.
+	PauseDerivation(ctx context.Context, k DerivationKey, retryAt time.Time, reason string) error
+	// ResumePausedDerivations makes every paused live job due now (an operator
+	// raised a budget, CAMBR-QN49). It reports how many it woke.
+	ResumePausedDerivations(ctx context.Context) (int, error)
 	// AdvanceDerivation records the progress of the job of exactly this version: its
 	// chunk ids become remaining (the chunks not yet derived), so a replay resumes
 	// there (ENG-2111). Nothing else changes; a missing row is not an error.

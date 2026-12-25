@@ -13,6 +13,7 @@ import (
 	"github.com/cambrian-sh/core/internal/config"
 	"github.com/cambrian-sh/core/internal/integrations"
 	"github.com/cambrian-sh/core/internal/kernel"
+	"github.com/cambrian-sh/core/internal/memory"
 	"github.com/cambrian-sh/core/internal/memory/forget"
 	subnetwork "github.com/cambrian-sh/core/internal/substrate/network"
 	"github.com/cambrian-sh/core/internal/substrate/operator"
@@ -331,6 +332,13 @@ func composeOperator(ctx context.Context, k *Kernel, operatorFeed *operator.Spoo
 					return true
 				}
 			}
+			// ADR-2112 / CAMBR-QN49: a spend-budget write applies to the running
+			// meter and wakes the derivation jobs that wait on a budget.
+			var derivations *memory.DerivationJournaler
+			if k.Memory != nil {
+				derivations = k.Memory.Derivations
+			}
+			writer = wireSpendBudgetWrites(writer, k.SpendMeter, k.LLMProvider, derivations)
 			o.ConfigWriter = writer
 			o.SecretWriter = writer
 			// Contract 0083: the write half of the generator surface. Same

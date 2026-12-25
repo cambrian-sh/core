@@ -381,6 +381,7 @@ func (b *kernelBuild) kernel(lis net.Listener) *Kernel {
 		MCPCoreBackends:     mcpCoreBackends,
 		GeneratorRuntime:    newGeneratorRuntime(cfg.LLMProvider),
 		LLMGateway:          llmGateway,
+		SpendMeter:          b.spendMeter,
 
 		// ADR-2108: hears each operator-plane role refusal (nil in OSS).
 		OperatorRefusalObserver: opts.OperatorRefusalObserver,

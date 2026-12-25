@@ -1384,6 +1384,11 @@ message DerivationBacklogOp {
   int32 dead = 4;
   // oldest_unix_ms: when the oldest live job was recorded (0: none).
   int64 oldest_unix_ms = 5;
+  // paused: live jobs that wait on a spend budget (CAMBR-FT123, ADR-2112): a budget,
+  // most often the kernel's own (system:kernel), refused their model call. They count
+  // no failed attempt and run again when the budget's period turns or an operator
+  // raises the limit. Part of pending.
+  int32 paused = 6;
 }
 
 // DeadDerivationOp is one dead job: its key (kind, document_id, content_digest — what
@@ -1410,6 +1415,8 @@ message DerivationJournalCountersOp {
   uint64 deferred = 5;
   uint64 died = 6;
   uint64 recovered = 7;
+  // paused: jobs this process made wait on a spend budget (CAMBR-FT123).
+  uint64 paused = 8;
 }
 
 message RequeueDerivationJobOpRequest {

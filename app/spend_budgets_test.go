@@ -87,22 +87,30 @@ func TestBuildSpendMeter_RefusesAPricedGeneratorWithNoOutputCap(t *testing.T) {
 	}
 }
 
-// CAMBR-DF197 part 1: a budget for the kernel itself stops the boot, saying it
-// is not supported yet. Background calls are counted, not refused, until they
-// can wait and resume (CAMBR-FT123). The config check refuses it at load, and
-// the boot helper refuses it again for a caller that skips the check.
-func TestBoot_RefusesASpendBudgetForTheKernel(t *testing.T) {
-	kernel := config.SpendBudgetConfig{Principal: "system:kernel", Period: "day", LimitUSD: 5}
+// CAMBR-FT123 (owner decision CAMBR-QN42): the kernel has its own budget. The
+// config check accepts a budget for system:kernel and the boot puts it in force.
+//
+// Scenario: ENGINE-REQ-36 Kernel budget is accepted at boot
+func TestBoot_AcceptsASpendBudgetForTheKernel(t *testing.T) {
+	kernel := config.SpendBudgetConfig{Principal: "system:kernel", Period: "day", LimitUSD: 1}
 	c := config.DefaultConfig()
 	c.Execution.LLM.SpendBudgets = []config.SpendBudgetConfig{aliceDaily, kernel}
-	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "not supported yet") {
-		t.Fatalf("Validate: got %v, want the kernel budget refused as not supported yet", err)
+	c.Database.Password = "x" // the only other field the default config leaves for the operator
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate refused a kernel budget: %v", err)
 	}
-	pool := &pgxpool.Pool{} // never used: the refusal comes first
+	pool := &pgxpool.Pool{} // the meter keeps the pool; nothing here queries it
 	p := budgetProvider(t, "http://127.0.0.1:1", config.GeneratorConfig{ID: "g", Provider: "ollama", Model: "m", MaxTokens: 10, CostPer1MOutput: 5})
-	_, err := buildSpendMeter(budgetExec(aliceDaily, kernel), p, pool, nil)
-	if !errors.Is(err, llm.ErrKernelBudgetUnsupported) || !strings.Contains(err.Error(), "CAMBR-FT123") {
-		t.Fatalf("buildSpendMeter: got %v, want ErrKernelBudgetUnsupported naming CAMBR-FT123", err)
+	m, err := buildSpendMeter(budgetExec(aliceDaily, kernel), p, pool, nil)
+	if err != nil {
+		t.Fatalf("buildSpendMeter: %v", err)
+	}
+	inForce := false
+	for _, b := range m.Budgets() {
+		inForce = inForce || (b.Principal == llm.KernelBudgetPrincipal && b.Period == llm.BudgetDay && b.LimitUSD == 1)
+	}
+	if !m.Budgeted() || !inForce {
+		t.Fatalf("the kernel's budget is not in force: %+v", m.Budgets())
 	}
 }
 

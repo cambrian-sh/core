@@ -89,7 +89,7 @@ func (p *PgVectorAdapter) RecordDerivations(ctx context.Context, jobs []domain.D
 		ON CONFLICT (kind, document_id) DO UPDATE SET
 			content_digest = EXCLUDED.content_digest, chunk_ids = EXCLUDED.chunk_ids, payload = EXCLUDED.payload,
 			staged = EXCLUDED.staged, chunks_total = EXCLUDED.chunks_total,
-			attempts = 0, last_error = '', dead_at = NULL, created_at = now(),
+			attempts = 0, last_error = '', dead_at = NULL, paused_at = NULL, created_at = now(),
 			claimed_at = EXCLUDED.claimed_at, next_attempt_at = EXCLUDED.next_attempt_at`
 	for _, j := range jobs {
 		if j.DocumentID == "" {
@@ -144,6 +144,7 @@ func (p *PgVectorAdapter) RescheduleDerivation(ctx context.Context, k domain.Der
 			attempts = attempts + $4,
 			last_error = $5,
 			next_attempt_at = $6,
+			paused_at = NULL,
 			dead_at = CASE WHEN $7 > 0 AND attempts + $4 >= $7 THEN now() ELSE NULL END
 		WHERE kind = $1 AND document_id = $2 AND content_digest = $3
 		RETURNING dead_at IS NOT NULL`,
@@ -152,6 +153,30 @@ func (p *PgVectorAdapter) RescheduleDerivation(ctx context.Context, k domain.Der
 		return false, nil // completed or replaced meanwhile
 	}
 	return dead, mapError("RescheduleDerivation", err)
+}
+
+// PauseDerivation makes the job of exactly this version wait on a spend budget
+// (CAMBR-FT123): due at retryAt, marked paused, no attempt counted. claimed_at
+// stays, as RescheduleDerivation leaves it: a restarted kernel takes the job at
+// its first pass, so a limit raised in the config file before the restart runs
+// it at once, and an unchanged limit pauses it again without a model call.
+func (p *PgVectorAdapter) PauseDerivation(ctx context.Context, k domain.DerivationKey, retryAt time.Time, reason string) error {
+	_, err := p.pool.Exec(ctx, `UPDATE `+TableDerivationJobs+` SET
+			last_error = $4, next_attempt_at = $5, paused_at = now()
+		WHERE kind = $1 AND document_id = $2 AND content_digest = $3 AND dead_at IS NULL`,
+		string(k.Kind), k.DocumentID, k.ContentDigest, truncateError(reason), retryAt.UTC())
+	return mapError("PauseDerivation", err)
+}
+
+// ResumePausedDerivations makes every paused live job due now (CAMBR-QN49). The
+// pause mark stays until the job is claimed, so the backlog shows it until then.
+func (p *PgVectorAdapter) ResumePausedDerivations(ctx context.Context) (int, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE `+TableDerivationJobs+` SET next_attempt_at = now()
+		WHERE paused_at IS NOT NULL AND dead_at IS NULL AND next_attempt_at > now()`)
+	if err != nil {
+		return 0, mapError("ResumePausedDerivations", err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // truncateError bounds a stored error text.
@@ -168,7 +193,7 @@ func (p *PgVectorAdapter) ClaimDerivations(ctx context.Context, kind domain.Deri
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := p.pool.Query(ctx, `UPDATE `+TableDerivationJobs+` j SET claimed_at = now(), next_attempt_at = now() + make_interval(secs => $4)
+	rows, err := p.pool.Query(ctx, `UPDATE `+TableDerivationJobs+` j SET claimed_at = now(), next_attempt_at = now() + make_interval(secs => $4), paused_at = NULL
 		FROM (
 			SELECT kind, document_id FROM `+TableDerivationJobs+`
 			WHERE kind = $1 AND dead_at IS NULL AND (claimed_at < $2 OR next_attempt_at <= now())
@@ -212,6 +237,7 @@ func (p *PgVectorAdapter) DerivationBacklog(ctx context.Context) (map[domain.Der
 			count(*) FILTER (WHERE dead_at IS NULL),
 			count(*) FILTER (WHERE dead_at IS NULL AND attempts > 0),
 			count(*) FILTER (WHERE dead_at IS NOT NULL),
+			count(*) FILTER (WHERE dead_at IS NULL AND paused_at IS NOT NULL),
 			min(created_at) FILTER (WHERE dead_at IS NULL)
 		FROM `+TableDerivationJobs+` GROUP BY kind`)
 	if err != nil {
@@ -225,7 +251,7 @@ func (p *PgVectorAdapter) DerivationBacklog(ctx context.Context) (map[domain.Der
 			b      domain.DerivationBacklog
 			oldest *time.Time
 		)
-		if err := rows.Scan(&k, &b.Pending, &b.Retrying, &b.Dead, &oldest); err != nil {
+		if err := rows.Scan(&k, &b.Pending, &b.Retrying, &b.Dead, &b.Paused, &oldest); err != nil {
 			return nil, mapError("DerivationBacklog", err)
 		}
 		if oldest != nil {

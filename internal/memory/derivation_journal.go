@@ -108,6 +108,7 @@ type DerivationJournaler struct {
 	kgSlices, kgAdvanced atomic.Uint64
 
 	recorded, recordFailed, completed, failed, deferred, died, recovered atomic.Uint64
+	paused                                                               atomic.Uint64
 	backlog                                                              atomic.Pointer[map[domain.DerivationKind]domain.DerivationBacklog]
 }
 
@@ -421,6 +422,9 @@ func (d *DerivationJournaler) backoff(attempt int) time.Duration {
 func (d *DerivationJournaler) reschedule(ctx context.Context, j domain.DerivationJob, cause error, countAttempt bool) {
 	k := j.Key()
 	defer d.clearInflight(k)
+	if countAttempt && errors.Is(cause, domain.ErrSpendBudget) && d.pause(ctx, k, cause) {
+		return
+	}
 	delay := d.cfg.RetryBase
 	if countAttempt {
 		delay = d.backoff(j.Attempts + 1)
@@ -451,6 +455,52 @@ func (d *DerivationJournaler) reschedule(ctx context.Context, j domain.Derivatio
 	default:
 		d.deferred.Add(1)
 	}
+}
+
+// pause makes a job whose model call a spend budget refused wait instead of fail
+// (CAMBR-FT123, owner decision CAMBR-QN43): no attempt is counted, so waiting never
+// kills a job, and it is due again when the refusing budget's period ends. When the
+// refusal names no period end (the spend could not be read), it is due after
+// RetryBase. An operator who raises the limit wakes it at once (ResumePaused,
+// CAMBR-QN49). It reports false when the pause was not recorded, and the caller then
+// reschedules the job as a failure.
+func (d *DerivationJournaler) pause(ctx context.Context, k domain.DerivationKey, cause error) bool {
+	now := time.Now()
+	retryAt := now.Add(d.cfg.RetryBase)
+	var r domain.SpendBudgetRefusal
+	if errors.As(cause, &r) && r.BudgetResetAt().After(now) {
+		retryAt = r.BudgetResetAt()
+	}
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.cfg.StoreTimeout)
+	defer cancel()
+	if err := d.journal.PauseDerivation(wctx, k, retryAt, cause.Error()); err != nil {
+		slog.WarnContext(ctx, "DerivationJournal: pause on a spend budget not recorded; the job is retried as a failure",
+			"kind", string(k.Kind), "document_id", k.DocumentID, "err", err)
+		return false
+	}
+	d.paused.Add(1)
+	slog.InfoContext(ctx, "DerivationJournal: derivation waits on a spend budget; it runs again when the period turns or the limit is raised",
+		"kind", string(k.Kind), "document_id", k.DocumentID, "resume_at", retryAt.UTC().Format(time.RFC3339), "cause", cause.Error())
+	return true
+}
+
+// ResumePaused makes every job that waits on a spend budget due now and wakes the
+// recovery loop (an operator raised a budget, owner decision CAMBR-QN49). Nil-safe.
+func (d *DerivationJournaler) ResumePaused(ctx context.Context) {
+	if d == nil {
+		return
+	}
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.cfg.StoreTimeout)
+	defer cancel()
+	n, err := d.journal.ResumePausedDerivations(wctx)
+	if err != nil {
+		slog.WarnContext(ctx, "DerivationJournal: paused derivations not woken; they run when their period turns", "err", err)
+		return
+	}
+	if n > 0 {
+		slog.InfoContext(ctx, "DerivationJournal: a spend budget changed; paused derivations are due now", "jobs", n)
+	}
+	d.wakeEmbed() // wakes the recovery loop, which feeds every kind
 }
 
 func (d *DerivationJournaler) markInflight(k domain.DerivationKey) {
@@ -665,6 +715,8 @@ type DerivationJournalStats struct {
 	// failure; Deferred queue-full deferrals; Died jobs past their last attempt;
 	// Recovered jobs re-fed by the recovery loop.
 	Recorded, RecordFailed, Completed, Failed, Deferred, Died, Recovered uint64
+	// Paused jobs a spend budget made wait (CAMBR-FT123); no attempt counted.
+	Paused uint64
 	// KGSlices KG slices fed to the batcher; KGAdvanced KG progress writes (ENG-2111).
 	KGSlices, KGAdvanced uint64
 	// EmbedAccepted documents accepted for background embedding; EmbedDone and
@@ -715,6 +767,7 @@ func (d *DerivationJournaler) Stats() DerivationJournalStats {
 	st := DerivationJournalStats{
 		Recorded: d.recorded.Load(), RecordFailed: d.recordFailed.Load(), Completed: d.completed.Load(),
 		Failed: d.failed.Load(), Deferred: d.deferred.Load(), Died: d.died.Load(), Recovered: d.recovered.Load(),
+		Paused:   d.paused.Load(),
 		KGSlices: d.kgSlices.Load(), KGAdvanced: d.kgAdvanced.Load(),
 		EmbedAccepted: d.embedAccepted.Load(), EmbedDone: d.embedDone.Load(), EmbedFailed: d.embedFailed.Load(),
 		EmbedSlices: d.embedSlices.Load(),

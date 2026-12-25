@@ -70,6 +70,7 @@ mcpTasks: *app.mcpTaskLane
 MCPCoreBackends: *mcpserve.CoreBackends
 GeneratorRuntime: *app.generatorRuntime
 LLMGateway: *network.SubstrateLLMGateway
+SpendMeter: *llm.SpendMeter
 CheckpointSource: *kernel.StorageHandle
 LLMProvider: *llm.Provider
 VectorCounter: nil

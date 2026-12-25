@@ -282,6 +282,10 @@ type Kernel struct {
 	// generator save can register the new model's streaming client (the second
 	// of the two parallel model tables; the broker registry is the first).
 	LLMGateway *subnetwork.SubstrateLLMGateway
+	// SpendMeter is the one spend ledger (ADR-0131), carried here so a
+	// spend-budget config write can replace its budgets live (ADR-2112,
+	// owner decision CAMBR-QN49).
+	SpendMeter *llm.SpendMeter
 
 	// ── Contract 0072 (Wave 1) sources ───────────────────────────────────────
 	// Carried on the Kernel because they are constructed in bootstrapKernel but

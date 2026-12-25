@@ -63,6 +63,20 @@ type configWriteSource struct {
 	// than failed — the value is stored either way.
 	applyGenerators func(gens []config.GeneratorConfig, defaultID string) bool
 
+	// ── Spend budgets (ADR-2112, owner decision CAMBR-QN49) ──
+	// liveSpendBudgets reports the budgets in force on the running meter; nil
+	// when the kernel has no meter that can take budgets live.
+	liveSpendBudgets func() []config.SpendBudgetConfig
+	// checkSpendBudgets refuses budgets the running kernel could not enforce
+	// (a priced generator with no output cap), before anything is stored, so
+	// the write never leaves a value the next boot would refuse. nil: no check.
+	checkSpendBudgets func(bs []config.SpendBudgetConfig) error
+	// applySpendBudgets replaces the running meter's budgets and wakes the
+	// work that waits on a budget. Returns false when the running kernel
+	// cannot take them (the old budgets stay in force), which makes the write
+	// restart-required.
+	applySpendBudgets func(ctx context.Context, bs []config.SpendBudgetConfig) bool
+
 	// ── MCP write half (contract 0097) ──
 	// mcpServerList reports the BOOTED MCP server list, the base for a save when
 	// the store holds none yet (the effectiveGenerators pattern).
@@ -121,6 +135,9 @@ func (c configWriteSource) SetConfig(ctx context.Context, values map[string]floa
 }
 
 func (c configWriteSource) setOne(ctx context.Context, key string, v float64) operator.ConfigWriteOutcome {
+	if principal, period, ok := spendBudgetKey(key); ok {
+		return c.setSpendBudget(ctx, key, principal, period, v)
+	}
 	res := operator.ConfigWriteOutcome{Key: key}
 
 	t, known := tunableByKey(key)
@@ -1171,4 +1188,85 @@ func (c configWriteSource) TestMCPServer(ctx context.Context, spec operator.MCPS
 		}
 	}
 	return c.probeMCPServer(ctx, mcpConfigFromSpec(spec, prior))
+}
+
+// ── Spend budgets (ADR-2112, CAMBR-QN49, CAMBR-FT123) ────────────────────────
+
+// spendBudgetsKey is the config path of the budget list; spendBudgetKeyPrefix
+// names one budget in a SetConfig write:
+// "execution.llm.spend_budgets.<principal>.<period>" = limit_usd, for example
+// "execution.llm.spend_budgets.system:kernel.day" = 5.
+const (
+	spendBudgetsKey      = "execution.llm.spend_budgets"
+	spendBudgetKeyPrefix = spendBudgetsKey + "."
+)
+
+// spendBudgetKey parses a one-budget key. The period is the last segment, so
+// a principal id may hold dots.
+func spendBudgetKey(key string) (principal, period string, ok bool) {
+	rest, found := strings.CutPrefix(key, spendBudgetKeyPrefix)
+	if !found {
+		return "", "", false
+	}
+	i := strings.LastIndex(rest, ".")
+	if i <= 0 || i == len(rest)-1 {
+		return "", "", false
+	}
+	return rest[:i], rest[i+1:], true
+}
+
+// setSpendBudget sets one principal's budget for one period through the same
+// write path as every config key: it validates the whole list as the next boot
+// would, stores it (and mirrors it into a file that sets it), and applies it to
+// the running meter. A rejected write changes nothing, so the budgets in force
+// stay as they were. The operator service audits the write (set_config).
+func (c configWriteSource) setSpendBudget(ctx context.Context, key, principal, period string, v float64) operator.ConfigWriteOutcome {
+	res := operator.ConfigWriteOutcome{Key: key}
+	reject := func(msg string) operator.ConfigWriteOutcome {
+		res.Effect = operator.EffectRejected
+		res.Error = msg
+		return res
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return reject("limit_usd must be a finite number above 0")
+	}
+	if c.liveSpendBudgets == nil {
+		return reject("this kernel has no spend meter that can take budgets")
+	}
+	list := c.liveSpendBudgets()
+	replaced := false
+	for i := range list {
+		if list[i].Principal == principal && list[i].Period == period {
+			list[i].LimitUSD = v
+			replaced = true
+		}
+	}
+	if !replaced {
+		list = append(list, config.SpendBudgetConfig{Principal: principal, Period: period, LimitUSD: v})
+	}
+	if c.configPath != "" {
+		if errs := config.ValidateOverride(c.configPath, c.store, spendBudgetsKey, list); len(errs) > 0 {
+			return reject("value would make the configuration invalid: " + strings.Join(errs, "; "))
+		}
+	}
+	if c.checkSpendBudgets != nil {
+		if err := c.checkSpendBudgets(list); err != nil {
+			return reject(err.Error())
+		}
+	}
+	if err := c.persist(spendBudgetsKey, list, &res); err != nil {
+		return reject("could not write the configuration value: " + err.Error())
+	}
+	res.Set = true
+	if pin := c.prov.PinnedAbove(spendBudgetsKey); pin != "" {
+		res.Effect = operator.EffectShadowed
+		res.ShadowedBy = pin
+		return res
+	}
+	if c.applySpendBudgets != nil && c.applySpendBudgets(ctx, list) {
+		res.Effect = operator.EffectLive
+		return res
+	}
+	res.Effect = operator.EffectRestartRequired
+	return res
 }

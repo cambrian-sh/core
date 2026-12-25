@@ -24,6 +24,7 @@ type fakeJournalRow struct {
 	claimedAt time.Time
 	next      time.Time
 	dead      bool
+	paused    bool
 }
 
 type fakeJournal struct {
@@ -87,7 +88,7 @@ func (f *fakeJournal) RescheduleDerivation(_ context.Context, k domain.Derivatio
 	if countAttempt {
 		r.attempts++
 	}
-	r.lastError, r.next = lastError, retryAt
+	r.lastError, r.next, r.paused = lastError, retryAt, false
 	r.dead = maxAttempts > 0 && r.attempts >= maxAttempts
 	f.reschedule = append(f.reschedule, rescheduleCall{key: k, retryAt: retryAt, countAttempt: countAttempt, dead: r.dead})
 	return r.dead, nil
@@ -109,7 +110,7 @@ func (f *fakeJournal) ClaimDerivations(_ context.Context, kind domain.Derivation
 	}
 	out := make([]domain.DerivationJob, 0, len(due))
 	for _, r := range due {
-		r.claimedAt, r.next = now, now.Add(lease)
+		r.claimedAt, r.next, r.paused = now, now.Add(lease), false
 		j := r.job
 		j.Attempts = r.attempts
 		out = append(out, j)
@@ -129,6 +130,9 @@ func (f *fakeJournal) DerivationBacklog(context.Context) (map[domain.DerivationK
 			b.Pending++
 			if r.attempts > 0 {
 				b.Retrying++
+			}
+			if r.paused {
+				b.Paused++
 			}
 		}
 		out[r.job.Kind] = b
@@ -182,6 +186,31 @@ func (f *fakeJournal) row(kind domain.DerivationKind, doc string) (fakeJournalRo
 }
 
 // makeDue moves every row's retry into the past (the backoff elapsed).
+// PauseDerivation mirrors the Postgres journal: due at retryAt, paused, no attempt.
+func (f *fakeJournal) PauseDerivation(_ context.Context, k domain.DerivationKey, retryAt time.Time, reason string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.rows[jkey(k.Kind, k.DocumentID)]
+	if !ok || r.job.ContentDigest != k.ContentDigest || r.dead {
+		return nil
+	}
+	r.lastError, r.next, r.paused = reason, retryAt, true
+	return nil
+}
+
+func (f *fakeJournal) ResumePausedDerivations(context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, r := range f.rows {
+		if r.paused && !r.dead && r.next.After(time.Now()) {
+			r.next = time.Now().Add(-time.Millisecond)
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *fakeJournal) makeDue() {
 	f.mu.Lock()
 	defer f.mu.Unlock()

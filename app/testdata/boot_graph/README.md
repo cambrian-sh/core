@@ -135,3 +135,6 @@ History of golden updates:
 - CAMBR-DF79: `+ RegisterDocumentRouter: func(domain.DocumentRouter)` (KernelServices, both
   goldens) — the graph-head seam for documents that arrive on /v1/ingest; without a registered head
   they enter the kernel's built-in head, domain.FixedDocumentHead (ADR-0380, ENGINE-REQ-4).
+- CAMBR-FT123: `+ SpendMeter: *llm.SpendMeter` (Kernel, both goldens) — the one spend ledger (ADR-0131),
+  carried on the Kernel so a spend-budget config write applies to the running meter and wakes the
+  derivation jobs that wait on a budget (ADR-2112, owner decision CAMBR-QN49).

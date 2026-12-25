@@ -58,7 +58,7 @@ func (s *Service) GetDerivationJournal(ctx context.Context, req *pb.GetDerivatio
 	sort.Strings(kinds)
 	for _, k := range kinds {
 		b := backlog[domain.DerivationKind(k)]
-		op := &pb.DerivationBacklogOp{Kind: k, Pending: int32(b.Pending), Retrying: int32(b.Retrying), Dead: int32(b.Dead)}
+		op := &pb.DerivationBacklogOp{Kind: k, Pending: int32(b.Pending), Retrying: int32(b.Retrying), Dead: int32(b.Dead), Paused: int32(b.Paused)}
 		if !b.Oldest.IsZero() {
 			op.OldestUnixMs = b.Oldest.UnixMilli()
 		}
@@ -80,7 +80,7 @@ func (s *Service) GetDerivationJournal(ctx context.Context, req *pb.GetDerivatio
 	st := s.derivations.Stats()
 	resp.Counters = &pb.DerivationJournalCountersOp{
 		Recorded: st.Recorded, RecordFailed: st.RecordFailed, Completed: st.Completed, Failed: st.Failed,
-		Deferred: st.Deferred, Died: st.Died, Recovered: st.Recovered,
+		Deferred: st.Deferred, Died: st.Died, Recovered: st.Recovered, Paused: st.Paused,
 	}
 	return resp, nil
 }
