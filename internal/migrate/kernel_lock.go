@@ -69,6 +69,10 @@ type KernelLock struct {
 
 	mu   sync.Mutex
 	conn *pgx.Conn // nil after a drop until the lock is retaken
+	// session is the server session that took the lock last. After a drop the
+	// server can keep that session, and so the lock, for a while; check must then
+	// wait for it, not stop the kernel (CAMBR-DF295).
+	session lockSession
 
 	stopOnce sync.Once
 	stop     chan struct{}
@@ -123,12 +127,62 @@ func (l *KernelLock) take(ctx context.Context) (*pgx.Conn, error) {
 		return nil, fmt.Errorf("migrate: try the kernel lock: %w", err)
 	}
 	if !got {
+		if l.session.held(context.WithoutCancel(ctx), conn) {
+			closeQuietly(ctx, conn)
+			return nil, errOwnOldSession
+		}
 		holder := lockHolder(context.WithoutCancel(ctx), conn, KernelLockKey)
 		closeQuietly(ctx, conn)
 		return nil, fmt.Errorf("%w: database %q is held by %s. Stop that kernel, or point this one at "+
 			"another database (database.dbname)", ErrDatabaseHeld, l.cc.Database, holder)
 	}
+	s, err := currentSession(ctx, conn)
+	if err != nil {
+		closeQuietly(ctx, conn)
+		return nil, fmt.Errorf("migrate: read the kernel-lock session: %w", err)
+	}
+	l.session = s
 	return conn, nil
+}
+
+// errOwnOldSession: the lock is held by the session this kernel took it on,
+// which the server has not ended yet after a drop. Not lost: check retries.
+var errOwnOldSession = errors.New("the kernel lock is still held by this kernel's previous session")
+
+// lockSession names one server session: its backend pid and start time. A pid
+// alone can be reused by a later session, and the application name (host and
+// pid) can be the same in two containers, so both are compared (CAMBR-DF295).
+type lockSession struct {
+	pid   int32
+	start time.Time
+}
+
+func currentSession(ctx context.Context, conn *pgx.Conn) (lockSession, error) {
+	qctx, cancel := context.WithTimeout(ctx, kernelLockProbeTimeout)
+	defer cancel()
+	var s lockSession
+	err := conn.QueryRow(qctx, `SELECT pid, backend_start FROM pg_stat_activity WHERE pid = pg_backend_pid()`).Scan(&s.pid, &s.start)
+	return s, err
+}
+
+// held reports whether the session s still holds the kernel lock, read on conn.
+// A zero s (no session yet) or a failed query reports false: the caller then
+// treats the holder as another kernel, as before.
+func (s lockSession) held(ctx context.Context, conn *pgx.Conn) bool {
+	if s.pid == 0 {
+		return false
+	}
+	qctx, cancel := context.WithTimeout(ctx, kernelLockProbeTimeout)
+	defer cancel()
+	var held bool
+	err := conn.QueryRow(qctx, `
+		SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+		 WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
+		   AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+		   AND l.classid::bigint = ($1::bigint >> 32)
+		   AND l.objid::bigint = ($1::bigint & 4294967295)
+		   AND a.pid = $2 AND a.backend_start = $3)`, KernelLockKey, s.pid, s.start).Scan(&held)
+	return err == nil && held
 }
 
 // Watch checks the lock every interval until ctx ends or Release is called (it then
@@ -171,6 +225,11 @@ func (l *KernelLock) check(ctx context.Context) error {
 		slog.Warn("kernel lock: the lock connection dropped; taking the lock again", "database", l.cc.Database)
 	}
 	conn, err := l.take(ctx)
+	if errors.Is(err, errOwnOldSession) {
+		slog.Warn("kernel lock: this kernel's previous session still holds the lock; retrying once the server ends it",
+			"database", l.cc.Database, "session_pid", l.session.pid, "retry_in", kernelLockCheckInterval.String())
+		return nil
+	}
 	if errors.Is(err, ErrDatabaseHeld) {
 		slog.Error("kernel lock: lost to another kernel; this kernel stops", "database", l.cc.Database, "err", err)
 		return fmt.Errorf("kernel lock lost while the connection was down: %w", err)
@@ -214,8 +273,12 @@ func (l *KernelLock) Release() {
 	}
 	rctx, cancel := context.WithTimeout(l.base, lockReleaseDeadline)
 	defer cancel()
-	// Closing the session releases the lock; the explicit unlock is not needed.
-	_ = l.conn.Close(rctx) // best effort: a closed session holds no advisory lock
+	// Unlock first: closing the session also frees the lock, but only once the
+	// server has ended the session, which Close does not wait for. An explicit
+	// unlock frees it before Release returns, so a kernel started right after
+	// this one stops is not refused by this session (CAMBR-DF295).
+	_, _ = l.conn.Exec(rctx, `SELECT pg_advisory_unlock($1)`, KernelLockKey) // best effort: Close frees it too
+	_ = l.conn.Close(rctx)                                                   // best effort: a closed session holds no advisory lock
 	l.conn = nil
 }
 
