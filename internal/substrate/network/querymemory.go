@@ -140,6 +140,8 @@ func (s *Server) QueryMemory(ctx context.Context, req *pb.MemoryRequest) (*pb.Me
 		// ENGINE-REQ-2 (CAMBR-DF77): a read the decision point refused is an
 		// access error to the agent, not an empty answer.
 		if errors.Is(err, domain.ErrReadNotAuthorized) {
+			// ENGINE-REQ-1 (CAMBR-DF317): the refusal is in the run ledger too.
+			s.recordRecallRefusal(ctx, callerID, req.GetQuery(), err)
 			return nil, status.Error(codes.PermissionDenied, err.Error())
 		}
 		return nil, fmt.Errorf("querymemory: %w", err)

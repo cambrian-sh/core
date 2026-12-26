@@ -44,6 +44,10 @@ type recallEntryBody struct {
 	// SkippedStages names the optional recall stages (rerank, graph expansion)
 	// that failed while the recall still answered (ENGINE-REQ-45, CAMBR-DF203).
 	SkippedStages []string `json:"skipped_stages,omitempty"`
+	// Refused is the reason the decision point refused the read; the entry then
+	// has no hits (ENGINE-REQ-1, CAMBR-DF317). The key is the one a refused tool
+	// call's result carries (CAMBR-DF76), so a plan step reads it as an error.
+	Refused string `json:"refused,omitempty"`
 }
 
 // recallSource is the title (else the URI) of the document a recalled chunk came
@@ -120,6 +124,35 @@ func (s *Server) recordRecall(ctx context.Context, callerID, query string, resul
 	if err != nil {
 		return ""
 	}
+	return s.writeRecallEntry(ctx, lease, callerID, query, b, sources, refs)
+}
+
+// recordRecallRefusal writes a refused recall to the run ledger: the agent's
+// query and the refusal reason, no hits (ENGINE-REQ-1 "No grant, no resource",
+// CAMBR-DF317). The same rules as recordRecall decide whether an entry is
+// placed. Best-effort like every ledger write: the caller gets the same
+// refusal whether or not the entry was written.
+func (s *Server) recordRecallRefusal(ctx context.Context, callerID, query string, refusal error) {
+	if !s.ledgerOn() || refusal == nil {
+		return
+	}
+	lease := callerLease(ctx, s.LLMGateway)
+	if lease == "" {
+		return
+	}
+	if _, known := s.resolveLeaseFor(ctx, lease); !known {
+		return
+	}
+	b, err := json.Marshal(recallEntryBody{Query: query, Hits: []recallEntryHit{}, Refused: refusal.Error()})
+	if err != nil {
+		return
+	}
+	s.writeRecallEntry(ctx, lease, callerID, query, b, nil, nil)
+}
+
+// writeRecallEntry records one recall entry and returns its id ("" when the
+// write failed, which is logged and never fails the recall).
+func (s *Server) writeRecallEntry(ctx context.Context, lease domain.LeaseID, callerID, query string, body []byte, sources [][]string, refs []string) string {
 	args, _ := json.Marshal(map[string]string{"query": query})
 	e, err := s.Ledger.Writer.Record(ctx, domain.LedgerRecord{
 		Kind:                  domain.LedgerToolResult,
@@ -130,7 +163,7 @@ func (s *Server) recordRecall(ctx context.Context, callerID, query string, resul
 		SourceClassifications: sources,
 		SourceRefs:            refs,
 		ContentType:           "application/json",
-		Body:                  b,
+		Body:                  body,
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "ADR-0145: memory recall not recorded to the ledger", "caller", callerID, "err", err)
