@@ -56,6 +56,7 @@ type simDaemons struct {
 	// every chat worker), each lingering and being replaced as above.
 	killAll bool
 	dials   int // dispatches that hit a dead worker's socket
+	refused int // dispatches refused because the stream had no worker (not delivered)
 	// quarantine: the restart policy quarantines a killed stream as a crash-loop
 	// instead of booting a replacement (ENG-2269), as AgentManager.scheduleRestart
 	// does past the flap limit.
@@ -82,20 +83,22 @@ func (d *simDaemons) CallDaemon(ctx context.Context, stream string, h *domain.Ha
 		d.mu.Unlock()
 		return nil, status.Error(codes.Unavailable, `connection error: desc = "transport: Error while dialing: dial unix sim.sock: connect: No connection could be made because the target machine actively refused it."`)
 	}
+	if w == nil {
+		// As AgentManager.CallDaemon refuses a stream with no live instance, before
+		// anything reaches a worker: the call is not delivered, so it neither counts
+		// as a call nor uses up a plan (CAMBR-DF313).
+		d.refused++
+		d.mu.Unlock()
+		return nil, fmt.Errorf("CallDaemon: %w: no daemon registered for stream %q", domain.ErrDaemonUnavailable, stream)
+	}
 	n := d.calls
 	d.calls++
 	plan := simPlan{}
 	if n < len(d.plans) {
 		plan = d.plans[n]
 	}
-	if w != nil {
-		d.served = append(d.served, w.instance)
-	}
+	d.served = append(d.served, w.instance)
 	d.mu.Unlock()
-	if w == nil {
-		// As AgentManager.CallDaemon refuses a stream with no live instance.
-		return nil, fmt.Errorf("CallDaemon: %w: no daemon registered for stream %q", domain.ErrDaemonUnavailable, stream)
-	}
 	lease := domain.LeaseID(h.Context["_session_token_id"])
 	if plan.write {
 		resp := d.exec.Execute(ctx, domain.ToolCallRequest{AgentID: "chat_agent", ToolName: "mail_send",
@@ -348,6 +351,32 @@ func TestE2E_Redrive_AllWorkersKilledThePoolOfTwoStillAnswers(t *testing.T) {
 	d.mu.Unlock()
 	if calls != 2 || !strings.HasPrefix(msg.Content, "answered by inst-") {
 		t.Fatalf("delivered calls %d, reply %q: want the killed attempt then one answer", calls, msg.Content)
+	}
+}
+
+// CAMBR-DF313: the simulated daemon layer refuses a call on a stream with no worker
+// before anything is delivered, as AgentManager.CallDaemon does. Such a call is not a
+// delivered call and must not use up the plan of the next delivered one. When it did,
+// the test above counted 3 calls whenever the re-sent turn met the other worker
+// before its replacement booted.
+func TestSimDaemons_ARefusedCallIsNotDeliveredAndKeepsThePlan(t *testing.T) {
+	d := &simDaemons{byStr: map[string]*simWorker{}, plans: []simPlan{{kill: true}}}
+	ctx := context.Background()
+	if _, err := d.CallDaemon(ctx, "pool-0", &domain.Handoff{}); !errors.Is(err, domain.ErrDaemonUnavailable) {
+		t.Fatalf("call on a stream with no worker: err = %v, want ErrDaemonUnavailable", err)
+	}
+	if d.calls != 0 || d.refused != 1 || len(d.served) != 0 {
+		t.Fatalf("after a refused call: calls %d refused %d served %v, want 0 calls, 1 refused, none served", d.calls, d.refused, d.served)
+	}
+	if _, err := d.SpawnDaemon(ctx, "chat_agent", "pool-0", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err := d.CallDaemon(ctx, "pool-0", &domain.Handoff{})
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("first delivered call: err = %v, want the planned kill (Unavailable)", err)
+	}
+	if d.calls != 1 {
+		t.Fatalf("delivered calls %d, want 1", d.calls)
 	}
 }
 
