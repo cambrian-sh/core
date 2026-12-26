@@ -542,7 +542,7 @@ func Run(ctx context.Context, opts Options) error {
 	configPath := filepath.Join(baseDir, "configs", "config.json")
 	cfg, prov, err := config.LoadConfigWithStore(configPath, configStoreOrNil(cfgStore))
 	if err != nil {
-		return err // ConfigError is already structured; wrapping breaks errors.As in main()
+		return err // already names the field or file; main() finds the type with errors.As
 	}
 	warnStoreOverrides(configPath, cfgStore)
 
