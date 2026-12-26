@@ -129,7 +129,9 @@ func (s *Server) GenerateViaModelStream(req *pb.GenerateStreamRequest, stream pb
 		s.LLMExchangeSink(string(leaseID), agentID, modelID, stepIndex, prompt, completion)
 	}
 
-	return gatewayStatus(<-errCh)
+	streamErr := <-errCh
+	s.recordCompletionRefusal(stream.Context(), leaseID, streamErr)
+	return gatewayStatus(streamErr)
 }
 
 // callerAgentHeader is the calling agent's id from request metadata (set by the

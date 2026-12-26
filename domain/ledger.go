@@ -115,6 +115,12 @@ var LedgerNoExpiry = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 // what a reply rests on is in the ledger, recalled memory included).
 const RecallToolName = "memory_recall"
 
+// CompletionToolName is the ToolName of the ledger entry for a model completion
+// the gateway refused at a spend limit, before the model was asked (ENGINE-REQ-1,
+// CAMBR-DF318). Its body is {"refused": <reason>}, as for a refused tool call.
+// Completions the model answers are not ledger entries.
+const CompletionToolName = "model_completion"
+
 // LedgerIDPrefix marks a ledger reference wherever one travels as a "cid" (a
 // step dependency, a tool result offload), so a reader can route it to the ledger
 // instead of the content store.

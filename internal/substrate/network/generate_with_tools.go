@@ -64,6 +64,7 @@ func (s *Server) GenerateWithTools(
 		// FailedPrecondition is the documented signal for "fall back to the
 		// prompt-encoded action protocol" — mapping it to Internal would make an
 		// ordinary deployment look broken and push clients into retry loops.
+		s.recordCompletionRefusal(ctx, leaseID, err)
 		return nil, gatewayStatus(err)
 	}
 
