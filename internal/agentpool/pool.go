@@ -259,8 +259,22 @@ func (p *Pool) Dispatch(ctx context.Context, h *domain.Handoff) (*domain.Handoff
 		}
 	}()
 
+	// The instance the turn is sent to, read before the call (CAMBR-DF312). After a
+	// failure the restart policy may already have booted a replacement; naming that
+	// replacement as the failed worker made AwaitReplacement wait for a replacement
+	// of a healthy worker, until the caller's deadline. A stale recycle can still
+	// swap the instance inside CallDaemon after this read (ADR-0157 D7.10.2): then
+	// a turn lost on the new instance names the old one, the wait ends at once, and
+	// the re-sent turn's failed dial reads as not delivered and names the new one.
+	sentTo, sentLive := p.disp.DaemonInstanceID(stream)
+	if !sentLive {
+		sentTo = "" // no worker was live: the call can reach none, or one that boots meanwhile
+	}
 	resp, err := p.disp.CallDaemon(ctx, stream, h)
 	if err != nil {
+		// instanceID is the worker live now; holdWorker waits on it, because a
+		// recycle may have swapped in the instance that is still busy with this
+		// turn, and releasing it would queue the next turn behind it (ENG-1348).
 		instanceID, live := p.disp.DaemonInstanceID(stream)
 		failedAt := time.Now()
 		if live && ctx.Err() != nil && p.cfg.RecoverTimeout > 0 {
@@ -293,7 +307,7 @@ func (p *Pool) Dispatch(ctx context.Context, h *domain.Handoff) (*domain.Handoff
 			return nil, &WorkerFailure{Stream: stream, FailedAt: failedAt,
 				Err: fmt.Errorf("%w: %w", ErrWorkerLost, err)}
 		}
-		return nil, &WorkerFailure{Stream: stream, InstanceID: instanceID, FailedAt: failedAt, Err: err}
+		return nil, &WorkerFailure{Stream: stream, InstanceID: sentTo, FailedAt: failedAt, Err: err}
 	}
 	return resp, nil
 }
