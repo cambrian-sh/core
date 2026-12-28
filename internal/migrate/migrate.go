@@ -377,6 +377,18 @@ var concurrentIndexes = []concurrentIndex{
 	// NOT EXISTS is one index probe per candidate.
 	{name: "idx_links_answers", table: "links",
 		using: "(namespace_id, source_ref) WHERE source_ref LIKE 'answers:%' AND retracted_at IS NULL", requires: 38},
+	// CAMBR-DF234: LatestBySourceKey (postgres latestEvidenceBySourceKey) reads one
+	// key's newest row, WHERE namespace_id, source_id, source_key ORDER BY
+	// ingested_at DESC, id DESC LIMIT 1. This index matches both, so the read is one
+	// backward probe whatever the statistics say. Without it the prefix of the
+	// unique evidence_source_revision_unique needed a sort, and the planner could
+	// instead walk idx_evidence_ingested_at with a filter on the key: on an empty or
+	// one-row table (a test database), and on a large one for a key whose revisions
+	// are old, reading every row ingested since. Cost: one more btree entry per
+	// evidence insert. Concurrent, because evidence is the largest table. 0082 is the
+	// version that last rebuilt evidence (its uuid id).
+	{name: "idx_evidence_latest_by_source", table: "evidence",
+		using: "(namespace_id, source_id, source_key, ingested_at, id)", requires: 82},
 }
 
 // ItemEmbeddingIndexName is the per-dimension partial HNSW index of the ADR-0136 A1 item

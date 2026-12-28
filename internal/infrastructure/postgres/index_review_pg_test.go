@@ -11,8 +11,9 @@ import (
 
 // ENG-2446 (migration 0077): the statements the review touched are served by an
 // index on a migrated database — erasure's evidence_id cascade on observations and
-// events (erasure_typed_rows.go) and LatestBySourceKey through the unique evidence
-// index after the redundant idx_evidence_source was dropped. Plans are read with
+// events (erasure_typed_rows.go), and LatestBySourceKey through
+// idx_evidence_latest_by_source (a concurrent index of internal/migrate, CAMBR-DF234; before it, the plan
+// flipped to idx_evidence_ingested_at with the table's statistics). Plans are read with
 // sequential scans disabled, so the check is "an index CAN serve it", independent
 // of how many rows the scratch database happens to hold.
 func TestPg_IndexReview_StatementsHaveTheirIndexes(t *testing.T) {
@@ -67,8 +68,8 @@ func TestPg_IndexReview_StatementsHaveTheirIndexes(t *testing.T) {
 	}
 	p := plan(`SELECT id FROM evidence WHERE namespace_id = $1 AND source_id = $2 AND source_key = $3
 		ORDER BY ingested_at DESC, id DESC LIMIT 1`, "default", "s", "k")
-	if !strings.Contains(p, "evidence_source_revision_unique") {
-		t.Errorf("LatestBySourceKey must use the unique (namespace, source, key, revision) index:\n%s", p)
+	if !strings.Contains(p, "idx_evidence_latest_by_source") {
+		t.Errorf("LatestBySourceKey must use idx_evidence_latest_by_source (namespace, source, key, ingested_at, id):\n%s", p)
 	}
 	var redundant int
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE indexname = 'idx_evidence_source'`).Scan(&redundant); err != nil {
